@@ -623,7 +623,7 @@ class DinasTripFormatter
                 && (! $frozen || (int) $round->pending_cancellation->id_cancellation === (int) $trip->pending_cancellation->id),
             'can_confirm' => $open && $booked && ! $frozen && ! $supplier_pending && ! $pending_change && (! $reschedule || $reschedule->status === 'waiting_confirmation') && $round->confirmation_status === 'pending'
                 && $live_passengers->isNotEmpty()
-                && ($trip->nik === null ? $this->actor_is_om : (new DinasBookingRoundService())->may_confirm($trip, (string) $this->actor)),
+                && (new DinasBookingRoundService())->may_confirm($trip, (string) $this->actor),
             'can_issue' => $open && $booked && ! $frozen && ! $supplier_pending && ! $pending_change && (! $reschedule || $reschedule->status === 'issuing') && $this->actor_is_om && $trip->approved_final_at !== null
                 && in_array($round->confirmation_status, ['confirmed', 'legacy_exempt'], true),
             'can_rebook' => $open && $round && $round->canceled_at !== null && ! $frozen && ! $supplier_pending

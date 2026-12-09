@@ -113,6 +113,7 @@ return [
     'dinas_offer_price_required' => 'Harga penawaran wajib ada untuk setiap penumpang aktif',
     'dinas_offer_version_required' => 'Versi penawaran wajib diisi; muat ulang pemesanan ini',
     'dinas_booking_cannot_be_confirmed' => 'Pemesanan ini tidak dapat dikonfirmasi',
+    'dinas_candidate_confirmation_by_requester' => 'Dinas kandidat dikonfirmasi oleh pembuat dinas di menu Business Trip Request',
     'dinas_candidate_confirmation_evidence_required' => 'Konfirmasi kandidat membutuhkan dinas kandidat dan catatan bukti',
     'dinas_offer_confirm_requester_or_employee_only' => 'Hanya pemohon atau karyawan yang dapat mengonfirmasi penawaran ini',
     'dinas_offer_already_decided' => 'Penawaran ini sudah diputuskan',

@@ -113,6 +113,7 @@ return [
     'dinas_offer_price_required' => 'A quoted price is required for every live passenger',
     'dinas_offer_version_required' => 'Offer version is required; reload this booking',
     'dinas_booking_cannot_be_confirmed' => 'This booking cannot be confirmed',
+    'dinas_candidate_confirmation_by_requester' => 'A candidate trip is confirmed by its requester in Business Trip Request',
     'dinas_candidate_confirmation_evidence_required' => 'Candidate confirmation needs a candidate trip and an evidence note',
     'dinas_offer_confirm_requester_or_employee_only' => 'Only the requester or the employee can confirm this offer',
     'dinas_offer_already_decided' => 'This offer has already been decided',

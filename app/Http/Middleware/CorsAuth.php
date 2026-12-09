@@ -31,6 +31,12 @@ class CorsAuth
             return response()->json([], 200, $headers);
         }
 
-        return $next($request)->withHeaders($headers);
+        // a file (BinaryFileResponse / StreamedResponse, e.g. GET dinas_file) has no withHeaders(): set them on the header bag
+        $response = $next($request);
+        foreach ($headers as $name => $value) {
+            $response->headers->set($name, $value);
+        }
+
+        return $response;
     }
 }

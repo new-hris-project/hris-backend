@@ -291,7 +291,6 @@ class DinasBookingRoundService
         $round->confirmed_at = null;
         $round->confirmed_by = null;
         $round->confirmation_note = null;
-        $this->confirm_for_candidate($round, $row->leg->dinas, $by);
         foreach ($this->row_fields($row) as $column) {
             $round->{$column} = $row->{$column};
         }
@@ -307,7 +306,7 @@ class DinasBookingRoundService
     /**
      * Who may accept or reject OM's booking offer: the requester, and also the traveller on an employee trip.
      * A guest trip (employee_travels = 0) has the sponsor in nik, but only the requester answers.
-     * A candidate trip has no nik, so the list is only the requester (used for notifications; OM confirms there, see may_confirm).
+     * A candidate trip has no nik, so the list is only the requester: the HRIS user who made the trip answers OM's offer (09-12-2026).
      *
      * @return array<int, string>
      */
@@ -318,25 +317,15 @@ class DinasBookingRoundService
         return array_values(array_unique(array_filter($niks, fn ($nik) => $nik !== null && $nik !== '')));
     }
 
-    // A candidate trip has nobody to confirm OM's offer, so OM's own booking counts as the confirmation. Other trips are left alone.
-    public function confirm_for_candidate(TrnDinasBookingRoundModel $round, TrnDinasNewModel $trip, string $by, ?Carbon $at = null): void
-    {
-        if ($trip->kode_candidate === null) {
-            return;
-        }
-        $round->confirmation_status = 'confirmed';
-        $round->confirmed_at = $at ?? Carbon::now();
-        $round->confirmed_by = $by;
-        $round->confirmation_note = null;
-    }
-
-    // Candidate trips (nik is null) are confirmed by OM when OM books (confirm_for_candidate); this check is never used for them.
+    // Every trip, a candidate trip too, waits for its requester (and the employee on an employee trip) to accept OM's offer before
+    // OM issues. Until 09-12-2026 a candidate trip was confirmed by OM's own booking (api-hris eeb1d64f); the user asked for the
+    // employee-trip process instead.
     public function may_confirm(TrnDinasNewModel $trip, string $by): bool
     {
-        return $trip->nik !== null && in_array($by, $this->confirmers($trip), true);
+        return in_array($by, $this->confirmers($trip), true);
     }
 
-    public function confirm(TrnDinasTransportModel|TrnDinasHotelModel $row, mixed $id, mixed $version, bool $accept, ?string $reason, string $by, bool $candidate = false): TrnDinasBookingRoundModel
+    public function confirm(TrnDinasTransportModel|TrnDinasHotelModel $row, mixed $id, mixed $version, bool $accept, ?string $reason, string $by): TrnDinasBookingRoundModel
     {
         if ((! is_int($version) && ! is_string($version)) || ! preg_match('/^[1-9]\d*$/', (string) $version)) {
             throw DinasRefusal::key('offer_version_required');
@@ -350,17 +339,12 @@ class DinasBookingRoundService
         }
         (new DinasCancellationService())->refuse_if_cancellation_pending($trip);
         if ((new DinasRescheduleService())->active($row)) {
-            return (new DinasRescheduleService())->confirm($row, $round, $accept, $reason, $by, $candidate);
+            return (new DinasRescheduleService())->confirm($row, $round, $accept, $reason, $by);
         }
         if (! $round->booking_at || $round->canceled_at || $trip->canceled_at || $trip->rejected_at) {
             throw DinasRefusal::key('booking_cannot_be_confirmed');
         }
-        if ($candidate) {
-            (new DinasBookingService())->refuse_unless_om($by);
-            if ($trip->nik !== null || trim($reason ?? '') === '') {
-                throw DinasRefusal::key('candidate_confirmation_evidence_required');
-            }
-        } elseif (! $this->may_confirm($trip, $by)) {
+        if (! $this->may_confirm($trip, $by)) {
             throw DinasRefusal::key('offer_confirm_requester_or_employee_only');
         }
         if (! $accept && trim($reason ?? '') === '') {

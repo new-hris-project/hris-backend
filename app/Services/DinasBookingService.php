@@ -388,7 +388,6 @@ class DinasBookingService
         $round->booking_at = Carbon::now();
         $round->booking_by = $by;
         $round->confirmation_status = 'pending';
-        $service->confirm_for_candidate($round, $row->leg->dinas, $by, $round->booking_at);
         $round->updated_by = $by;
         $round->save();
         $service->project($row, $round);

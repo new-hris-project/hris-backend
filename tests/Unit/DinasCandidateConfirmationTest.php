@@ -2,52 +2,47 @@
 
 namespace Tests\Unit;
 
-use App\Models\TrnDinasBookingRoundModel;
 use App\Models\TrnDinasNewModel;
 use App\Services\DinasBookingRoundService;
-use Carbon\Carbon;
 use Tests\TestCase;
 
 // In-memory only: the models are never saved, so this test does not touch the database.
+// Since 09-12-2026 a candidate trip waits for its requester to accept OM's offer, as an employee trip does (OM no longer confirms it).
 class DinasCandidateConfirmationTest extends TestCase
 {
-    private function round(): TrnDinasBookingRoundModel
-    {
-        $round = new TrnDinasBookingRoundModel();
-        $round->confirmation_status = 'pending';
-
-        return $round;
-    }
-
-    private function trip(?string $kode_candidate): TrnDinasNewModel
+    private function trip(?string $kode_candidate, ?string $nik, string $created_by): TrnDinasNewModel
     {
         $trip = new TrnDinasNewModel();
         $trip->kode_candidate = $kode_candidate;
+        $trip->nik = $nik;
+        $trip->employee_travels = 1;
+        $trip->created_by = $created_by;
 
         return $trip;
     }
 
-    public function test_candidate_trip_round_is_confirmed_by_the_booking_om(): void
+    public function test_the_requester_of_a_candidate_trip_answers_the_offer(): void
     {
-        $round = $this->round();
-        $at = Carbon::parse('2026-11-20 10:00:00');
+        $rounds = new DinasBookingRoundService();
+        $trip = $this->trip('CAN001', null, '9900000002');
 
-        (new DinasBookingRoundService())->confirm_for_candidate($round, $this->trip('CAN001'), '9900000001', $at);
-
-        $this->assertSame('confirmed', $round->confirmation_status);
-        $this->assertSame('9900000001', $round->confirmed_by);
-        $this->assertSame($at, $round->confirmed_at);
-        $this->assertNull($round->confirmation_note);
+        $this->assertSame(['9900000002'], $rounds->confirmers($trip));
+        $this->assertTrue($rounds->may_confirm($trip, '9900000002'));
+        $this->assertFalse($rounds->may_confirm($trip, '9900000001'), 'OM (not the requester) may not confirm a candidate trip');
     }
 
-    public function test_non_candidate_trip_round_stays_pending(): void
+    public function test_employee_trip_is_unchanged(): void
     {
-        $round = $this->round();
+        $rounds = new DinasBookingRoundService();
+        $trip = $this->trip(null, '9900000003', '9900000002');
 
-        (new DinasBookingRoundService())->confirm_for_candidate($round, $this->trip(null), '9900000001');
+        $this->assertTrue($rounds->may_confirm($trip, '9900000002'));
+        $this->assertTrue($rounds->may_confirm($trip, '9900000003'));
+        $this->assertFalse($rounds->may_confirm($trip, '9900000001'));
+    }
 
-        $this->assertSame('pending', $round->confirmation_status);
-        $this->assertNull($round->confirmed_by);
-        $this->assertNull($round->confirmed_at);
+    public function test_the_old_auto_confirmation_is_gone(): void
+    {
+        $this->assertFalse(method_exists(DinasBookingRoundService::class, 'confirm_for_candidate'));
     }
 }

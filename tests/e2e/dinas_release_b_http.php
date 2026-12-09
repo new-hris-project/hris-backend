@@ -119,7 +119,9 @@ try {
     $candidate->save();
     (new \App\Services\DinasBookingService())->book($candidate_hotel, 'http-candidate-offer.pdf', $by);
     $candidate_round = (new \App\Services\DinasBookingRoundService())->current_round($candidate_hotel);
-    api_check('OM records candidate confirmation with evidence', wire('PATCH', $h.'confirm_dinas_candidate_offer', ['type' => 'hotel', 'id' => $candidate_hotel->id, 'id_round' => $candidate_round->id, 'offer_version' => 1, 'reason' => 'Candidate confirmed by phone'], $tokens['hris_web']), true);
+    // since 09-12-2026 the requester of a candidate trip confirms OM's offer, as on an employee trip; OM may no longer record it
+    api_check('OM cannot record a candidate confirmation', wire('PATCH', $h.'confirm_dinas_candidate_offer', ['type' => 'hotel', 'id' => $candidate_hotel->id, 'id_round' => $candidate_round->id, 'offer_version' => 1, 'reason' => 'Candidate confirmed by phone'], $tokens['hris_web']), false);
+    api_check('candidate offer waits for the requester', ['code' => 200, 'raw' => '', 'data' => ['success' => $candidate_round->fresh()->confirmation_status === 'pending']], true);
     echo "HTTP role and lifecycle smoke completed.\n";
 } finally {
     foreach ($trips as $id) {

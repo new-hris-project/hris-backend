@@ -237,13 +237,9 @@ class DinasLifecycleController extends DinasOMController
 
     public function confirm_candidate_offer(Request $request)
     {
-        $input = $request->all();
-        if (! in_array($input['type'] ?? '', ['transport', 'hotel'], true)) {
-            return $this->jsonFalse(['message' => 'Type must be transport or hotel']);
-        }
-
-        return $this->mutate_booking($request, $input['type'] === 'transport' ? TrnDinasTransportModel::class : TrnDinasHotelModel::class,
-            fn ($row, $trip, $input, $by) => (new DinasBookingRoundService())->confirm($row, $input['id_round'] ?? '', $input['offer_version'] ?? '', true, $this->required_reason($input), $by, true), 'Candidate confirmation recorded');
+        // Since 09-12-2026 the requester of a candidate trip answers OM's offer (dinas_request/<type>/confirm), as on an employee trip:
+        // OM no longer records the answer for the candidate.
+        return $this->jsonFalse(['message' => __('domain.dinas_candidate_confirmation_by_requester')]);
     }
 
     public function history(Request $request): void

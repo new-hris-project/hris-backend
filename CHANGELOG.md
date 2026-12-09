@@ -17,11 +17,13 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 
 - **hris:** show approver and poster names, preview next numbers from the server
 - **hris:** keep every personal data center list on the server, fix rehire and labor cost
+- **dinas:** candidate trips wait for the requester's confirmation, file responses no longer fail
 
 ### Other
 
 - HRIS: initial clean snapshot (code only, no data)
 - HRIS backend update 08-12-2026: ESS payslip from HRIS, BPJS membership history, loans per salary item (D01/D02), late-hire import fix, Salary by Schedule not prorated again, Labor Costing fix
+- HRIS backend update 09-12-2026: Policy PCN Effective Date, loans as the old HRIS (rounded up, last installment = rest, import from the old schedule), written-off loans not taken by payroll
 
 <!-- unreleased:end -->
 

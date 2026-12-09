@@ -203,24 +203,18 @@ class DinasRescheduleService
         $round->confirmed_at = null;
         $round->confirmed_by = null;
         $round->confirmation_note = null;
-        $trip = $row->leg->dinas;
-        $candidate = $trip->kode_candidate !== null;
-        $rounds->confirm_for_candidate($round, $trip, $by);
         $round->updated_by = $by;
         $round->save();
-        $request->forceFill(['offer' => $offer, 'offer_version' => $round->offer_version, 'status' => $candidate ? 'issuing' : 'waiting_confirmation', 'updated_by' => $by])->save();
+        $request->forceFill(['offer' => $offer, 'offer_version' => $round->offer_version, 'status' => 'waiting_confirmation', 'updated_by' => $by])->save();
         $rounds->event($row, $round, 'reschedule_offer', $by, snapshot: ['offer' => $offer, 'id_request' => $request->id, 'biaya_reschedule' => $request->biaya_reschedule]);
     }
 
-    public function confirm(TrnDinasTransportModel|TrnDinasHotelModel $row, TrnDinasBookingRoundModel $round, bool $accept, ?string $reason, string $by, bool $candidate): TrnDinasBookingRoundModel
+    public function confirm(TrnDinasTransportModel|TrnDinasHotelModel $row, TrnDinasBookingRoundModel $round, bool $accept, ?string $reason, string $by): TrnDinasBookingRoundModel
     {
         $trip = $row->leg->dinas;
         $request = $this->active($row);
-        if ($candidate) {
-            (new DinasBookingService())->refuse_unless_om($by);
-        }
         if (! $request || $trip->canceled_at || $trip->rejected_at
-            || ($candidate ? $trip->nik !== null || trim($reason ?? '') === '' : ! (new DinasBookingRoundService())->may_confirm($trip, $by))
+            || ! (new DinasBookingRoundService())->may_confirm($trip, $by)
             || (! $accept && trim($reason ?? '') === '')) {
             throw DinasRefusal::key('reschedule_offer_traveller_or_sponsor_only');
         }
