@@ -90,9 +90,7 @@ class MovementModule extends EmployeeModule
                 $out[$k] = self::FIELDS[$k][1]." may not be changed by $name.";
             }
         }
-        if ($data['tanggal_awal_lokasi_fisik'] < $data['tanggal_efektif']) {
-            $out['tanggal_awal_lokasi_fisik'] = 'Must be on or after the Effective Date.';
-        }
+        // the Work Location may start before the Effective Date (the user, 10-12-2026: work location 01-12, company 01-01); the payroll reads each from its own date
 
         // employment type
         $from = $list('r_from');
@@ -166,7 +164,7 @@ class MovementModule extends EmployeeModule
 
     public function savedProblems(array $data): array
     {
-        $out = $data['tanggal_awal_lokasi_fisik'] !== '' && $data['tanggal_awal_lokasi_fisik'] < $data['tanggal_efektif'] ? ['tanggal_awal_lokasi_fisik' => 'Must be on or after the Effective Date.'] : [];
+        $out = [];
         // Policy PCN "Limitation PCN Effective Date": the effective date is on day 1 to N of its month (the user, 09-12-2026)
         $last = (int) $this->policy('pcn_lim_day');
         if ($this->policy('pcn_lim') === 'Yes' && $last > 0 && preg_match('/^\d{4}-\d\d-(\d\d)$/', $data['tanggal_efektif'], $m) && (int) $m[1] > $last) {
@@ -178,7 +176,10 @@ class MovementModule extends EmployeeModule
 
     public function notDue(array $data): ?string
     {
-        return $this->notBefore($data['tanggal_efektif'], 'PCN');
+        // from the earliest date: the Work Location Start Date may be before the Effective Date (the user, 10-12-2026)
+        $loc = (string) ($data['tanggal_awal_lokasi_fisik'] ?? '');
+
+        return $this->notBefore($loc !== '' && ($data['after_location'] ?? '') !== '' && $loc < $data['tanggal_efektif'] ? $loc : $data['tanggal_efektif'], 'PCN');
     }
 
     /** Policy PCN "Not Allow to approve PCN that already past the effective date" (the user, 09-12-2026) */

@@ -2367,6 +2367,22 @@
       "Active",
       "Inactive"
      ]
+    },
+    "sparepart_sph": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "No",
+      "Yes"
+     ]
+    },
+    "sparepart_back_pay": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Yes",
+      "No"
+     ]
     }
    },
    "extra": [],
@@ -5348,6 +5364,18 @@
     "amount_per_month": {
      "type": "money",
      "required": false
+    },
+    "sph_returned": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "No",
+      "Yes"
+     ]
+    },
+    "sph_date": {
+     "type": "date",
+     "required": false
     }
    }
   },
@@ -5506,6 +5534,43 @@
     },
     "ptkp_lama": {
      "type": "text",
+     "required": false
+    }
+   }
+  },
+  "/loan_sparepart": {
+   "title": "Loan Sparepart",
+   "menus": {
+    "open": [
+     "/loan_sparepart"
+    ],
+    "edit": [
+     "/loan_sparepart"
+    ]
+   },
+   "fields": {
+    "loan_id": {
+     "type": "text",
+     "required": true
+    },
+    "action": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "SPH Returned",
+      "Extend"
+     ]
+    },
+    "tanggal": {
+     "type": "date",
+     "required": true
+    },
+    "extend_to": {
+     "type": "date",
+     "required": false
+    },
+    "keterangan": {
+     "type": "area",
      "required": false
     }
    }

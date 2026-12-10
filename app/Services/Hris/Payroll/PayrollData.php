@@ -741,7 +741,7 @@ class PayrollData
             $lines[$l->transaction_id][] = [$l->item_code, Q::n($this->vault->open(SalaryVault::purpose('transaction_lines.amount', $l->employee_id), $l->amount_encrypted)), $l->quantity];
         }
         foreach ($db->table('transactions')->whereIn('employee_id', $ids)->where('status', 'Posted')->whereIn('type', [...$types, '/trn_pelanggaran', '/employee_movement'])
-            ->orderBy('id')->get(['id', 'type', 'employee_id', 'effective_date', 'effective_to', 'period', 'reason_code', 'posted_at', 'undo_data']) as $t) {
+            ->orderBy('id')->get(['id', 'type', 'employee_id', 'effective_date', 'effective_to', 'period', 'reason_code', 'posted_at', 'undo_data', 'data']) as $t) {
             $add = function (string $kind, array $row) use ($t) {
                 $this->rows[$kind][$t->employee_id][] = $row;
             };
@@ -771,7 +771,14 @@ class PayrollData
                     break;
                 default:
                     $undo = $opened($t, 'undo_data');
-                    $add('moves', ['from' => $t->effective_date, 'order' => $t->posted_at, 'changes' => $undo['employee'] ?? []]);
+                    $changes = $undo['employee'] ?? [];
+                    // a PCN whose Work Location starts on its own date (the user, 10-12-2026): the location counts from that date, the rest from the Effective Date
+                    $locFrom = $t->type === '/employee_movement' && isset($changes['physical_location_code']) ? (string) ($opened($t, 'data')['tanggal_awal_lokasi_fisik'] ?? '') : '';
+                    if ($locFrom !== '' && $locFrom !== $t->effective_date) {
+                        $add('moves', ['from' => $locFrom, 'order' => $t->posted_at, 'changes' => ['physical_location_code' => $changes['physical_location_code']]]);
+                        unset($changes['physical_location_code']);
+                    }
+                    $add('moves', ['from' => $t->effective_date, 'order' => $t->posted_at, 'changes' => $changes]);
                     // items of the salary decision that the PCN stops (MovementModule::criteriaStops): 0 from its date
                     if (! empty($undo['criteria_stop']) && $t->effective_date) {
                         $add('salary', ['from' => $t->effective_date, 'id' => $t->id, 'basic' => null, 'items' => array_fill_keys($undo['criteria_stop'], Q::n(0))]);

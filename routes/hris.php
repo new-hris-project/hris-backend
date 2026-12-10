@@ -212,6 +212,11 @@ Route::middleware('hris.session')->group(function () {
         Route::get('labor/report/employees', [LaborCostController::class, 'employees']);
         Route::get('labor/journal', [LaborCostController::class, 'journal']);
 
+        // the employees that Loan Sparepart may choose (the user, 10-12-2026)
+        Route::get('loans/sparepart-employees', [\App\Http\Controllers\Hris\LoanSparepartController::class, 'employees']);
+        // Send Payslip to e-mail, part of Salary Slip (the user, 10-12-2026)
+        Route::get('payroll/payslip-email', [\App\Http\Controllers\Hris\PayslipEmailController::class, 'index']);
+        Route::post('payroll/payslip-email', [\App\Http\Controllers\Hris\PayslipEmailController::class, 'send']);
         Route::get('payroll/runs', [PayrollController::class, 'index']);
         Route::get('payroll/candidates', [PayrollController::class, 'candidates']);
         Route::get('payroll/tax-year', [PayrollController::class, 'taxYear']);

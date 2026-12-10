@@ -86,7 +86,7 @@ return [
         '/pph_21', '/pph_income_master', '/pph_correction', '/pph_display_monthly', '/pph_display_annual', '/pph_ptkp_changes', '/ptkp_change', '/employee_ptkp', '/employee_last_spt',
         '/tax_simulation', '/rpt_pph_rekap', '/bupot_bulanan', '/bupot_a1', '/tax_check', '/policy_pph', '/ptkp', '/pph_pajak', '/pph_ter', '/biaya_jabatan', '/pph_pesangon', '/pph_template',
         '/komponen_pph', '/kpp', '/npwp_perusahaan', '/bpjs_premium', '/employee_bpjs_kesehatan', '/employee_bpjs_tk', '/rpt_jamsostek', '/rpt_astek', '/rpt_bpjs_kes', '/bpjs_tk_report',
-        '/policy_bpjs', '/bpjs_kesehatan', '/npp_bpjs_kes', '/bpjs_kes_reason', '/bpjs_tk', '/npp_bpjs_tk', '/employee_loan', '/loan_elimination', '/rpt_loan_monthly', '/rpt_loan_memo',
+        '/policy_bpjs', '/bpjs_kesehatan', '/npp_bpjs_kes', '/bpjs_kes_reason', '/bpjs_tk', '/npp_bpjs_tk', '/employee_loan', '/loan_sparepart', '/loan_elimination', '/rpt_loan_monthly', '/rpt_loan_memo',
         '/policy_loan', '/tipe_pinjaman', '/pinjaman_komponen_gaji', '/labor_cost', '/payroll_journal'],
     'buttons' => ['Add', 'Edit', 'Delete', 'Approve', 'Post', 'Unpost', 'Upload', 'Export'],
 ];

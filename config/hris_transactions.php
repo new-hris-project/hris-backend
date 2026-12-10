@@ -82,6 +82,12 @@ return [
         'number' => ['loan', 'loan'], 'posting' => ['loan', 'post_loan'],
         'positive' => ['total', 'tenor', 'amount_per_month'], 'whole' => ['tenor'],
     ],
+    '/loan_sparepart' => [
+        // SPH Returned or Extend of the spare part of a posted loan (the user, 10-12-2026); loan_id = the loan transaction
+        'module' => Transactions\LoanSparepartModule::class,
+        'date' => 'tanggal', 'effective' => 'tanggal', 'reason' => 'loan_id', 'description' => 'keterangan',
+        'posting' => ['loan', 'post_loan'],
+    ],
     '/leave_schedule' => [
         // a record of a date on or before the resign date may still be added for an employee who left
         'until_resign' => true,
