@@ -34,10 +34,10 @@ class NewEmployeeTest extends HrisTestCase
         $this->master('/posisi', 'J1', 'Title', ['level_start' => 'C1', 'level_end' => 'C2']);
         $this->master('/tipe_karyawan', 'PMN', 'Permanent', ['bulan' => 0]);
         $this->master('/tipe_karyawan', 'PRB', 'Probation', ['bulan' => 3]);
-        foreach (['I01' => ['System', 'Income'], 'I13' => ['Individual', 'Income'], 'I31' => ['System', 'Income'], 'I50' => ['Editable', 'Income'], 'D01' => ['Individual', 'Deduction']] as $k => [$m, $iod]) {
+        foreach (['I01' => ['System', 'Income'], 'I13' => ['Individual', 'Income'], 'I31' => ['System', 'Income'], 'I50' => ['Editable', 'Income'], 'I51' => ['Items by Criteria', 'Income'], 'D01' => ['Individual', 'Deduction']] as $k => [$m, $iod]) {
             $this->master('/komponen_gaji', $k, 'Item '.$k, ['metode' => $m, 'iod' => $iod]);
         }
-        $this->master('/template_gaji', 'SIL', 'Silver', ['tpl_items' => 'I01,I13,I31,I50,D01', 'kode_perusahaan' => '']);
+        $this->master('/template_gaji', 'SIL', 'Silver', ['tpl_items' => 'I01,I13,I31,I50,I51,D01', 'kode_perusahaan' => '']);
         $this->account('admin1', $this->group('ADM', 'Administrator'));
         $this->signIn('admin1')->assertOk();
     }
@@ -225,8 +225,9 @@ class NewEmployeeTest extends HrisTestCase
         DB::connection('hris')->table('master_records')->where('collection', '/detail_perusahaan')->delete();
 
         $this->bad(['salary' => ['salary_items' => '{"I13":"1"}']], 'salary.salary_items', 'Enter the basic salary.');
-        $this->bad(['salary' => ['salary_items' => '{"I01":"1","I50":"1","I99":"3"}']], 'salary.salary_items',
-            'I50 is not an Individual item; I99 is not in the salary template.');
+        // an Editable item is taken, as the old New Employee did (api-hris: Individual, Editable, Tunjangan Prestasi)
+        $this->bad(['salary' => ['salary_items' => '{"I01":"1","I50":"1","I51":"2","I99":"3"}']], 'salary.salary_items',
+            'I51 is not an Individual or Editable item; I99 is not in the salary template.');
         $this->master('/template_gaji', 'GLD', 'Gold', ['tpl_items' => 'I01', 'kode_perusahaan' => 'J26']);
         $this->bad(['salary' => ['template' => 'GLD']], 'salary.template', 'This is not a salary template of the company.');
         $this->bad(['salary' => ['salary_items' => '{"I01":-5}']], 'salary.salary_items', 'Use salary item codes with amounts of 0 or more, with at most 2 decimals.');

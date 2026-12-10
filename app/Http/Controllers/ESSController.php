@@ -883,6 +883,257 @@ class ESSController extends BaseController
         return $this->jsonTrue($res);
     }
 
+
+    // Copied from api-hris (ESSController, d91fdc6f) for the HRIS Medical module (the user, 10-12-2026), without the data scope of api-hris.
+    /**
+     * GET /report_medical_rekap?from=&to=&kode_perusahaan=&kode_department=&text= (Medical Recap, 2026-11-29): the "Rekap" sheet
+     * of the monthly medical recap. Claims approved by HR (not canceled) REQUESTED (created_at) in [from, to] (default: the
+     * payroll period, the 12th of last month to the 11th of this month). One row per employee and pembayaran muka (Employee /
+     * Perusahaan), so the amount paid to the employee stays apart from what the company paid first: company, job level,
+     * diagnoses, the paid amount (adjusted, else claimed) per medical type of mst_medical_type, and the total.
+     * Rawat Jalan of an employee on a ship (location code starting with SS) goes to its own column "Rawat Jalan Shipping".
+     * kode_perusahaan / kode_department filter on the employee's latest company and department; filter_options lists the
+     * companies and departments found in the period before those filters.
+     */
+    public function report_medical_rekap(Request $request): void
+    {
+        $input = $request->all();
+        $now = Carbon::now();
+        $default_from = $now->copy()->subMonthNoOverflow()->day(12)->startOfDay();
+        $from = isset($input['from']) && Carbon::hasFormat((string) $input['from'], 'Y-m-d')
+            ? Carbon::parse($input['from'])->startOfDay() : $default_from;
+        $to = isset($input['to']) && Carbon::hasFormat((string) $input['to'], 'Y-m-d')
+            ? Carbon::parse($input['to'])->endOfDay() : $default_from->copy()->addMonthNoOverflow()->subDay()->endOfDay();
+        $text = trim((string) ($input['text'] ?? ''));
+        $company = trim((string) ($input['kode_perusahaan'] ?? ''));
+        $department = trim((string) ($input['kode_department'] ?? ''));
+
+        // columns: the medical types of the master, Rawat Jalan split for ship crews
+        $types = collect();
+        foreach (MedicalTypeModel::query()->orderBy('kode')->get(['kode', 'medical_type']) as $t) {
+            $types->push(['kode' => $t->kode, 'nama' => $t->medical_type]);
+            if (strtolower(trim((string) $t->medical_type)) === 'rawat jalan') {
+                $types->push(['kode' => $t->kode.'_SS', 'nama' => $t->medical_type.' Shipping']);
+            }
+        }
+        $keys = $types->pluck('kode')->all();
+
+        $claims = TrnMedicalModel::query()
+            ->whereNull('canceled_at')->whereNotNull('approved_hrd_at')
+            ->whereBetween('created_at', [$from, $to])
+            ->when($text !== '', function ($q) use ($text) {
+                $like = '%'.$text.'%';
+                $q->where(fn ($q) => $q->where('nik', 'like', $like)->orWhereHas('biodata', fn ($b) => $b->where('nama', 'like', $like)));
+            })
+            ->with([
+                'biodata.riwayat_detail_perusahaan.detail_perusahaan.perusahaan',
+                'biodata.riwayat_tingkat_jabatan',
+                'biodata.riwayat_posisi.trn_posisi.trn_department.department',
+            ])
+            ->orderBy('created_at')->get();
+
+        $who = function ($m) {
+            $dp = $m->biodata?->riwayat_detail_perusahaan?->detail_perusahaan;
+            $dept = $m->biodata?->riwayat_posisi?->trn_posisi?->trn_department;
+
+            return [
+                'kode_perusahaan' => $dp?->kode_perusahaan,
+                'perusahaan' => $dp?->perusahaan?->nama,
+                'kode_lokasi' => $dp?->kode_lokasi,
+                'kode_department' => $dept?->kode_department,
+                'department' => $dept?->department?->nama,
+            ];
+        };
+
+        $options = ['perusahaan' => [], 'department' => []];
+        foreach ($claims as $m) {
+            $w = $who($m);
+            if ($w['kode_perusahaan']) $options['perusahaan'][$w['kode_perusahaan']] = $w['perusahaan'] ?? $w['kode_perusahaan'];
+            if ($w['kode_department']) $options['department'][$w['kode_department']] = $w['department'] ?? $w['kode_department'];
+        }
+
+        $claims = $claims->filter(function ($m) use ($who, $company, $department) {
+            $w = $who($m);
+
+            return ($company === '' || $w['kode_perusahaan'] === $company) && ($department === '' || $w['kode_department'] === $department);
+        });
+
+        $totals = array_fill_keys($keys, 0);
+        $rows = $claims->groupBy(fn ($m) => $m->nik.'|'.($m->pembayaran_muka ?? ''))->map(function ($items) use ($keys, $who, &$totals) {
+            $first = $items->first();
+            $w = $who($first);
+            $per_type = array_fill_keys($keys, 0);
+            foreach ($items as $m) {
+                $paid = (int) ($m->klaim_total_penyesuaian ?? $m->klaim_total ?? 0);
+                $key = $m->kode_medical_type;
+                if (isset($per_type[$key.'_SS']) && str_starts_with(strtoupper((string) $who($m)['kode_lokasi']), 'SS')) {
+                    $key .= '_SS';
+                }
+                $per_type[$key] = ($per_type[$key] ?? 0) + $paid;
+                $totals[$key] = ($totals[$key] ?? 0) + $paid;
+            }
+
+            return [
+                'nik' => (string) $first->nik,
+                'nama' => $first->biodata?->nama,
+                'perusahaan' => $w['perusahaan'],
+                'department' => $w['department'],
+                'gol' => $first->biodata?->riwayat_tingkat_jabatan?->kode_tingkat_jabatan,
+                'diagnosa' => $items->pluck('diagnosa')->filter()->unique()->implode('; '),
+                'pembayaran_muka' => $first->pembayaran_muka,
+                'jumlah_klaim' => $items->count(),
+                'per_type' => $per_type,
+                'total' => array_sum($per_type),
+            ];
+        })->sortBy([['perusahaan', 'asc'], ['nama', 'asc'], ['pembayaran_muka', 'asc']])->values();
+
+        asort($options['perusahaan']);
+        asort($options['department']);
+        $res['data'] = $rows->all();
+        $res['types'] = $types->all();
+        $res['totals'] = $totals;
+        $res['grand_total'] = array_sum($totals);
+        $res['from'] = $from->format('Y-m-d');
+        $res['to'] = $to->format('Y-m-d');
+        $res['filter_options'] = [
+            'perusahaan' => collect($options['perusahaan'])->map(fn ($nama, $kode) => ['kode' => (string) $kode, 'nama' => $nama])->values(),
+            'department' => collect($options['department'])->map(fn ($nama, $kode) => ['kode' => (string) $kode, 'nama' => $nama])->values(),
+        ];
+
+        $this->jsonTrue($res);
+    }
+
+    // Status of a medical claim for the HRIS lists: the key filters GET /medical_claim_list, same order as its timeline.
+    private const MEDICAL_STATUSES = ['pending_superior', 'waiting_om', 'approved', 'rejected', 'canceled'];
+
+    private function medical_status_scope($query, string $status)
+    {
+        return match ($status) {
+            'pending_superior' => $query->whereNull('canceled_at')->whereNull('approved_superior_at')->whereNull('rejected_superior_at')->whereNull('rejected_hrd_at'),
+            'waiting_om' => $query->whereNull('canceled_at')->whereNotNull('approved_superior_at')->whereNull('approved_hrd_at')->whereNull('rejected_hrd_at'),
+            'approved' => $query->whereNull('canceled_at')->whereNotNull('approved_hrd_at'),
+            'rejected' => $query->whereNull('canceled_at')->where(fn ($q) => $q->whereNotNull('rejected_superior_at')->orWhereNotNull('rejected_hrd_at')),
+            'canceled' => $query->whereNotNull('canceled_at'),
+            default => $query,
+        };
+    }
+
+    /**
+     * GET /medical_claim_list?status=&mine=&text=&page=&limit= (Medical Process and Medical Request, 2026-11-29).
+     * status = one of MEDICAL_STATUSES or empty for all; mine=1 = claims the user submitted (created_by), else every claim.
+     * Rows as trn_medical_ongoing plus nik, nama_karyawan, status_key and the people of the timeline. summary = count per
+     * status and approved_month_total (adjusted claim approved this month) for the same mine / text.
+     */
+    public function medical_claim_list(Request $request): void
+    {
+        $input = $request->all();
+        $nik = trim((string) $this->getNik($request->bearerToken()));
+        $status = (string) ($input['status'] ?? '');
+        if ($status !== '' && ! in_array($status, self::MEDICAL_STATUSES, true)) {
+            $this->jsonFalse(['message' => 'Status must be one of: '.implode(', ', self::MEDICAL_STATUSES)]);
+        }
+        // Medical Request without Medical Process (ess_medical_claim.view) only sees the claims the user created.
+        // HRIS (Hris\MedicalController) sends mine=1 when the user holds Medical Request without Medical Process.
+        $mine = filter_var($input['mine'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $text = trim((string) ($input['text'] ?? ''));
+        $limit = min(max((int) ($input['limit'] ?? 10), 1), 200);
+
+        $base = fn () => TrnMedicalModel::query()
+            ->when($mine, fn ($q) => $q->where('created_by', $nik))
+            ->when($text !== '', function ($q) use ($text) {
+                $like = '%'.$text.'%';
+                $q->where(fn ($q) => $q->where('id', 'like', $like)->orWhere('nik', 'like', $like)
+                    ->orWhereHas('biodata', fn ($b) => $b->where('nama', 'like', $like)));
+            });
+
+        $data = $this->medical_status_scope($base(), $status)->with([
+            'detail.expense',
+            'image',
+            'medical_type',
+            'keluarga',
+            'biodata.riwayat_detail_perusahaan.detail_perusahaan.perusahaan',
+            'biodata.riwayat_tingkat_jabatan',
+            'biodata.riwayat_posisi.trn_posisi.posisi',
+        // Newest first everywhere (UAT 2026-12-04); a queue sorts by when the claim reached it (updated_at).
+        ])->orderBy($status === 'waiting_om' || $status === 'pending_superior' ? 'updated_at' : 'created_at', 'desc')
+            ->orderBy('id', 'desc')
+            ->paginate($limit);
+
+        /** @var \Illuminate\Pagination\LengthAwarePaginator $data */
+        $batas_kamar = $this->batas_kamar_klaim($data->getCollection());
+        $people = collect($data->items())->flatMap(fn ($m) => [$m->created_by, $m->approved_superior_by, $m->rejected_superior_by,
+            $m->approved_hrd_by, $m->rejected_hrd_by, $m->canceled_by])->filter()->unique()->values();
+        $names = $people->isEmpty() ? collect() : BiodataModel::whereIn('nik', $people)->pluck('nama', 'nik');
+        $name = fn ($n) => $n ? ($names[$n] ?? $n) : null;
+
+        $rows = collect($data->items())->map(function ($item) use ($batas_kamar, $name) {
+            $status_key = match (true) {
+                (bool) $item->canceled_at => 'canceled',
+                (bool) $item->rejected_hrd_at || (bool) $item->rejected_superior_at => 'rejected',
+                (bool) $item->approved_hrd_at => 'approved',
+                (bool) $item->approved_superior_at => 'waiting_om',
+                default => 'pending_superior',
+            };
+
+            return array_merge($item->toArray(), [
+                'id' => (string) $item->id,
+                'nik' => $item->nik,
+                'nama_karyawan' => $item->biodata?->nama,
+                'id_medical_type' => (string) $item->kode_medical_type,
+                'medical_type' => $item->medical_type?->medical_type ?? null,
+                'id_keluarga' => $item->id_keluarga ? (string) $item->id_keluarga : null,
+                'nama_pasien' => $item->keluarga?->nama_keluarga ?? $item->biodata?->nama,
+                'hubungan_keluarga' => $item->keluarga?->relasi ?? null,
+                'nama_perusahaan' => $item->biodata?->riwayat_detail_perusahaan?->detail_perusahaan?->perusahaan?->nama ?? null,
+                'tingkat_jabatan' => $item->biodata?->riwayat_tingkat_jabatan?->kode_tingkat_jabatan ?? null,
+                'nama_jabatan' => $item->biodata?->riwayat_posisi?->trn_posisi?->posisi?->nama ?? null,
+                'batas_biaya_kamar' => $batas_kamar[(string) $item->id] ?? null,
+                'status' => match ($status_key) {
+                    'canceled' => 'Canceled',
+                    'rejected' => 'Rejected',
+                    'approved' => 'Approved by HR',
+                    'waiting_om' => 'Approved',
+                    default => 'Pending',
+                },
+                'status_key' => $status_key,
+                'nama_created_by' => $name($item->created_by),
+                'nama_approved_superior_by' => $name($item->approved_superior_by),
+                'nama_rejected_superior_by' => $name($item->rejected_superior_by),
+                'nama_approved_hrd_by' => $name($item->approved_hrd_by),
+                'nama_rejected_hrd_by' => $name($item->rejected_hrd_by),
+                'nama_canceled_by' => $name($item->canceled_by),
+                'created_at' => $item->created_at ? Carbon::parse($item->created_at)->format('Y-m-d H:i:s') : null,
+                'detail' => $item->detail->map(fn ($d) => [
+                    'id' => (string) $d->id,
+                    'id_expense' => (string) $d->kode_expense,
+                    'expense' => $d->expense?->nama ?? null,
+                    'jumlah_klaim' => (string) $d->jumlah_klaim,
+                    'deskripsi' => $d->deskripsi,
+                ]),
+                'image' => $item->image->pluck('image_path'),
+            ]);
+        });
+
+        $summary = [];
+        foreach (self::MEDICAL_STATUSES as $key) {
+            $summary[$key] = $this->medical_status_scope($base(), $key)->count();
+        }
+        $month = Carbon::now()->startOfMonth();
+        $summary['approved_month_total'] = (int) $this->medical_status_scope($base(), 'approved')
+            ->where('approved_hrd_at', '>=', $month)->where('approved_hrd_at', '<', $month->copy()->addMonth())
+            ->sum(DB::raw('COALESCE(klaim_total_penyesuaian, klaim_total)'));
+        $summary['approved_month_count'] = $this->medical_status_scope($base(), 'approved')
+            ->where('approved_hrd_at', '>=', $month)->where('approved_hrd_at', '<', $month->copy()->addMonth())->count();
+
+        $res['data'] = $rows->values()->all();
+        $res['total_page'] = $data->lastPage();
+        $res['current_page'] = $data->currentPage();
+        $res['total'] = $data->total();
+        $res['summary'] = $summary;
+
+        $this->jsonTrue($res);
+    }
+
     public function approved_medical(Request $request)
     {
         $input = $request->all();

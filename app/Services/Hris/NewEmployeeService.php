@@ -334,7 +334,7 @@ class NewEmployeeService
             if (! in_array($code, $allowed, true)) {
                 $bad[] = "$code is not in the salary template";
             } elseif ($code !== $basic && ! $this->individual($code)) {
-                $bad[] = "$code is not an Individual item";
+                $bad[] = "$code is not an Individual or Editable item";
             }
         }
         if ($bad) {
@@ -350,9 +350,10 @@ class NewEmployeeService
         $m = $this->master('/komponen_gaji', $code);
         $allowance = in_array($code, [$this->policies->value('pay', 'tp_code'), $this->policies->value('pay', 'ik_code')], true);
 
-        // an individual deduction (e.g. D99) too, as in a salary decision (the user, 03-12-2026)
+        // an individual deduction (e.g. D99) too, as in a salary decision (the user, 03-12-2026); an Editable item too, as the old
+        // New Employee took (api-hris EmployeeController NEW_EMPLOYEE_KOMPONEN_GAJI_TYPES: Individual, Editable, Tunjangan Prestasi)
         return $m !== null && ! in_array($code, config('hris.basic_items'), true)
-            && ($allowance || (strcasecmp((string) ($m['metode'] ?? ''), 'Individual') === 0 && ($m['sistem'] ?? '') === ''));
+            && ($allowance || (in_array(strtolower((string) ($m['metode'] ?? '')), ['individual', 'editable'], true) && ($m['sistem'] ?? '') === ''));
     }
 
     /** @return string[] */

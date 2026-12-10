@@ -804,7 +804,40 @@ class TemplateMedicalModel extends ParentModel
             'created_at' => $now,
         ]);
 
+        ## matched by the 5 fields (no NIK assignment yet): put the NIK on the template's list so the assignment screen shows it
+        if (empty($index['nik'][$nik])) {
+            self::tetapkan_karyawan((string)$nik, $versi->kode, $tahun, $by);
+        }
+
         return ['status' => 'generated', 'reason' => null, 'saldo' => $saldo_hasil, 'id_log_generate_medical' => $log->id] + $extra;
+    }
+
+    ## Puts $nik on the NIK list of template $kode from 1 Jan $tahun onwards (the version in force and every later one), like insert_ess_medical_template_assignment
+    ## Versions the NIK is already on are skipped. Runs after the saldo is committed on another connection, so a failure is swallowed and never undoes the saldo
+    public static function tetapkan_karyawan(string $nik, string $kode, int $tahun, mixed $by): void
+    {
+        try {
+            $versi = self::versi_assignment($kode, $tahun);
+            if ($versi->isEmpty()) {
+                return;
+            }
+
+            $sudah = TemplateMedicalKaryawanModel::whereIn('id_template_medical', $versi->pluck('id')->all())->where('nik', $nik)
+                ->pluck('id_template_medical')->flip()->all();
+
+            $now = Carbon::now()->format('Y-m-d H:i:s');
+            $baru = [];
+            foreach ($versi as $item) {
+                if (!isset($sudah[$item->id])) {
+                    $baru[] = ['id_template_medical' => $item->id, 'nik' => $nik, 'created_at' => $now, 'created_by' => $by, 'updated_at' => $now, 'updated_by' => $by];
+                }
+            }
+            if (!empty($baru)) {
+                TemplateMedicalKaryawanModel::insert($baru);
+            }
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 
     ## Un-posts every re-generate caused by $referensi (newest first): deletes the balances it created, restores the ones it updated

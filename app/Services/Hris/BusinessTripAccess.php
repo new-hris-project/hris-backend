@@ -9,7 +9,7 @@ namespace App\Services\Hris;
  * them into the action keys of the old app (hris_web.<ess|om>.<feature>.<action>), which config/access_routes.php asks for.
  * A key is [menu, button]: the button null means the menu may be opened.
  */
-class BusinessTripAccess
+class BusinessTripAccess extends LegacyModuleAccess
 {
     public const REQUEST = '/ess_dinas_reservation';
 
@@ -67,64 +67,4 @@ class BusinessTripAccess
         'hris_web.om.ess_transport_accommodation.cancel' => [self::OM, 'Delete'],
         'hris_web.om.ess_transport_accommodation.cancel_trip' => [self::OM, 'Delete'],
     ];
-
-    private const VERB = ['view' => null, 'create' => 'Add', 'edit' => 'Edit', 'delete' => 'Delete'];
-
-    public function __construct(private AccessService $access)
-    {
-    }
-
-    /** key => [menu, button] for every key of the module */
-    public static function map(): array
-    {
-        $out = self::ACTIONS;
-        foreach (self::MASTERS as $feature => $menu) {
-            foreach (self::VERB as $verb => $button) {
-                $out["hris_web.ess.$feature.$verb"] = [$menu, $button];
-            }
-        }
-
-        return $out;
-    }
-
-    /** whether a key of the old app belongs to Business Trip (only these may be asked through HRIS) */
-    public static function owns(string $key): bool
-    {
-        return array_key_exists($key, self::map());
-    }
-
-    /** @return string[] the full keys (hris_web....) the user holds */
-    public function keys(object $user): array
-    {
-        $menus = $this->access->menus($user);
-        $out = [];
-        foreach (self::map() as $key => [$menu, $button]) {
-            if ($menus === null || (array_key_exists($menu, $menus) && ($button === null || in_array($button, $menus[$menu], true)))) {
-                $out[] = $key;
-            }
-        }
-
-        return $out;
-    }
-
-    public function holds(object $user, string $key): bool
-    {
-        return in_array($key, $this->keys($user), true);
-    }
-
-    /** whether the user opens any menu of the module (a lookup without its own key) */
-    public function opensModule(object $user): bool
-    {
-        $menus = $this->access->menus($user);
-        if ($menus === null) {
-            return true;
-        }
-        foreach (array_merge(self::MENUS, array_values(self::MASTERS)) as $m) {
-            if (array_key_exists($m, $menus)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
 }

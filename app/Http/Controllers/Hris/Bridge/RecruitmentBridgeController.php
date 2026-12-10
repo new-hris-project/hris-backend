@@ -34,7 +34,7 @@ class RecruitmentBridgeController extends Controller
         try {
             $this->service->check($this->map->map($request->all()), [], $request->attributes->get('hris_user'), null);
         } catch (ValidationException $e) {
-            return $this->refused("Stage $stage data is not valid", $e->errors());
+            return $this->refused("Stage $stage data is not valid", self::portalErrors($e->errors()));
         }
 
         return response()->json(['success' => true, 'message' => "Stage $stage data is valid"]);
@@ -78,12 +78,47 @@ class RecruitmentBridgeController extends Controller
         try {
             $response = $id === null ? app(NewEmployeeController::class)->store($inner) : app(NewEmployeeController::class)->show($inner, $id);
         } catch (ValidationException $e) {
-            return $this->refused('New employee data is not valid', $e->errors());
+            return $this->refused('New employee data is not valid', self::portalErrors($e->errors()));
         } catch (HrisStop $e) {
             return $this->refused($e->status === 404 ? 'New employee not found' : $e->getMessage(), null, $e->status === 403 ? 403 : 400);
         }
 
         return $response->getData(true)['data'];
+    }
+
+    /** HRIS's part of the mapped data => the portal's section (the keys of the old api-hris answer) */
+    private const SECTIONS = ['profile' => 'employee_profile', 'lists.family' => 'family', 'lists.education' => 'formal_education',
+        'lists.id_card' => 'identity_card', 'lists.emergency' => 'emergency_contact', 'lists.job_experience' => 'job_experience',
+        'salary' => 'salary', 'bank' => 'bank_account', 'tax' => 'pph_status', 'last_spt' => 'last_spt',
+        'bpjs_employment' => 'bpjs_tk', 'bpjs_health' => 'bpjs_kes'];
+
+    /**
+     * The errors of New Employee (keys of HRIS's own data: profile.employee_type_code, lists.family.0.nama) in the shape the portal reads
+     * (HrisPreview::sectionErrors): employee_profile and the one-row sections a list of messages, the list sections [row => messages].
+     * The field stays in each message, so the reader sees what to fix. Keys of no known part go under employee_profile.
+     */
+    public static function portalErrors(array $errors): array
+    {
+        $out = [];
+        foreach ($errors as $key => $messages) {
+            $key = (string) $key;
+            $part = collect(array_keys(self::SECTIONS))->sortByDesc('strlen')->first(fn ($p) => $key === $p || str_starts_with($key, $p.'.'));
+            $section = $part ? self::SECTIONS[$part] : 'employee_profile';
+            $rest = $part ? ltrim(substr($key, strlen($part)), '.') : $key;
+            $row = null;
+            if ($part && str_starts_with($part, 'lists.') && preg_match('/^(\d+)(?:\.(.*))?$/', $rest, $m)) {
+                $row = (int) $m[1];
+                $rest = $m[2] ?? '';
+            }
+            $text = array_map(fn ($msg) => ($rest !== '' ? $rest.': ' : '').$msg, (array) $messages);
+            if ($row === null) {
+                $out[$section] = array_merge(array_is_list($out[$section] ?? []) ? ($out[$section] ?? []) : [], $text);
+            } else {
+                $out[$section][$row] = array_merge($out[$section][$row] ?? [], $text);
+            }
+        }
+
+        return $out;
     }
 
     /** the old answer: 400 with the message and the errors per field */

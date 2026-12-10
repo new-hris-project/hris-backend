@@ -104,7 +104,7 @@ class RecruitmentBridgeTest extends HrisTestCase
 
         $this->bridge('POST', 'new_employee_form_validation_stage_1', $t, $this->payload())->assertOk()->assertJson(['success' => true, 'message' => 'Stage 1 data is valid']);
         $this->bridge('POST', 'new_employee_form_validation_stage_2', $t, $this->payload(['employee_profile' => ['kode_posisi' => 'NOPE']]))->assertStatus(400)
-            ->assertJsonPath('success', false)->assertJsonStructure(['errors' => ['profile.job_title_code']]);
+            ->assertJsonPath('success', false)->assertJson(fn ($j) => $j->etc()->where('errors.employee_profile', fn ($m) => collect($m)->contains(fn ($x) => str_starts_with($x, 'job_title_code: '))));
 
         $r = $this->bridge('POST', 'new_employee_form', $t, $this->payload())->assertOk()->assertJsonPath('success', true);
         $id = $r->json('data.id');
@@ -171,7 +171,8 @@ class RecruitmentBridgeTest extends HrisTestCase
         // only half of the last SPT: refused
         $half = $body;
         unset($half['last_spt'][0]['spt18']);
-        $in('test-internal-key')->json('POST', '/hris-bridge/new_employee_form', $half)->assertStatus(400)->assertJsonStructure(['errors' => ['last_spt.spt_process_date']]);
+        $in('test-internal-key')->json('POST', '/hris-bridge/new_employee_form', $half)->assertStatus(400)
+            ->assertJson(fn ($j) => $j->etc()->where('errors.last_spt', fn ($m) => collect($m)->contains(fn ($x) => str_starts_with($x, 'spt_process_date: '))));
 
         $id = $in('test-internal-key')->json('POST', '/hris-bridge/new_employee_form', $body)->assertOk()->json('data.id');
         $this->signIn('hr1')->assertOk();
@@ -197,5 +198,17 @@ class RecruitmentBridgeTest extends HrisTestCase
         $this->assertSame(['Active', "new-employee-$id"], [$spt->status, $spt->record_key]);
         $this->assertSame(['spt_process_date' => '2026-11-30', 'spt_13' => '45000000', 'spt_18' => '1200000'], app(\App\Services\Hris\ModuleStore::class)->private($spt));
         $this->assertStringNotContainsString('45000000', (string) $spt->data);
+    }
+
+    public function test_hris_errors_come_back_under_the_sections_of_the_portal(): void
+    {
+        $out = \App\Http\Controllers\Hris\Bridge\RecruitmentBridgeController::portalErrors([
+            'profile.employee_type_code' => ['This code is not found or not active.'],
+            'lists.family.1.nama' => ['Required.'], 'lists.family.1.tgl' => ['Not a date.'],
+            'salary.salary_items' => ['I51 is not an Individual or Editable item.'], 'other' => ['x'],
+        ]);
+        $this->assertSame(['employee_type_code: This code is not found or not active.', 'other: x'], $out['employee_profile']);
+        $this->assertSame([1 => ['nama: Required.', 'tgl: Not a date.']], $out['family']);
+        $this->assertSame(['salary_items: I51 is not an Individual or Editable item.'], $out['salary']);
     }
 }

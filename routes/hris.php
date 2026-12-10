@@ -49,6 +49,7 @@ Route::middleware('hris.session')->group(function () {
     // Business Trip: the old API of the ESS data, for the signed-in user (BusinessTripController, the user 09-12-2026)
     Route::get('business-trip-employees', [\App\Http\Controllers\Hris\BusinessTripController::class, 'employees']);
     Route::match(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], 'business-trip/{path}', [\App\Http\Controllers\Hris\BusinessTripController::class, 'forward'])->where('path', '[A-Za-z0-9/_.-]+');
+    Route::match(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], 'medical-ess/{path}', [\App\Http\Controllers\Hris\MedicalEssController::class, 'forward'])->where('path', '[A-Za-z0-9/_.-]+');
     Route::match(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], 'recruitment-portal/{path}', [RecruitmentPortalController::class, 'forward'])->where('path', '[A-Za-z0-9/_.@+-]+');
     Route::post('auth/password', [AuthController::class, 'changePassword']);
     Route::post('auth/confirm', [AuthController::class, 'confirmPassword']);

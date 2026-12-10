@@ -479,6 +479,8 @@ Route::middleware([CorsAuth::class, CaptureUserAgent::class])->group(function ()
         Route::get('/plafon_cuti', [ESSTransaksiController::class, 'get_plafon_cuti']);
         Route::post('/cron/generate_cuti', [ESSTransaksiController::class, 'generate_cuti']);
         Route::post('/cron/generate_medical', [ESSTransaksiController::class, 'generate_medical']);
+        // the Generate button of the HRIS app (Generate Medical Balance) posts here; key 'POST generate_medical' (10-12-2026)
+        Route::post('/generate_medical', [ESSTransaksiController::class, 'generate_medical']);
         Route::get('/saldo_medical', [ESSTransaksiController::class, 'get_saldo_medical']);
         Route::get('/log_generate_medical', [ESSTransaksiController::class, 'get_log_generate_medical']);
         Route::post('/regenerate_medical', [ESSTransaksiController::class, 'regenerate_medical']);
@@ -508,6 +510,8 @@ Route::middleware([CorsAuth::class, CaptureUserAgent::class])->group(function ()
 
         Route::get('/trn_medical', [ESSController::class, 'trn_medical']);
         Route::get('/trn_medical_ongoing', [ESSController::class, 'trn_medical_ongoing']);
+        Route::get('/medical_claim_list', [ESSController::class, 'medical_claim_list']);
+        Route::get('/report_medical_rekap', [ESSController::class, 'report_medical_rekap']);
         Route::post('/approved_medical', [ESSController::class, 'approved_medical']);
         Route::post('/rejected_medical', [ESSController::class, 'rejected_medical']);
         Route::put('/update_medical_detail', [ESSController::class, 'update_medical_detail']);

@@ -531,13 +531,14 @@ $routes = [
 
     // ESS MASTER
     'GET ess_activity' => 'hris_web.ess.ess_activity.view',
-    'GET ess_expense' => ['hris_web.ess.ess_expense.view', 'hris_web.ess.ess_medical_claim.view'],
+    'GET ess_expense' => ['hris_web.ess.ess_expense.view', 'hris_web.ess.ess_medical_claim.view', 'hris_web.ess.ess_medical_request.view'],
     'GET ess_hotel' => 'hris_web.ess.ess_hotel.view',
     'GET ess_kelas_kamar' => 'hris_web.ess.ess_kelas_kamar.view',
     'GET ess_medical_plafon' => 'hris_web.ess.ess_medical_plafon.view',
     'GET ess_medical_type' => [
         'hris_web.ess.ess_expense.view',
         'hris_web.ess.ess_medical_claim.view',
+        'hris_web.ess.ess_medical_request.view',
         'hris_web.ess.ess_medical_plafon.view',
         'hris_web.ess.ess_medical_type.view',
     ],
@@ -638,11 +639,14 @@ $routes = [
     'POST batas_plafon_cuti' => 'hris_web.ess.generate_cuti.generate',
     'PUT batas_plafon_cuti' => 'hris_web.ess.generate_cuti.generate',
     'DELETE batas_plafon_cuti' => 'hris_web.ess.generate_cuti.generate',
-    'GET medical' => 'hris_web.ess.ess_medical_claim.view',
-    'GET saldo_medical' => 'hris_web.ess.ess_medical_claim.view',
-    'POST medical' => 'hris_web.ess.ess_medical_claim.create',
-    'GET family_member' => 'hris_web.ess.ess_medical_claim.view',
-    'GET employees' => 'hris_web.ess.ess_medical_claim.view',
+    // The claim form: Medical Process (create) and Medical Request (create) share it (api-hris)
+    'GET medical' => ['hris_web.ess.ess_medical_claim.view', 'hris_web.ess.ess_medical_request.view'],
+    // + Generate Medical Balance lists the balances it made (the old app refused a user with only that menu, 10-12-2026)
+    'GET saldo_medical' => ['hris_web.ess.ess_medical_claim.view', 'hris_web.ess.ess_medical_request.view', 'hris_web.ess.generate_medical.view'],
+    'POST medical' => ['hris_web.ess.ess_medical_claim.create', 'hris_web.ess.ess_medical_request.create'],
+    'GET family_member' => ['hris_web.ess.ess_medical_claim.view', 'hris_web.ess.ess_medical_request.view'],
+    // the employee picker of Medical Template Assignment (Assign) and Generate Medical Balance (Re-generate Employee) too (10-12-2026)
+    'GET employees' => ['hris_web.ess.ess_medical_claim.view', 'hris_web.ess.ess_medical_request.view', 'hris_web.ess.ess_medical_template_assignment.create', 'hris_web.ess.generate_medical.generate'],
     'GET attendance_template' => 'hris_web.ess.upload_attendance.view',
     'POST upload_attendance' => ['hris_web.ess.upload_attendance.upload', 'hris_web.ess.upload_attendance.import'],
 
@@ -658,9 +662,13 @@ $routes = [
     'GET ess_file' => [
         'hris_web.om.ess_transport_accommodation.view',
         'hris_web.ess.ess_medical_claim.view',
+        'hris_web.ess.ess_medical_request.view', // receipts of the requester's own claims
     ],
     'GET trn_medical' => 'hris_web.ess.ess_medical_claim.view',
     'GET trn_medical_ongoing' => 'hris_web.ess.ess_medical_claim.view',
+    // Medical Request alone only lists the claims the user created (HRIS sends mine=1)
+    'GET medical_claim_list' => ['hris_web.ess.ess_medical_claim.view', 'hris_web.ess.ess_medical_request.view'],
+    'GET report_medical_rekap' => 'hris_web.om.ess_medical_recap.view',
     'POST approved_medical' => 'hris_web.ess.ess_medical_claim.approve',
     'POST rejected_medical' => 'hris_web.ess.ess_medical_claim.reject',
     'PUT update_medical_detail' => 'hris_web.ess.ess_medical_claim.approve', // claim details are corrected while reviewing
