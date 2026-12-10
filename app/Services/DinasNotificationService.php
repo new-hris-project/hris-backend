@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\BiodataModel;
-use App\Models\DinasOmAssignmentModel;
 use App\Models\TrnDinasBookingRoundModel;
 use App\Models\TrnDinasChangeLogModel;
 use App\Models\TrnDinasHotelModel;
@@ -317,12 +316,15 @@ class DinasNotificationService
         $this->send($claimed_by ? [$claimed_by] : $this->om_niks(), $subject, $message);
     }
 
-    /** @return array<int, string> */
+    /**
+     * Who gets the emails meant for OM: the users whose HRIS User Group works in Accommodation & Transport (role, not the
+     * organization structure; the user, 10-12-2026, as api-ess).
+     *
+     * @return array<int, string>
+     */
     private function om_niks(): array
     {
-        $model = new DinasOmAssignmentModel();
-
-        return $model->activeOfficeManagement(Carbon::today()->toDateString())->distinct()->pluck($model->getTable().'.nik')->all();
+        return app(\App\Services\Hris\RoleHolders::class)->om();
     }
 
     private function after_commit(string $failure, string $id, callable $work): void

@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\DinasOmAssignmentModel;
 use App\Models\MstDinasKelasMaskapaiModel;
 use App\Models\MstDinasMediaModel;
 use App\Models\MstDinasMetodePembayaranModel;
@@ -23,12 +22,21 @@ use Carbon\Carbon;
 // OM booking and per-passenger issuing, shared by transport and hotel rows (spec "Approach A"). Guards throw DinasRefusal.
 class DinasBookingService
 {
-    // Office Management = holds an active position whose master title starts with "OM " (OM Officer, OM Clerk), today.
+    // Office Management = holds a working action of the HRIS web Accommodation & Transport (role, not the organization
+    // structure; the user, 10-12-2026). Same keys as api-ess DinasBookingService::OM_KEYS. In HRIS the keys are the User Group buttons.
+    public const OM_KEYS = [
+        'hris_web.om.ess_transport_accommodation.book',
+        'hris_web.om.ess_transport_accommodation.issue',
+        'hris_web.om.ess_transport_accommodation.edit',
+        'hris_web.om.ess_transport_accommodation.cancel',
+        'hris_web.om.ess_transport_accommodation.create_room',
+        'hris_web.om.ess_transport_accommodation.cancel_trip',
+        'hris_web.om.ess_transport_accommodation.close_trip',
+    ];
+
     public function is_om(string $nik): bool
     {
-        $today = Carbon::now()->format('Y-m-d');
-
-        return DinasOmAssignmentModel::officeManagement($nik, $today)->exists();
+        return app(AccessKeyService::class)->holds_any($nik, self::OM_KEYS);
     }
 
     // Only OM may upload booking and ticket files.

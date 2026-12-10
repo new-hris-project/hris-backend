@@ -71,14 +71,6 @@ class RecruitmentPortalController extends HrisController
             $files[$field] = ['name' => mb_substr(basename((string) ($f['name'] ?? 'file')), 0, 200), 'content' => $bin];
         }
         unset($body['_files']);
-        // the recruiter of a PTK is set in HRIS User Group (a user whose group opens Recruitment Process), not by the structure (the user,
-        // 10-12-2026): HRIS checks it here, the portal trusts a call of HRIS
-        if ($method === 'PUT' && fnmatch('talent-requests/*/recruiter', $path, FNM_PATHNAME)) {
-            $pick = trim((string) ($body['nik_recruiter'] ?? ''));
-            if ($pick === '' || ! in_array($pick, array_column($this->recruiterList(''), 'nik'), true)) {
-                return $this->fail(422, 'NOT_RECRUITER', 'Choose a recruiter: an active HRIS user whose user group opens Recruitment Process.');
-            }
-        }
         // the signer of a letter is a member of a User Group (the user, 10-12-2026): one member signs, of several the user picks one
         foreach (self::SIGNED as $pattern => $role) {
             if ($method === 'POST' && fnmatch($pattern, $path, FNM_PATHNAME)) {

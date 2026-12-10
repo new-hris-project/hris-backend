@@ -155,7 +155,7 @@ class RecruitmentPortalTest extends HrisTestCase
         $this->api('POST', 'recruitment-portal/candidates/manual', ['nama_depan' => 'x'])->assertStatus(403);
     }
 
-    public function test_the_recruiters_are_the_users_whose_group_opens_recruitment_process(): void
+    public function test_the_recruiter_list_of_hris_and_assigning_through_the_portal(): void
     {
         $ptk = $this->group('PTK', 'Ordinary', ['/recruitment_employee_request' => ['Edit']]);
         $this->account('hr', $ptk, ['employee_no' => 'E001', 'name' => 'Head HR']);
@@ -165,11 +165,11 @@ class RecruitmentPortalTest extends HrisTestCase
         $this->signIn('hr')->assertOk();
         $this->api('GET', 'recruitment-recruiters')->assertOk()->assertJsonPath('data', [['nik' => 'E002', 'nama' => 'Rina Recruiter']]);
         $this->api('GET', 'recruitment-recruiters?search=zzz')->assertOk()->assertJsonPath('data', []);
-        // assigning one: HRIS refuses a user who is not a recruiter before the portal is called (the user, 10-12-2026)
+        // assigning one: the list of Assign Recruiter comes from the structure (portal, the user 10-12-2026), so HRIS forwards the
+        // choice and the portal checks it
         Http::fake(['portal.test/*' => Http::response($this->sealed(['success' => true]))]);
-        $this->api('PUT', 'recruitment-portal/talent-requests/PTK1/recruiter', ['nik_recruiter' => 'E003'])->assertStatus(422)->assertJsonPath('code', 'NOT_RECRUITER');
-        Http::assertNothingSent();
-        $this->api('PUT', 'recruitment-portal/talent-requests/PTK1/recruiter', ['nik_recruiter' => 'E002'])->assertOk();
+        $this->api('PUT', 'recruitment-portal/talent-requests/PTK1/recruiter', ['nik_recruiter' => 'E003'])->assertOk();
+        Http::assertSentCount(1);
         $this->signIn('pay')->assertOk();
         $this->api('GET', 'recruitment-recruiters')->assertStatus(403);
     }

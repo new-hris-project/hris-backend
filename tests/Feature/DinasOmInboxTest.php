@@ -22,7 +22,7 @@ class DinasOmInboxTest extends DinasDatabaseTestCase
         $this->table('trn_dinas_hotel', ['id_destination', 'id_current_booking_round', 'booking_at', 'canceled_at']);
         $this->table('trn_dinas_hotel_passenger', ['id_hotel', 'id_passenger', 'issued_at']);
         $this->table('trn_dinas_change_log', ['id_dinas', 'notification_pending', 'seen_by_om_at']);
-        DB::table('trn_struktur_organisasi')->insert(['nik' => 'OM2', 'start_date' => '2020-01-01', 'id_so_detail' => 1]);
+        $this->seedOm('OM', 'OM2');
     }
 
     private function events(string $kind): int

@@ -76,16 +76,14 @@ abstract class DinasDatabaseTestCase extends TestCase
         });
     }
 
-    protected function seedOm(): void
+    // OM is a role (the working actions of Accommodation & Transport), not an OM seat of the organization structure (10-12-2026)
+    protected function seedOm(string ...$niks): void
     {
-        $this->table('trn_struktur_organisasi', ['nik', 'start_date', 'end_date', 'id_so_detail']);
-        $this->table('mst_struktur_organisasi_detail', ['id_trn_posisi']);
-        $this->table('trn_posisi', ['kode_posisi']);
-        $this->table('mst_posisi', ['kode', 'nama', 'aktif']);
-        DB::table('mst_posisi')->insert(['id' => 1, 'kode' => 'OM', 'nama' => 'OM Officer', 'aktif' => 1]);
-        DB::table('trn_posisi')->insert(['id' => 1, 'kode_posisi' => 'OM']);
-        DB::table('mst_struktur_organisasi_detail')->insert(['id' => 1, 'id_trn_posisi' => 1]);
-        DB::table('trn_struktur_organisasi')->insert(['nik' => 'OM', 'start_date' => '2020-01-01', 'id_so_detail' => 1]);
+        $niks = $niks ?: ['OM'];
+        foreach ($niks as $nik) {
+            \Illuminate\Support\Facades\Cache::put('access_keys:'.$nik, \App\Services\DinasBookingService::OM_KEYS, 3600);
+        }
+        \Illuminate\Support\Facades\Cache::put('access_holders:'.\App\Services\Hris\RoleHolders::OM_EMAIL_KEY, $niks, 3600);
     }
 
     /** @return array{TrnDinasTransportModel, TrnDinasTransportPassengerModel, TrnDinasBookingRoundModel} */

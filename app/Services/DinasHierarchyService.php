@@ -2,37 +2,30 @@
 
 namespace App\Services;
 
-use App\Models\BiodataModel;
-use App\Models\SODetailModel;
-use App\Models\TrnSOModel;
-use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 class DinasHierarchyService
 {
+    /**
+     * The superiors above the requester, by the chain of direct superiors of the new HRIS (employees.manager_employee_id), not by
+     * the slots of the organization structure (the user, 10-12-2026: modules read roles and employee data, the structure only for
+     * PTK). The level group comes from the job level of HRIS. Same rule as before: requester C-H, superiors of a higher group C-H.
+     */
     public function superior_niks(string $requester_nik, string $on_date): array
     {
-        $employee = BiodataModel::with('riwayat_tingkat_jabatan.tingkat_jabatan')->where('nik', $requester_nik)->first();
-        $group = strtoupper(trim((string) $employee?->riwayat_tingkat_jabatan?->tingkat_jabatan?->kode_grup_tingkat_jabatan));
-        if (! preg_match('/^[C-H]$/', $group)) {
+        $db = DB::connection('hris');
+        $group = $db->table('master_records')->where('collection', '/tingkat_jabatan')->get(['record_key', 'data'])
+            ->mapWithKeys(fn ($r) => [(string) $r->record_key => strtoupper(trim((string) ((json_decode((string) $r->data, true) ?: [])['kode_jl_group'] ?? '')))])->all();
+        $staff = $db->table('employees')->where(fn ($q) => $q->whereNull('resign_date')->orWhere('resign_date', '>=', $on_date))
+            ->get(['id', 'employee_no', 'manager_employee_id', 'job_level_code']);
+        $me = $staff->firstWhere('employee_no', $requester_nik);
+        if (! $me) {
             return [];
         }
-        $assignments = TrnSOModel::where('start_date', '<=', $on_date)
-            ->where(static fn (Builder $q): Builder => $q->whereNull('end_date')->orWhere('end_date', '>', $on_date));
-        $seats = (clone $assignments)->where('nik', $requester_nik)->pluck('id_so_detail')->all();
-        if (! $seats) {
-            return [];
-        }
-        $nodes = SODetailModel::pluck('id_so_detail', 'id')->all();
-        $ancestors = $this->ancestor_ids($seats, $nodes);
-        $holders = [];
-        foreach ((clone $assignments)->whereIn('id_so_detail', $ancestors)->with('biodata.riwayat_tingkat_jabatan.tingkat_jabatan')->get() as $assignment) {
-            $holders[$assignment->id_so_detail][] = [
-                'nik' => (string) $assignment->nik,
-                'group' => strtoupper(trim((string) $assignment->biodata?->riwayat_tingkat_jabatan?->tingkat_jabatan?->kode_grup_tingkat_jabatan)),
-            ];
-        }
+        $nodes = $staff->mapWithKeys(fn ($e) => [(int) $e->id => $e->manager_employee_id ? (int) $e->manager_employee_id : null])->all();
+        $holders = $staff->mapWithKeys(fn ($e) => [(int) $e->id => [['nik' => (string) $e->employee_no, 'group' => $group[(string) $e->job_level_code] ?? '']]])->all();
 
-        return array_values(array_diff($this->select_superiors($group, $seats, $nodes, $holders), [$requester_nik]));
+        return array_values(array_diff($this->select_superiors($group[(string) $me->job_level_code] ?? '', [(int) $me->id], $nodes, $holders), [$requester_nik]));
     }
 
     public function select_superiors(string $requester_group, array $seats, array $nodes, array $holders): array

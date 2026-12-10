@@ -356,7 +356,7 @@ class DinasNotificationTest extends DinasDatabaseTestCase
     {
         $this->bookedTransport();
         $this->seedOm();
-        DB::table('trn_struktur_organisasi')->insert(['nik' => 'OM2', 'start_date' => '2020-01-01', 'id_so_detail' => 1]);
+        $this->seedOm('OM', 'OM2');
         $this->table('mst_biodata', ['nik', 'nama', 'email_kantor', 'email_pribadi']);
         DB::table('mst_biodata')->insert(['nik' => 'OM', 'email_kantor' => 'om1@example.test']);
         DB::table('mst_biodata')->insert(['nik' => 'OM2', 'email_pribadi' => 'om2@example.test']);
