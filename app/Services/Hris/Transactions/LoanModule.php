@@ -19,14 +19,29 @@ class LoanModule extends Module
 {
     public function prepare(array $data, ?object $employee = null): array
     {
+        // two ways (the user, 10-12-2026): By Tenor gives the tenor and the system finds the installment; By Amount gives the
+        // installment and the system finds the tenor. Either way the last installment is the rest of the loan (LoanSchedule).
+        $data['loan_by'] = ($data['loan_by'] ?? '') === 'By Amount' ? 'By Amount' : 'By Tenor';
+        if ($data['loan_by'] === 'By Amount') {
+            $amount = (string) ($data['amount_per_month'] ?? '');
+            if (preg_match('/^[1-9]\d{0,14}$/', $amount) && is_numeric($data['total']) && Q::pos($data['total']) && Q::cmp($amount, $data['total']) <= 0) {
+                $data['tenor'] = Q::text(Q::ceil(Q::div($data['total'], $amount)));
+            }
+
+            return $this->sph($data);
+        }
         $data['tenor'] = $data['tenor'] === '' ? '1' : $data['tenor'];
-        // always the loan amount / tenor; the form cannot change it (UAT 09-12-2026). Whole rupiah, rounded down as the payroll of the old HRIS (the user, 10-12-2026);
-        // the last installment is the rest of the loan (LoanSchedule)
+        // always the loan amount / tenor; the form cannot change it (UAT 09-12-2026). Whole rupiah, rounded down as the payroll of the old HRIS (the user, 10-12-2026)
         if (preg_match('/^[1-9]\d{0,11}$/', $data['tenor']) && is_numeric($data['total'])) {
             $data['amount_per_month'] = Q::text(Q::floor(Q::div($data['total'], $data['tenor'])));
         }
 
-        // SPH Returned (the user, 10-12-2026): a date means the SPH is returned
+        return $this->sph($data);
+    }
+
+    /** SPH Returned (the user, 10-12-2026): a date means the SPH is returned. */
+    private function sph(array $data): array
+    {
         $data['sph_returned'] = ($data['sph_date'] ?? '') !== '' ? 'Yes' : (($data['sph_returned'] ?? '') === 'Yes' ? 'Yes' : 'No');
 
         return $data;
@@ -37,6 +52,14 @@ class LoanModule extends Module
         $out = [];
         if ($this->policies->value('loan', 'multi') !== 'Yes' && $this->hasLoan($employee, $id)) {
             $out['loan_type'] = 'This employee already has an active loan (Loan Policy).';
+        }
+        if (($data['loan_by'] ?? '') === 'By Amount') {
+            $amount = (string) ($data['amount_per_month'] ?? '');
+            if (! preg_match('/^[1-9]\d{0,14}$/', $amount)) {
+                $out['amount_per_month'] = 'Give the installment per month in whole rupiah.';
+            } elseif (is_numeric($data['total']) && Q::cmp($amount, $data['total']) > 0) {
+                $out['amount_per_month'] = 'The installment cannot be more than the Loan Amount.';
+            }
         }
         if (($data['sph_returned'] ?? '') === 'Yes' && ($data['sph_date'] ?? '') === '') {
             $out['sph_date'] = 'Give the date the SPH was returned.';
