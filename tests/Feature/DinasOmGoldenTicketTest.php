@@ -17,6 +17,10 @@ class DinasOmGoldenTicketTest extends TestCase
         $golden = Mockery::mock(GoldenTicketService::class);
         $golden->shouldReceive('has_ticket')->with('TARGET', 'dinas')->andReturn(true);
         app()->instance(GoldenTicketService::class, $golden);
+        // the kind of trip is checked first (api-hris 72a54e7a): the officer holds create / create_for_all
+        $keys = Mockery::mock(\App\Services\AccessKeyService::class);
+        $keys->shouldReceive('holds_any')->andReturn(true);
+        app()->instance(\App\Services\AccessKeyService::class, $keys);
         $controller = new class extends DinasOMCreateController {
             public function getNik(mixed $token): string { return 'OM'; }
             protected function request_employee(string $nik): ?BiodataModel

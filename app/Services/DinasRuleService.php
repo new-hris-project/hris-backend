@@ -33,6 +33,10 @@ class DinasRuleService
     private const INDONESIA = 'INA';
     private const NO_COUNTRY = '000';
 
+    public const NATIONAL = 'NATIONAL';
+
+    public const REGIONAL = 'REGIONAL';
+
     /** Returns the first broken rule as a message, or null when the trip is valid. $is_create adds the create-only checks. */
     public function check(TrnDinasNewModel $trip, bool $is_create = false, bool $om = false, array $existing_dates = []): ?DinasRefusal
     {
@@ -41,6 +45,8 @@ class DinasRuleService
             ?? $this->check_candidate_trip($trip)
             ?? $this->check_legs($trip, $is_create)
             ?? $this->check_trip_type($trip)
+            ?? $this->check_domestic_area($trip)
+            ?? ($is_create ? $this->check_international_cities($trip) : null)
             ?? $this->check_request_type($trip)
             ?? $this->check_transports($trip, $om, $existing_dates)
             ?? $this->check_hotels($trip, $om, $existing_dates);
@@ -315,6 +321,11 @@ class DinasRuleService
                 if ($departure < $this->date($previous->departure_date)) {
                     return DinasRefusal::key('value_departure_date_must_not_be_before_the_previous_destination', ['arg1' => (rtrim($label))]);
                 }
+                // Multi trip: the previous destination's end date (return_date), when given, is the earliest next departure.
+                $previous_end = $this->date($previous->return_date);
+                if ($previous_end && $departure < $previous_end) {
+                    return DinasRefusal::key('value_departure_date_must_not_be_before_the_previous_end_date', ['arg1' => (rtrim($label))]);
+                }
             }
 
             if ($route->is_round_trip) {
@@ -326,7 +337,15 @@ class DinasRuleService
                     return DinasRefusal::key('value_return_date_must_be_between_the_departure_date_and_the', ['arg1' => (rtrim($label))]);
                 }
             } elseif ($leg->return_date) {
-                return DinasRefusal::key('value_return_date_is_only_for_a_round_trip', ['arg1' => (rtrim($label))]);
+                // Multi trip (2026-11-23): every destination may have an end date, except one back at the origin city (the way home).
+                $is_multi = (int) $route->min_legs > 1;
+                if (!$is_multi || $leg->destination_city === $trip->origin_city) {
+                    return DinasRefusal::key('value_return_date_is_only_for_a_round_trip', ['arg1' => (rtrim($label))]);
+                }
+                $return = $this->date($leg->return_date);
+                if ($return < $departure || $return > $end) {
+                    return DinasRefusal::key('value_return_date_must_be_between_the_departure_date_and_the', ['arg1' => (rtrim($label))]);
+                }
             }
             $previous = $leg;
         }
@@ -367,6 +386,63 @@ class DinasRuleService
         }
         if (!$trip->trip_type->is_international && $abroad) {
             return DinasRefusal::key('a_domestic_trip_cannot_have_a_destination_outside_indonesia');
+        }
+        return null;
+    }
+
+    // Rule C2: domestic area (docs/sql/2026-11-16-dinas-domestic-area.sql). NATIONAL: every city is offered on a National trip
+    // (mst_kota.is_kota_besar) and the trip does not stay inside one province. REGIONAL: every city is in one province and offered on
+    // a Regional trip (mst_kota.tampil_regional). NULL: no area rules (trips from before the column, clients that do not send it).
+    private function check_domestic_area(TrnDinasNewModel $trip): ?DinasRefusal
+    {
+        $area = $trip->domestic_area;
+        if ($area === null || $area === '') {
+            return null;
+        }
+        if ($trip->trip_type->is_international) {
+            return DinasRefusal::key('an_international_trip_has_no_domestic_area');
+        }
+        if (!in_array($area, [self::NATIONAL, self::REGIONAL], true)) {
+            return DinasRefusal::key('domestic_area_must_be_national_or_regional');
+        }
+
+        /** @var Collection<int, string> $cities */
+        $cities = $this->legs($trip)->flatMap(fn($leg) => [$leg->origin_city, $leg->destination_city])->filter()->unique()->values();
+        $kota = $this->kota($cities->all());
+        $provinces = $cities->map(fn(string $city): ?string => $kota[$city]->kode_provinsi ?? null)->unique()->values();
+
+        foreach ($cities as $city) {
+            $row = $kota[$city] ?? null;
+            if ($area === self::NATIONAL && (int)($row->is_kota_besar ?? 0) !== 1) {
+                return DinasRefusal::key('city_value_is_not_offered_on_a_national_trip', ['arg1' => ($row->nama ?? $city)]);
+            }
+            if ($area === self::REGIONAL && (int)($row->tampil_regional ?? 0) !== 1) {
+                return DinasRefusal::key('city_value_is_not_offered_on_a_regional_trip', ['arg1' => ($row->nama ?? $city)]);
+            }
+        }
+        if ($area === self::NATIONAL && $provinces->count() === 1) {
+            return DinasRefusal::key('a_national_trip_cannot_stay_inside_one_province');
+        }
+        if ($area === self::REGIONAL && $provinces->count() > 1) {
+            return DinasRefusal::key('a_regional_trip_stays_inside_one_province');
+        }
+        return null;
+    }
+
+    // Rule C3 (2026-11-23): a new International trip only uses big cities (mst_kota.is_kota_besar), in Indonesia and abroad,
+    // the same list GET get_city?area=international offers. Create only: trips made before keep their cities when edited.
+    private function check_international_cities(TrnDinasNewModel $trip): ?DinasRefusal
+    {
+        if (!$trip->trip_type->is_international) {
+            return null;
+        }
+        $cities = $this->legs($trip)->flatMap(fn($leg) => [$leg->origin_city, $leg->destination_city])->filter()->unique()->values();
+        $kota = $this->kota($cities->all());
+        foreach ($cities as $city) {
+            $row = $kota[$city] ?? null;
+            if ((int)($row->is_kota_besar ?? 0) !== 1) {
+                return DinasRefusal::key('city_value_is_not_offered_on_an_international_trip', ['arg1' => ($row->nama ?? $city)]);
+            }
         }
         return null;
     }
@@ -444,19 +520,27 @@ class DinasRuleService
                 }
 
                 if ($type->kode_location_type) {
-                    $origin = $locations[$row->origin_location] ?? null;
-                    $destination = $locations[$row->destination_location] ?? null;
-                    if (!$origin || !$destination) {
+                    // A location is optional (2026-11-17): when the airport / station / port is not in the list the requester leaves it
+                    // empty or types it (origin_text / destination_text), and Office Management sets it when booking: required for OM ($om).
+                    // A location that is given must be of the type's kind and serve the leg's city (rule E1).
+                    // Office Management ($om) books the ticket, so it must set both locations.
+                    if ($om && (($row->origin_location ?? '') === '' || ($row->destination_location ?? '') === '')) {
                         return DinasRefusal::key('value_origin_and_destination_location_are_required', ['arg1' => (rtrim($label))]);
                     }
-                    if ($origin->kode_location_type !== $type->kode_location_type || $destination->kode_location_type !== $type->kode_location_type) {
-                        return DinasRefusal::key('value_locations_must_be_of_the_type_used_by_value', ['arg1' => (rtrim($label)), 'arg2' => ($type->nama)]);
-                    }
-                    if (! $this->serves_city($origin, $linked_cities[$origin->kode] ?? collect(), $leg->origin_city, $kota[$origin->kode_kota]->kode_provinsi ?? null, $kota[$leg->origin_city]->kode_provinsi ?? null)) {
-                        return DinasRefusal::key('valuevalue_is_not_in_the_origin_city_or_province_of_this_destination', ['arg1' => ($label), 'arg2' => ($origin->nama)]);
-                    }
-                    if (! $this->serves_city($destination, $linked_cities[$destination->kode] ?? collect(), $leg->destination_city, $kota[$destination->kode_kota]->kode_provinsi ?? null, $kota[$leg->destination_city]->kode_provinsi ?? null)) {
-                        return DinasRefusal::key('valuevalue_is_not_in_the_destination_city_or_province_of_this_destination', ['arg1' => ($label), 'arg2' => ($destination->nama)]);
+                    foreach ([['origin_location', $leg->origin_city, true], ['destination_location', $leg->destination_city, false]] as [$column, $city, $is_origin]) {
+                        if ($row->{$column} === null || $row->{$column} === '') {
+                            continue;
+                        }
+                        $location = $locations[$row->{$column}] ?? null;
+                        if (!$location) {
+                            return DinasRefusal::key('lookup_not_found', ['arg1' => ($is_origin ? __('domain.origin_location_6aa031') : __('domain.destination_location_ff3b9d'))]);
+                        }
+                        if ($location->kode_location_type !== $type->kode_location_type) {
+                            return DinasRefusal::key('value_locations_must_be_of_the_type_used_by_value', ['arg1' => (rtrim($label)), 'arg2' => ($type->nama)]);
+                        }
+                        if (! $this->serves_city($location, $linked_cities[$location->kode] ?? collect(), $city, $kota[$location->kode_kota]->kode_provinsi ?? null, $kota[$city]->kode_provinsi ?? null)) {
+                            return DinasRefusal::key($is_origin ? 'valuevalue_is_not_in_the_origin_city_or_province_of_this_destination' : 'valuevalue_is_not_in_the_destination_city_or_province_of_this_destination', ['arg1' => ($label), 'arg2' => ($location->nama)]);
+                        }
                     }
                 } else {
                     if ($row->origin_location || $row->destination_location) {
@@ -502,7 +586,8 @@ class DinasRuleService
                     if (Carbon::parse($row->return_at) <= Carbon::parse($row->departure_at)) {
                         return DinasRefusal::key('value_return_time_must_be_after_the_departure_time', ['arg1' => (rtrim($label))]);
                     }
-                    if ($wide_dates ? $this->date($row->return_at) > $this->date($trip->end_date) : $this->date($row->return_at) !== $this->date($leg->return_date)) {
+                    // The return ticket may leave before the return date (2026-11-17), never after it.
+                    if ($this->date($row->return_at) > $this->date($wide_dates ? $trip->end_date : $leg->return_date)) {
                         return DinasRefusal::key('value_return_time_must_be_on_the_return_date', ['arg1' => (rtrim($label))]);
                     }
                 } elseif ($is_round_trip && $type->is_intercity && ! $extra) {
@@ -533,7 +618,7 @@ class DinasRuleService
         $legs = $this->legs($trip);
         $rows = $legs->flatMap(fn($leg) => $this->hotels($leg));
         $hotels = HotelModel::whereIn('kode', $rows->pluck('kode_hotel')->filter()->unique()->values())->get()->keyBy('kode');
-        $kota = $this->kota($legs->pluck('destination_city')->unique()->values()->all());
+        $kota = $this->kota($legs->pluck('destination_city')->merge($hotels->pluck('kode_kota'))->filter()->unique()->values()->all());
         $nights = [];
         $job_level = null;
 
@@ -557,9 +642,12 @@ class DinasRuleService
                     }
                     $label = __('domain.destination_value_value_8d2938', ['arg1' => ($leg->seq), 'arg2' => ($hotel->nama)]);
 
-                    // E4: mst_hotel.kode_kota holds a city code or a province code (as ESS get_hotel).
+                    // E4: a hotel in the destination city, in another city of its province (GET dinas_request/hotels offers the whole
+                    // province, own city first), or filed under the province code.
                     $province = $kota[$leg->destination_city]->kode_provinsi ?? null;
-                    if ($hotel->kode_kota !== $leg->destination_city && $hotel->kode_kota !== $province) {
+                    $hotel_province = $kota[$hotel->kode_kota]->kode_provinsi ?? null;
+                    $same_province = !in_array($province, [null, '', '(none)'], true) && $hotel_province === $province;
+                    if ($hotel->kode_kota !== $leg->destination_city && $hotel->kode_kota !== $province && !$same_province) {
                         return DinasRefusal::key('value_hotel_is_not_in_the_destination_city', ['arg1' => (rtrim($label))]);
                     }
 
@@ -672,7 +760,7 @@ class DinasRuleService
         return $this->job_level_value($biodata?->riwayat_tingkat_jabatan?->kode_tingkat_jabatan);
     }
 
-    // kode => {kode, kode_provinsi, kode_negara}. Reads mst_provinsi next to mst_kota (ESS has no provinsi model).
+    // kode => {kode, nama, kode_provinsi, kode_negara, is_kota_besar, tampil_regional}. Reads mst_provinsi next to mst_kota.
     private function kota(array $codes): Collection
     {
         if (!$codes) {
@@ -684,7 +772,7 @@ class DinasRuleService
         return DB::table($kota_table . ' as k')
             ->leftJoin($provinsi_table . ' as p', 'p.kode', '=', 'k.kode_provinsi')
             ->whereIn('k.kode', $codes)
-            ->get(['k.kode', 'k.kode_provinsi', 'p.kode_negara'])
+            ->get(['k.*', 'p.kode_negara'])
             ->keyBy('kode');
     }
 

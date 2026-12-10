@@ -415,4 +415,13 @@ return [
     'the_employee_5e3097' => 'the employee',
     'dinas_destination_locked_booked' => 'This destination already has a booking. Use Reschedule to change it.',
     'dinas_destination_locked_trip_started' => 'This business trip has already started, so its destinations can no longer be changed.',
+    // business trip create rules (api-hris 72a54e7a)
+    'dinas_an_international_trip_has_no_domestic_area' => 'An international trip is not National or Regional. Remove the domestic area.',
+    'dinas_domestic_area_must_be_national_or_regional' => 'The domestic area must be National or Regional',
+    'dinas_city_value_is_not_offered_on_a_national_trip' => ':arg1 is not on the National list. Pick a city from the list, or use Regional.',
+    'dinas_city_value_is_not_offered_on_a_regional_trip' => ':arg1 is not on the Regional list of its province',
+    'dinas_a_national_trip_cannot_stay_inside_one_province' => 'All cities of this trip are in one province. Use Regional for a trip inside one province.',
+    'dinas_a_regional_trip_stays_inside_one_province' => 'A Regional trip stays inside one province. Use National for a trip between provinces.',
+    'dinas_city_value_is_not_offered_on_an_international_trip' => 'City :arg1 is not offered on an International trip. Pick a big city.',
+    'dinas_value_departure_date_must_not_be_before_the_previous_end_date' => ':arg1 departure date must not be before the previous destination\'s end date',
 ];

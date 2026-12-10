@@ -103,6 +103,7 @@ class RecruitmentPortalTest extends HrisTestCase
         Http::fake(['portal.test/*' => Http::response($this->sealed(['success' => true]))]);
         $this->account('add', $this->group('A', 'Ordinary', ['/recruitment_employee_request' => ['Add', 'Edit']]), ['employee_no' => 'E001']);
         $this->account('od', $this->group('B', 'Ordinary', ['/recruitment_employee_request' => ['Approve']]), ['employee_no' => 'E002']);
+        $this->account('rec', $this->group('R', 'Ordinary', ['/recruitment_process' => []]), ['employee_no' => 'E9']);
         $this->signIn('add')->assertOk();
         $this->api('POST', 'recruitment-portal/talent-requests/PTK2026120001/od-verify')->assertStatus(403);
         $this->api('PUT', 'recruitment-portal/talent-requests/PTK2026120001/recruiter', ['nik_recruiter' => 'E9'])->assertOk();
@@ -164,8 +165,34 @@ class RecruitmentPortalTest extends HrisTestCase
         $this->signIn('hr')->assertOk();
         $this->api('GET', 'recruitment-recruiters')->assertOk()->assertJsonPath('data', [['nik' => 'E002', 'nama' => 'Rina Recruiter']]);
         $this->api('GET', 'recruitment-recruiters?search=zzz')->assertOk()->assertJsonPath('data', []);
+        // assigning one: HRIS refuses a user who is not a recruiter before the portal is called (the user, 10-12-2026)
+        Http::fake(['portal.test/*' => Http::response($this->sealed(['success' => true]))]);
+        $this->api('PUT', 'recruitment-portal/talent-requests/PTK1/recruiter', ['nik_recruiter' => 'E003'])->assertStatus(422)->assertJsonPath('code', 'NOT_RECRUITER');
+        Http::assertNothingSent();
+        $this->api('PUT', 'recruitment-portal/talent-requests/PTK1/recruiter', ['nik_recruiter' => 'E002'])->assertOk();
         $this->signIn('pay')->assertOk();
         $this->api('GET', 'recruitment-recruiters')->assertStatus(403);
+    }
+
+    public function test_the_signer_of_a_letter_is_a_member_of_the_group_with_the_button(): void
+    {
+        Http::fake(['portal.test/*' => Http::response($this->sealed(['success' => true]))]);
+        $this->account('rec', $this->group('REC', 'Ordinary', ['/recruitment_process' => ['Edit', 'Post']]), ['employee_no' => 'E001', 'name' => 'Rina']);
+        $this->account('mgr', $this->group('MGR', 'Ordinary', ['/recruitment_process' => ['Approve']]), ['employee_no' => 'E002', 'name' => 'Manager']);
+        $this->account('vp1', $vp = $this->group('VP', 'Ordinary', ['/recruitment_cnb_approval' => ['Approve']]), ['employee_no' => 'E003', 'name' => 'VP Satu']);
+        $this->account('vp2', $vp, ['employee_no' => 'E004', 'name' => 'VP Dua']);
+        $this->signIn('rec')->assertOk();
+        $this->api('GET', 'recruitment-signers/mcu')->assertOk()->assertJsonPath('data', [['nik' => 'E002', 'nama' => 'Manager']]);
+        $this->api('GET', 'recruitment-signers/contract')->assertOk()->assertJsonCount(2, 'data');
+        // one member: HRIS fills the signer in; someone else is refused before the portal is called
+        $this->api('POST', 'recruitment-portal/mcus/4/letter')->assertOk();
+        Http::assertSent(fn (Sent $r) => str_ends_with($r->url(), '/api/mcus/4/letter') && ($r->data()['nik_penandatangan'] ?? null) === 'E002');
+        $this->api('POST', 'recruitment-portal/mcus/4/letter', ['nik_penandatangan' => 'E001'])->assertStatus(422)->assertJsonPath('code', 'NOT_SIGNER');
+        // several members: the user's pick goes on, nothing is filled in without one
+        $this->api('POST', 'recruitment-portal/onboardings/2/letter', ['nomor_spk' => 'X', 'nik_penandatangan' => 'E004'])->assertOk();
+        Http::assertSent(fn (Sent $r) => str_ends_with($r->url(), '/api/onboardings/2/letter') && ($r->data()['nik_penandatangan'] ?? null) === 'E004');
+        $this->api('POST', 'recruitment-portal/onboardings/pkwtt', [])->assertOk();
+        Http::assertSent(fn (Sent $r) => str_ends_with($r->url(), '/api/onboardings/pkwtt') && ! isset($r->data()['nik_penandatangan']));
     }
 
     public function test_the_rights_of_the_user_go_to_the_portal_as_the_keys_of_the_old_app(): void

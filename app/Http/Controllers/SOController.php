@@ -3,11 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Models\BiodataModel;
+use App\Services\Hris\EmployeeSlotCheck;
 use App\Models\GroupTingkatJabatanModel;
 use App\Models\JabatanModel;
 use App\Models\PosisiModel;
 use App\Models\SODetailModel;
 use App\Models\SOModel;
+use App\Models\TingkatJabatanModel;
 use App\Models\TrnChangeRequestApprovalModel;
 use App\Models\TrnChangeRequestModel;
 use App\Models\TrnChangeRequestSODetailModel;
@@ -37,33 +39,57 @@ class SOController extends BaseController
         return $children;
     }
 
-    // Karyawan dianggap aktif jika belum resign dan riwayat posisi terakhir belum berakhir
-    private function isPeopleActive($biodata)
+    /**
+     * Why level group $group does not fit position $id_trn_posisi (trn_posisi.id): the group has no active job level, or none of
+     * its levels lies in the position's range mst_posisi.kode_tingkat_jabatan_awal..akhir (natural order of the active levels).
+     * Null when it fits or there is nothing to check (no position, a position without a range).
+     */
+    private function groupOutsidePosition($id_trn_posisi, string $group): ?string
     {
-        if ($biodata->tanggal_resign != null && $biodata->tanggal_resign != "0000-00-00") {
-            return false;
+        $levels = TingkatJabatanModel::where('aktif', 1)->get(['kode', 'kode_grup_tingkat_jabatan']);
+        $allowed = $levels->where('kode_grup_tingkat_jabatan', $group)->pluck('kode')->all();
+        if ($allowed === []) {
+            return "Tingkat jabatan $group tidak punya level aktif";
+        }
+        $trn = is_numeric($id_trn_posisi) ? TrnPosisiModel::where('id', $id_trn_posisi)->first() : null;
+        $posisi = $trn ? PosisiModel::where('kode', $trn->kode_posisi)->first() : null;
+        $first = trim((string) ($posisi->kode_tingkat_jabatan_awal ?? ''));
+        if ($first === '') {
+            return null;
+        }
+        $codes = $levels->pluck('kode')->all();
+        usort($codes, 'strnatcasecmp');
+        $a = array_search($first, $codes, true);
+        $z = array_search(trim((string) ($posisi->kode_tingkat_jabatan_akhir ?? '')) ?: $first, $codes, true);
+        if ($a === false || $z === false) {
+            return null;
+        }
+        $range = array_slice($codes, min($a, $z), abs($z - $a) + 1);
+        if (array_intersect($allowed, $range) === []) {
+            return "Tingkat jabatan $group tidak sesuai dengan jabatan {$posisi->nama} (level ".$range[0].'–'.end($range).')';
         }
 
-        $tanggal_akhir = isset($biodata->riwayat_posisi) ? $biodata->riwayat_posisi->tanggal_akhir : null;
+        return null;
+    }
 
-        return $tanggal_akhir == null || (int) Carbon::parse($tanggal_akhir)->format('Y') >= Carbon::now()->format('Y') + 1;
+    // Karyawan dianggap aktif menurut data karyawan HRIS baru (New Employee, PCN, Termination); trn_riwayat_posisi tidak lagi
+    // diisi sejak HRIS baru, jadi tidak dibaca (pengguna, 10-12-2026). Struktur tetap diedit manual: selisih = peringatan saja.
+    private ?EmployeeSlotCheck $slotCheck = null;
+
+    // satu pembanding per request: data karyawan HRIS dimuat sekali
+    private function slotCheck(): EmployeeSlotCheck
+    {
+        return $this->slotCheck ??= new EmployeeSlotCheck();
+    }
+
+    private function isPeopleActive($biodata)
+    {
+        return $this->slotCheck()->active($biodata->nik ?? null);
     }
 
     private function peopleWarning($id_trn_posisi, $kode_group_tingkat_jabatan, $biodata)
     {
-        $warning = [];
-
-        $id_posisi = isset($biodata->riwayat_posisi) ? $biodata->riwayat_posisi->id_posisi : null;
-        if ($id_trn_posisi != $id_posisi) {
-            $warning[] = (count($warning) + 1).". Jabatan tidak sesuai";
-        }
-
-        $kode_grup_tingkat_jabatan = $biodata->riwayat_tingkat_jabatan->tingkat_jabatan->kode_grup_tingkat_jabatan ?? null;
-        if ($kode_group_tingkat_jabatan != $kode_grup_tingkat_jabatan) {
-            $warning[] = (count($warning) + 1).". Tingkat jabatan tidak sesuai";
-        }
-
-        return count($warning) > 0 ? implode("\n", $warning) : null;
+        return $this->slotCheck()->warning($id_trn_posisi, $kode_group_tingkat_jabatan, $biodata->nik ?? null);
     }
 
     // $so_detail diisi jika perlu cek kesesuaian jabatan & tingkat jabatan
@@ -662,7 +688,8 @@ class SOController extends BaseController
                 }
             }
 
-            if (isset($input["id_so_detail"]) && isset($parent)) {
+            // no slot of the structure has a parent (a new structure): nothing to put above the chosen slot
+            if (isset($input["id_so_detail"]) && isset($parent) && $parent->isNotEmpty()) {
                 $parent = $parent->values();
                 $result[] = $parent[0];
             }
@@ -939,6 +966,12 @@ class SOController extends BaseController
         $draft_people = isset($change_request) ? $change_request->cr_trn_people : collect();
 
         if ($changes["type_cr"] == "so_detail") {
+            // a slot always has a position: mst_struktur_organisasi_detail.id_trn_posisi is NOT NULL, so a slot with only an alias
+            // was saved in the draft and failed at Submit Draft (10-12-2026); the alias stays an optional display name
+            if (empty($changes["id_trn_posisi"])) {
+                $res["message"] = "Posisi wajib dipilih";
+                $this->jsonFalse($res);
+            }
             if (isset($changes["id_trn_posisi"]) && ($changes["type"] == "Create" || !isset($changes["alias"]))) {
                 $posisi = TrnPosisiModel::where('id', $changes["id_trn_posisi"])->first();
 
@@ -951,6 +984,12 @@ class SOController extends BaseController
             $tingkat_jabatan = GroupTingkatJabatanModel::where('kode', $changes["kode_group_tingkat_jabatan"] ?? null)->first();
             if (!$tingkat_jabatan) {
                 $res["message"] = "Tingkat Jabatan tidak dikenal";
+                $this->jsonFalse($res);
+            }
+            // the level group of a slot lies inside the job level range of its position (the user, 10-12-2026): otherwise a PTK for
+            // the slot finds no job level to offer
+            if ($problem = $this->groupOutsidePosition($changes["id_trn_posisi"] ?? null, (string) $changes["kode_group_tingkat_jabatan"])) {
+                $res["message"] = $problem;
                 $this->jsonFalse($res);
             }
 
@@ -992,10 +1031,16 @@ class SOController extends BaseController
                 $this->jsonFalse($res);
             }
 
-            $biodata = BiodataModel::where('nik', $changes["nik"] ?? null)->whereHas('riwayat_posisi')->first();
+            $biodata = BiodataModel::where('nik', $changes["nik"] ?? null)->first();
 
             if (!$biodata) {
                 $res["message"] = "Biodata tidak ditemukan silahkan cek ulang NIK";
+                $this->jsonFalse($res);
+            }
+
+            // menambah karyawan: harus ada dan aktif di HRIS baru (jabatan yang berbeda tetap boleh, tampil sebagai peringatan)
+            if ($changes["type"] == "Create" && !$this->slotCheck()->active($biodata->nik)) {
+                $res["message"] = "Karyawan ".$biodata->nik." tidak aktif atau tidak ditemukan di HRIS";
                 $this->jsonFalse($res);
             }
 
@@ -1082,6 +1127,41 @@ class SOController extends BaseController
     }
 
     // Terapkan isi change request ke master SO lalu set Approved, dipanggil di dalam transaksi
+    /**
+     * A slot made in the draft and edited later in the same draft has one Create row and Update rows: the edits are put into the
+     * Create row, so the slot is made once with its last values (10-12-2026: a slot made with only an alias, then given a position,
+     * failed at Submit Draft because the Create row ran first without the position). A slot still without a position is refused here.
+     */
+    private function mergeDraftSlotEdits(array $change_request): array
+    {
+        $created = [];
+        foreach ($change_request as $i => $row) {
+            $payload = json_decode($row["payload"], true) ?: [];
+            if (($payload["type_cr"] ?? null) !== "so_detail" || is_numeric($payload["id"] ?? null)) {
+                continue;
+            }
+            if (($payload["type"] ?? null) === "Create") {
+                $created[(string) $payload["id"]] = $i;
+            }
+            elseif (isset($created[(string) ($payload["id"] ?? '')])) {
+                $c = $created[(string) $payload["id"]];
+                $first = json_decode($change_request[$c]["payload"], true);
+                $change_request[$c]["payload"] = json_encode(array_merge($first, $payload, ["type" => "Create", "id" => $first["id"]]));
+                unset($change_request[$i]);
+            }
+        }
+        foreach ($created as $c) {
+            $payload = json_decode($change_request[$c]["payload"], true);
+            if (empty($payload["id_trn_posisi"])) {
+                DB::rollBack();
+                $res["message"] = "Posisi wajib dipilih untuk jabatan ".($payload["alias"] ?? "baru")." sebelum Submit Draft";
+                $this->jsonFalse($res);
+            }
+        }
+
+        return array_values($change_request);
+    }
+
     private function applyChangeRequest($trn_cr, $nik)
     {
         // so_detail diproses lebih dulu supaya id draft sudah diganti sebelum people diproses
@@ -1090,6 +1170,7 @@ class SOController extends BaseController
             $trn_cr->cr_trn_people()->orderBy('id')->get()->toArray()
         );
         $today = Carbon::now()->format('Y-m-d');
+        $change_request = $this->mergeDraftSlotEdits($change_request);
 
         foreach (array_keys($change_request) as $idx_cr) {
             $payload = json_decode($change_request[$idx_cr]["payload"]);
@@ -1207,6 +1288,10 @@ class SOController extends BaseController
             $this->applyChangeRequest($trn_cr, $nik);
 
             DB::commit();
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            // a refusal with its own message (e.g. a slot without a position): rolled back, the message reaches the user
+            DB::rollBack();
+            throw $e;
         } catch (Throwable $e) {
             DB::rollBack();
             report($e);

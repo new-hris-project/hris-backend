@@ -99,6 +99,47 @@ class BusinessTripTest extends HrisTestCase
             ->assertJsonPath('success', false);
     }
 
+    // own process: after the other tests of this class the ESS connection of the same PHP process loses the rows saved inside the
+    // create transaction (test state only; every real request is a fresh process)
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function test_the_create_rules_and_lookups_from_api_hris(): void
+    {
+        $this->account('req', $this->group('RQ', 'Ordinary', ['/ess_dinas_reservation' => []]), ['employee_no' => 'E009']);
+        // a real employee number: the trip's created_by is a foreign key of mst_biodata
+        $this->account('add', $this->group('RA', 'Ordinary', ['/ess_dinas_reservation' => ['Add']]), ['employee_no' => '9969863458']);
+        $guest = ['nik' => '9959542361', 'employee_travels' => 0, 'start_date' => '2027-06-01', 'end_date' => '2027-06-03',
+            'purpose' => 'Test', 'kode_trip_type' => 'DOM', 'domestic_area' => 'REGIONAL', 'kode_route_type' => 'ROUND', 'kode_request_type' => 'TICKET',
+            'guests' => [['ref' => 'guest_1', 'guest_name' => 'Tamu Uji', 'guest_ktp' => '1111222233334444', 'guest_phone' => '0811']],
+            'destinations' => [['origin_city' => 'MEDAN', 'destination_city' => 'DUMAI', 'departure_date' => '2027-06-01', 'return_date' => '2027-06-03',
+                'transports' => [['kode_transport_type' => 'AIRPLANE', 'departure_at' => '2027-06-01 08:00:00', 'return_at' => '2027-06-03 08:00:00', 'passengers' => ['guest_1']]],
+                'hotels' => []]]];
+
+        // the menu without Add: no create, no province
+        $this->signIn('req')->assertOk();
+        $this->api('POST', 'business-trip/trn_dinas', $guest)->assertStatus(403);
+
+        $this->signIn('add')->assertOk();
+        // the province of a Regional trip and the city lists by area
+        $this->api('GET', 'business-trip/provinsi?page=1&limit=100&text=RIAU')->assertOk()->assertJsonPath('success', true);
+        $rows = $this->api('GET', 'business-trip/kota?area=regional&kode_provinsi=RIAU&limit=50')->assertOk()->json('data');
+        $this->assertNotEmpty($rows);
+        foreach ($rows as $r) {
+            $this->assertSame('RIAU', $r['kode_provinsi']);
+        }
+        $big = \App\Models\KotaModel::query()->where('aktif', 1)->where('is_kota_besar', 1)->count();
+        $this->assertCount(min($big, 50), $this->api('GET', 'business-trip/kota?area=national&limit=50')->json('data'));
+
+        // Add = the guest key too; the Regional rule refuses cities of two provinces (nothing is saved)
+        $before = DB::connection('ess_transaction')->table('trn_dinas_new')->count();
+        $this->api('POST', 'business-trip/trn_dinas', $guest)->assertJsonPath('success', false)
+            ->assertJsonPath('message', 'A Regional trip stays inside one province. Use National for a trip between provinces.');
+        // a National trip only takes the big cities
+        $this->api('POST', 'business-trip/trn_dinas', ['domestic_area' => 'NATIONAL'] + $guest)->assertJsonPath('success', false)
+            ->assertJsonPath('message', $big ? 'All cities of this trip are in one province. Use Regional for a trip inside one province.' : 'Medan is not on the National list. Pick a city from the list, or use Regional.');
+        $this->assertSame($before, DB::connection('ess_transaction')->table('trn_dinas_new')->count());
+    }
+
     public function test_outside_callers_never_reach_the_old_api(): void
     {
         $this->getJson('/api/ess_dinas_trip_type')->assertStatus(404);

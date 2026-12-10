@@ -10,7 +10,9 @@ use DateTime;
 use App\Http\Controllers\Concerns\DinasRequestValidation;
 
 use App\Services\DinasActivitySync;
+use App\Services\AccessKeyService;
 use App\Services\DinasApproverService;
+use App\Services\DinasSpecialAccessService;
 use App\Services\GoldenTicketService;
 
 use App\Models\ActivityModel;
@@ -55,8 +57,9 @@ class DinasOMCreateController extends DinasOMController
 {
     use DinasRequestValidation;
 
-    private const HEADER = ['start_date', 'end_date', 'end_date_estimated', 'purpose', 'deskripsi', 'kode_trip_type', 'kode_route_type',
-        'kode_request_type', 'kode_perusahaan'];
+    // domestic_area (NATIONAL / REGIONAL, Domestic only) like the mobile POST dinas_request; DinasRuleService checks the cities.
+    private const HEADER = ['start_date', 'end_date', 'end_date_estimated', 'purpose', 'deskripsi', 'kode_trip_type', 'domestic_area',
+        'kode_route_type', 'kode_request_type', 'kode_perusahaan'];
     private const GUEST = ['guest_name', 'guest_ktp', 'guest_phone', 'guest_gender', 'guest_birth_date', 'passport_number', 'passport_expiry'];
     private const PASSPORT = ['passport_number', 'passport_expiry'];
     private const LEG = ['origin_city', 'destination_city', 'departure_date', 'return_date'];
@@ -66,6 +69,11 @@ class DinasOMCreateController extends DinasOMController
     private const DATES = ['start_date', 'end_date', 'guest_birth_date', 'passport_expiry', 'departure_date', 'return_date', 'check_in', 'check_out'];
     private const DATETIMES = ['departure_at', 'return_at'];
     private const EMPLOYEE_LIMIT = 50;
+    // Business Trip Request for any active employee. Without it, `create` = yourself and the people set for you in Dinas Special Access.
+    public const CREATE_FOR_ALL_KEY = 'hris_web.ess.ess_dinas_reservation.create_for_all';
+    public const CREATE_KEY = 'hris_web.ess.ess_dinas_reservation.create';
+    // Guest trip (employee_travels 0): its own action, so it can be given to other people than the employee trip.
+    public const CREATE_GUEST_KEY = 'hris_web.ess.ess_dinas_reservation.create_guest';
 
     #### LOOKUPS ####
     // GET dinas_types: active trip / route / request / transport types, with the flags the rules read.
@@ -198,12 +206,15 @@ class DinasOMCreateController extends DinasOMController
         return $this->jsonTrue($res);
     }
 
-    // GET dinas_employees?text=: active employees for the picker (nik, nama; max 50). has_superior = superior 01 or 02 is set, else the create is refused.
+    // GET dinas_employees?text=: active employees the user may create a trip for (nik, nama; max 50): everyone with create_for_all,
+    // else themselves and their Dinas Special Access people. has_superior = superior 01 or 02 is set, else the create is refused.
     public function dinas_employees(Request $request)
     {
         $text = trim((string)$request->query('text'));
+        $allowed = $this->creatable_niks((string)$this->getNik($request->bearerToken()));
 
         $res['data'] = $this->active_employees(BiodataModel::query())
+            ->when($allowed !== null, fn($q) => $q->whereIn('nik', $allowed))
             ->when($text !== '', fn($q) => $q->where(fn($q) => $q->where('nik', 'like', "%$text%")->orWhere('nama', 'like', "%$text%")))
             ->orderBy('nama')->limit(self::EMPLOYEE_LIMIT)->get()
             ->map(fn($b) => [
@@ -212,6 +223,20 @@ class DinasOMCreateController extends DinasOMController
                 'has_superior' => (bool)($b->nik_superior_01 ?: $b->nik_superior_02),
             ])->values();
         return $this->jsonTrue($res);
+    }
+
+    /**
+     * NIKs the user may create a trip for, or null for anyone (create_for_all). Never read from the organization structure.
+     *
+     * @return array<int, string>|null
+     */
+    private function creatable_niks(string $user): ?array
+    {
+        if (app(AccessKeyService::class)->holds_any($user, [self::CREATE_FOR_ALL_KEY])) {
+            return null;
+        }
+
+        return app(DinasSpecialAccessService::class)->allowed_niks($user);
     }
 
     #### CREATE ####
@@ -231,12 +256,23 @@ class DinasOMCreateController extends DinasOMController
             return $this->jsonFalse(['message' => 'Employee travels must be 0 or 1']);
         }
         $employee_travels = (int)$employee_travels;
+        $kind_keys = $employee_travels === 0 ? [self::CREATE_GUEST_KEY] : [self::CREATE_KEY, self::CREATE_FOR_ALL_KEY];
+        if (!app(AccessKeyService::class)->holds_any($user, $kind_keys)) {
+            return $this->jsonFalse(['message' => $employee_travels === 0
+                ? 'You are not allowed to create a guest trip'
+                : 'You are not allowed to create an employee trip'], 403);
+        }
         $nik = trim((string)($input['nik'] ?? ''));
         if ($nik === '') {
             return $this->jsonFalse(['message' => 'Nik is required!']);
         }
+        // hris-backend has no data scope (DataScopeGate): HRIS limits the employees by its own User Group rights.
 
-        // Any active employee, no subordinate check (the officer creates for someone above them).
+        // By role: create_for_all = any active employee; create alone = yourself and your Dinas Special Access people.
+        $allowed = $this->creatable_niks($user);
+        if ($allowed !== null && !in_array($nik, $allowed, true)) {
+            return $this->jsonFalse(['message' => 'You can only create a business trip for yourself and the people set for you in Dinas Special Access'], 403);
+        }
         $employee = $this->request_employee($nik);
         if (!$employee) {
             return $this->jsonFalse(['message' => 'Employee not found or no longer active']);

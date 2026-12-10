@@ -107,9 +107,15 @@ class DinasLocationCityLinkTest extends DinasDatabaseTestCase
         $this->assertStringContainsString('is not in the destination city or province', $text);
     }
 
+    public function test_check_transports_lets_the_requester_leave_the_locations_of_an_extra_train_row(): void
+    {
+        // api-hris 72a54e7a (2026-11-17): optional for the requester, Office Management ($om) must set both when booking
+        $this->assertSame('', $this->checkFlight(origin_city: 'JAKA', destination_city: 'SBY', link_city: null, transport: 'TRAIN', location_type: 'STATION', extra: true, locations: false));
+    }
+
     public function test_check_transports_requires_locations_for_an_extra_train_row(): void
     {
-        $text = $this->checkFlight(origin_city: 'JAKA', destination_city: 'SBY', link_city: null, transport: 'TRAIN', location_type: 'STATION', extra: true, locations: false);
+        $text = $this->checkFlight(origin_city: 'JAKA', destination_city: 'SBY', link_city: null, transport: 'TRAIN', location_type: 'STATION', extra: true, locations: false, om: true);
 
         $this->assertStringContainsString('required', $text);
         $this->assertStringNotContainsString('free text', $text);
@@ -136,7 +142,7 @@ class DinasLocationCityLinkTest extends DinasDatabaseTestCase
      * One flight row: origin airport APT-CGK (home JAKA), destination airport APT-SUB (home SBY).
      * With $link_city, APT-CGK is also linked to that city. Provinces: JAKA/JAKBAR DKI, SBY JATIM, BDG JABAR, TRANG BANTEN. Returns the refusal text, or '' when nothing was refused.
      */
-    private function checkFlight(string $origin_city, string $destination_city, ?string $link_city, string $transport = 'AIRPLANE', string $location_type = 'AIRPORT', bool $extra = false, bool $locations = true): string
+    private function checkFlight(string $origin_city, string $destination_city, ?string $link_city, string $transport = 'AIRPLANE', string $location_type = 'AIRPORT', bool $extra = false, bool $locations = true, bool $om = false): string
     {
         [$row] = $this->bookedTransport();
         $leg = $row->leg;
@@ -168,7 +174,7 @@ class DinasLocationCityLinkTest extends DinasDatabaseTestCase
         $leg->setRelation('hotels', collect());
         $trip->setRelation('destinations', collect([$leg]));
 
-        $result = (new ReflectionMethod(DinasRuleService::class, 'check_transports'))->invoke(new DinasRuleService(), $trip);
+        $result = (new ReflectionMethod(DinasRuleService::class, 'check_transports'))->invoke(new DinasRuleService(), $trip, $om);
 
         return $result instanceof Throwable ? $result->getMessage() : (string) $result;
     }

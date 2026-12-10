@@ -70,9 +70,8 @@ class LegacySyncTest extends HrisTestCase
             $b['E1']->kode_agama, $b['E1']->tanggal_resign, $b['E1']->email_pribadi]);
         $this->assertSame(['L', '2026-10-31', null], [$b['E2']->jenis_kelamin, $b['E2']->tanggal_resign, $b['E2']->email_pribadi]);
 
-        // the org position: the same department and job title, though the location codes differ
-        $posId = $db->table('master_records')->where('collection', '/trn_posisi')->value('id');
-        $this->assertSame([$posId, $posId], $db->table(self::M.'.mst_struktur_organisasi_detail')->pluck('id_trn_posisi')->map(fn ($v) => (int) $v)->all());
+        // the organization structure is made in SO Setup, never written by the sync (the user, 10-12-2026)
+        $this->assertSame(0, $db->table(self::M.'.mst_struktur_organisasi_detail')->count());
         $this->assertSame(7, (int) $db->table(self::T.'.trn_posisi')->value('id_trn_department'));
 
         // HRIS changes, the next run shows it, without rows twice
@@ -88,7 +87,7 @@ class LegacySyncTest extends HrisTestCase
         $this->expectException(RuntimeException::class);
         app(LegacySync::class)->run();
     }
-    public function test_ptk_rule_jl_group_order_and_the_superior_from_the_parent_job_title(): void
+    public function test_ptk_rule_jl_group_order_and_the_structure_is_left_alone(): void
     {
         $db = DB::connection("hris");
         $tr = "test_legacy_talent";
@@ -113,19 +112,16 @@ class LegacySyncTest extends HrisTestCase
                     "job_title_code" => "J0", "job_level_code" => "C2", "employee_type_code" => "PMN", "physical_location_code" => "OF1", "payroll_location_code" => "OF1",
                     "join_date" => "2020-01-01", "birth_date" => "1980-01-01", "religion_code" => "R1", "created_at" => HrisTime::now()]);
             }
+            $db->table(self::M.".mst_struktur_organisasi")->insert(["id" => 5, "nama" => "Built in SO Setup"]);
             $count = app(LegacySync::class)->run();
 
             $this->assertSame(2, $count["$tr.mst_talent_request_rule"]);   // P03: a group that is not a JL Group and not a letter is left out
             $this->assertSame(["O01" => "1|1|C", "P02" => "2|2|E"], $db->table("$tr.mst_talent_request_rule")->orderBy("kode_perusahaan")->get()
                 ->mapWithKeys(fn ($r) => [$r->kode_perusahaan => $r->jumlah_approver."|".$r->min_level_atas."|".$r->min_grup_requester])->all());
             $this->assertSame(["MGR" => "C", "STF" => "B"], $db->table(self::M.".mst_grup_tingkat_jabatan")->orderBy("kode")->pluck("urutan_ptk", "kode")->all());
-            $this->assertSame(1, $db->table(self::M.".mst_struktur_organisasi")->count());
-
-            $id = $db->table("employees")->pluck("id", "employee_no");
-            $parent = $db->table(self::M.".mst_struktur_organisasi_detail")->pluck("id_so_detail", "id")->map(fn ($v) => $v === null ? null : (int) $v);
-            $this->assertSame($id["B1"], $parent[$id["E1"]]);   // the same department and company
-            $this->assertSame($id["B1"], $parent[$id["E2"]]);
-            $this->assertNull($parent[$id["B1"]]);              // Head has no parent job title
+            // the structure HR builds in SO Setup stays as it is
+            $this->assertSame([5 => "Built in SO Setup"], $db->table(self::M.".mst_struktur_organisasi")->pluck("nama", "id")->all());
+            $this->assertArrayNotHasKey(self::M.".mst_struktur_organisasi_detail", $count);
         } finally {
             $db->statement("DROP DATABASE IF EXISTS $tr");
         }

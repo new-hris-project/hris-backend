@@ -415,4 +415,13 @@ return [
     'the_employee_5e3097' => 'karyawan',
     'dinas_destination_locked_booked' => 'Tujuan ini sudah memiliki pemesanan. Gunakan Reschedule untuk mengubahnya.',
     'dinas_destination_locked_trip_started' => 'Perjalanan dinas ini sudah dimulai, sehingga tujuannya tidak dapat diubah lagi.',
+    // business trip create rules (api-hris 72a54e7a)
+    'dinas_an_international_trip_has_no_domestic_area' => 'Perjalanan internasional tidak memakai National atau Regional. Hapus area domestiknya.',
+    'dinas_domestic_area_must_be_national_or_regional' => 'Area domestik harus National atau Regional',
+    'dinas_city_value_is_not_offered_on_a_national_trip' => ':arg1 tidak ada di daftar National. Pilih kota dari daftar, atau gunakan Regional.',
+    'dinas_city_value_is_not_offered_on_a_regional_trip' => ':arg1 tidak ada di daftar Regional provinsinya',
+    'dinas_a_national_trip_cannot_stay_inside_one_province' => 'Semua kota perjalanan ini ada di satu provinsi. Gunakan Regional untuk perjalanan di dalam satu provinsi.',
+    'dinas_a_regional_trip_stays_inside_one_province' => 'Perjalanan Regional harus di dalam satu provinsi. Gunakan National untuk perjalanan antar provinsi.',
+    'dinas_city_value_is_not_offered_on_an_international_trip' => 'Kota :arg1 tidak tersedia untuk perjalanan Internasional. Pilih kota besar.',
+    'dinas_value_departure_date_must_not_be_before_the_previous_end_date' => ':arg1 tanggal keberangkatan tidak boleh sebelum tanggal selesai tujuan sebelumnya',
 ];

@@ -13,6 +13,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 
 - **hris:** recruitment and business trip from the old apps, termination notice and severance fields
 - **medical:** medical module from the old ESS, recruitment and business trip fixes
+- **organization:** org structure on the old slots, recruitment roles from user groups, trip create wizard
 
 ### Fixed
 

@@ -158,6 +158,13 @@ $routes = [
         'hris_web.recruitment.recruitment_process.view',
     ],
     'GET kota' => [
+        // Business trip city pickers (create, book, edit): area=national|regional|international, kode_provinsi (api-hris 72a54e7a)
+        'hris_web.ess.ess_dinas_reservation.create',
+        'hris_web.ess.ess_dinas_reservation.create_for_all',
+        'hris_web.ess.ess_dinas_reservation.create_guest',
+        'hris_web.om.om_dinas_reservation.create',
+        'hris_web.om.ess_transport_accommodation.book',
+        'hris_web.om.ess_transport_accommodation.edit',
         'hris_web.employee.personal_data_center.view',
         'hris_web.ess.ess_hotel.view',
         'hris_web.hr_operation.new_employee.view',
@@ -241,6 +248,10 @@ $routes = [
         'hris_web.recruitment.recruitment_process.view',
     ],
     'GET provinsi' => [
+        // Business trip: the province of a Regional trip (api-hris 72a54e7a)
+        'hris_web.ess.ess_dinas_reservation.create',
+        'hris_web.ess.ess_dinas_reservation.create_for_all',
+        'hris_web.ess.ess_dinas_reservation.create_guest',
         'hris_web.hr_operation.new_employee.view',
         'hris_web.hr_setup.kota.view',
         'hris_web.hr_setup.provinsi.view',
@@ -646,7 +657,7 @@ $routes = [
     'POST medical' => ['hris_web.ess.ess_medical_claim.create', 'hris_web.ess.ess_medical_request.create'],
     'GET family_member' => ['hris_web.ess.ess_medical_claim.view', 'hris_web.ess.ess_medical_request.view'],
     // the employee picker of Medical Template Assignment (Assign) and Generate Medical Balance (Re-generate Employee) too (10-12-2026)
-    'GET employees' => ['hris_web.ess.ess_medical_claim.view', 'hris_web.ess.ess_medical_request.view', 'hris_web.ess.ess_medical_template_assignment.create', 'hris_web.ess.generate_medical.generate'],
+    'GET employees' => ['hris_web.ess.ess_medical_claim.view', 'hris_web.ess.ess_medical_request.view', 'hris_web.ess.ess_medical_template_assignment.create', 'hris_web.ess.generate_medical.generate', 'hris_web.organization.so_setup.assign_employee'],
     'GET attendance_template' => 'hris_web.ess.upload_attendance.view',
     'POST upload_attendance' => ['hris_web.ess.upload_attendance.upload', 'hris_web.ess.upload_attendance.import'],
 
@@ -707,13 +718,14 @@ $routes = [
     'DELETE dinas_hotel' => 'hris_web.om.ess_transport_accommodation.cancel', // cancel one row
     'POST dinas_hotel_room' => 'hris_web.om.ess_transport_accommodation.create_room',
     'DELETE dinas_hotel_room' => 'hris_web.om.ess_transport_accommodation.create_room',
-    'POST trn_dinas' => 'hris_web.ess.ess_dinas_reservation.create',
-    'GET dinas_types' => ['hris_web.ess.ess_dinas_reservation.create', 'hris_web.om.om_dinas_reservation.create', 'hris_web.om.ess_transport_accommodation.book', 'hris_web.om.ess_transport_accommodation.issue', 'hris_web.om.ess_transport_accommodation.edit', 'hris_web.om.ess_transport_accommodation.cancel', 'hris_web.om.ess_transport_accommodation.create_room'], // the lookups of the create, book, issue, edit, cancel and room forms
-    'GET dinas_locations' => ['hris_web.ess.ess_dinas_reservation.create', 'hris_web.om.om_dinas_reservation.create', 'hris_web.om.ess_transport_accommodation.book', 'hris_web.om.ess_transport_accommodation.edit'],
-    'GET dinas_operators' => ['hris_web.ess.ess_dinas_reservation.create', 'hris_web.om.om_dinas_reservation.create', 'hris_web.om.ess_transport_accommodation.book', 'hris_web.om.ess_transport_accommodation.issue', 'hris_web.om.ess_transport_accommodation.edit'],
-    'GET dinas_hotels' => ['hris_web.ess.ess_dinas_reservation.create', 'hris_web.om.om_dinas_reservation.create', 'hris_web.om.ess_transport_accommodation.book', 'hris_web.om.ess_transport_accommodation.edit', 'hris_web.om.ess_transport_accommodation.create_room'],
-    'GET dinas_companies' => ['hris_web.ess.ess_dinas_reservation.create', 'hris_web.om.om_dinas_reservation.create', 'hris_web.om.ess_transport_accommodation.book', 'hris_web.om.ess_transport_accommodation.edit'],
-    'GET dinas_employees' => ['hris_web.ess.ess_dinas_reservation.create', 'hris_web.om.om_dinas_reservation.create', 'hris_web.om.ess_transport_accommodation.book', 'hris_web.om.ess_transport_accommodation.edit'],
+    // Employee trip: create or create_for_all; guest trip: create_guest (DinasOMCreateController::create_dinas checks which; api-hris 72a54e7a)
+    'POST trn_dinas' => ['hris_web.ess.ess_dinas_reservation.create', 'hris_web.ess.ess_dinas_reservation.create_for_all', 'hris_web.ess.ess_dinas_reservation.create_guest'],
+    'GET dinas_types' => ['hris_web.ess.ess_dinas_reservation.create', 'hris_web.ess.ess_dinas_reservation.create_guest', 'hris_web.om.om_dinas_reservation.create', 'hris_web.om.ess_transport_accommodation.book', 'hris_web.om.ess_transport_accommodation.issue', 'hris_web.om.ess_transport_accommodation.edit', 'hris_web.om.ess_transport_accommodation.cancel', 'hris_web.om.ess_transport_accommodation.create_room'], // the lookups of the create, book, issue, edit, cancel and room forms
+    'GET dinas_locations' => ['hris_web.ess.ess_dinas_reservation.create', 'hris_web.ess.ess_dinas_reservation.create_guest', 'hris_web.om.om_dinas_reservation.create', 'hris_web.om.ess_transport_accommodation.book', 'hris_web.om.ess_transport_accommodation.edit'],
+    'GET dinas_operators' => ['hris_web.ess.ess_dinas_reservation.create', 'hris_web.ess.ess_dinas_reservation.create_guest', 'hris_web.om.om_dinas_reservation.create', 'hris_web.om.ess_transport_accommodation.book', 'hris_web.om.ess_transport_accommodation.issue', 'hris_web.om.ess_transport_accommodation.edit'],
+    'GET dinas_hotels' => ['hris_web.ess.ess_dinas_reservation.create', 'hris_web.ess.ess_dinas_reservation.create_guest', 'hris_web.om.om_dinas_reservation.create', 'hris_web.om.ess_transport_accommodation.book', 'hris_web.om.ess_transport_accommodation.edit', 'hris_web.om.ess_transport_accommodation.create_room'],
+    'GET dinas_companies' => ['hris_web.ess.ess_dinas_reservation.create', 'hris_web.ess.ess_dinas_reservation.create_guest', 'hris_web.om.om_dinas_reservation.create', 'hris_web.om.ess_transport_accommodation.book', 'hris_web.om.ess_transport_accommodation.edit'],
+    'GET dinas_employees' => ['hris_web.ess.ess_dinas_reservation.create', 'hris_web.ess.ess_dinas_reservation.create_guest', 'hris_web.om.om_dinas_reservation.create', 'hris_web.om.ess_transport_accommodation.book', 'hris_web.om.ess_transport_accommodation.edit'],
     'GET dinas_candidates' => 'hris_web.om.om_dinas_reservation.create',
     'GET dinas_candidate_family' => ['hris_web.om.om_dinas_reservation.create', 'hris_web.om.ess_transport_accommodation.edit'],
     'POST dinas_candidate' => 'hris_web.om.om_dinas_reservation.create',

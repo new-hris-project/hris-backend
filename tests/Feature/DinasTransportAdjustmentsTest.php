@@ -91,11 +91,12 @@ class DinasTransportAdjustmentsTest extends DinasDatabaseTestCase
         $check = new ReflectionMethod(DinasRuleService::class, 'check_transports');
         $rules = new DinasRuleService();
 
-        $this->assertNotNull($check->invoke($rules, $trip), 'requester: extra row with only one location');
+        // api-hris 72a54e7a (2026-11-17): the requester may leave a location empty or type it; Office Management sets both when booking
+        $this->assertNull($check->invoke($rules, $trip), 'requester: extra row with only one location');
         $this->assertNotNull($check->invoke($rules, $trip, true), 'OM: extra row with only one location');
 
         $bus->forceFill(['origin_location' => null]);
-        $this->assertNotNull($check->invoke($rules, $trip), 'requester: extra row with free text only');
+        $this->assertNull($check->invoke($rules, $trip), 'requester: extra row with free text only');
         $this->assertNotNull($check->invoke($rules, $trip, true), 'OM: extra row with free text only');
 
         $bus->forceFill(['origin_location' => 'TER1', 'destination_location' => 'TER2']);

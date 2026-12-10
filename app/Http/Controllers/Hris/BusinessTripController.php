@@ -25,7 +25,7 @@ class BusinessTripController extends LegacyModuleController
     ];
 
     /** lookups of the masters, read by any Business Trip menu (a hotel needs the city, a transport location its location type, ...) */
-    protected const LOOKUP = ['GET kota', 'GET ess_medical_type', 'GET ess_transport_location_type', 'GET ess_transport_type', 'GET ess_hotel_stars', 'GET ess_dinas_room_type'];
+    protected const LOOKUP = ['GET kota', 'GET provinsi', 'GET ess_medical_type', 'GET ess_transport_location_type', 'GET ess_transport_type', 'GET ess_hotel_stars', 'GET ess_dinas_room_type'];
 
     protected function rights(): \App\Services\Hris\LegacyModuleAccess
     {

@@ -71,6 +71,27 @@ class RecruitmentPortalController extends HrisController
             $files[$field] = ['name' => mb_substr(basename((string) ($f['name'] ?? 'file')), 0, 200), 'content' => $bin];
         }
         unset($body['_files']);
+        // the recruiter of a PTK is set in HRIS User Group (a user whose group opens Recruitment Process), not by the structure (the user,
+        // 10-12-2026): HRIS checks it here, the portal trusts a call of HRIS
+        if ($method === 'PUT' && fnmatch('talent-requests/*/recruiter', $path, FNM_PATHNAME)) {
+            $pick = trim((string) ($body['nik_recruiter'] ?? ''));
+            if ($pick === '' || ! in_array($pick, array_column($this->recruiterList(''), 'nik'), true)) {
+                return $this->fail(422, 'NOT_RECRUITER', 'Choose a recruiter: an active HRIS user whose user group opens Recruitment Process.');
+            }
+        }
+        // the signer of a letter is a member of a User Group (the user, 10-12-2026): one member signs, of several the user picks one
+        foreach (self::SIGNED as $pattern => $role) {
+            if ($method === 'POST' && fnmatch($pattern, $path, FNM_PATHNAME)) {
+                $signers = array_column($this->signerList($role), 'nik');
+                $pick = trim((string) ($body['nik_penandatangan'] ?? ''));
+                if ($pick !== '' && ! in_array($pick, $signers, true)) {
+                    return $this->fail(422, 'NOT_SIGNER', 'Choose the signer of the letter among the people HRIS allows to sign it.');
+                }
+                if ($pick === '' && count($signers) === 1) {
+                    $body['nik_penandatangan'] = $signers[0];
+                }
+            }
+        }
         $answer = $portal->call($method, $path, $query, $body, $nik, $rights->keys($user), $files);
         [$status, $data] = $answer;
         if (isset($answer[2])) {
@@ -91,10 +112,51 @@ class RecruitmentPortalController extends HrisController
      * The people a PTK may get as recruiter: the active HRIS users with an employee number whose user group opens Recruitment Process.
      * Set in HRIS (User Group), not by a fixed place in the structure (the user, 05-12-2026).
      */
+    /** path => role: the letters whose signer is chosen in HRIS */
+    private const SIGNED = ['mcus/*/letter' => 'mcu', 'onboardings/*/letter' => 'contract', 'onboardings/pkwtt' => 'contract'];
+
+    /** role => [menu, button]: MCU letter = the Recruitment Manager (Approve of Recruitment Process), contract letter = the VP HR */
+    private const SIGNER_RIGHT = ['mcu' => ['/recruitment_process', 'Approve'], 'contract' => ['/recruitment_cnb_approval', 'Approve']];
+
+    /** GET recruitment-signers/{role}: who may sign the MCU letter (mcu) or the contract letter (contract), by name */
+    public function signers(Request $request, string $role)
+    {
+        if (! isset(self::SIGNER_RIGHT[$role])) {
+            return $this->fail(404, 'NOT_FOUND', 'Not found.');
+        }
+        $this->allow($request, self::SIGNER_RIGHT[$role][0], array_values(array_unique(array_column(RecruitmentAccess::MAP, 0))));
+
+        return $this->ok($this->signerList($role));
+    }
+
+    /** @return array<int, array{nik: string, nama: string}> the active HRIS users with an employee number who hold the right of $role */
+    private function signerList(string $role): array
+    {
+        [$menu, $button] = self::SIGNER_RIGHT[$role];
+        $out = [];
+        foreach ($this->sessions->userQuery()->where('u.status', 'Active')->where('g.status', 'Active')->whereNotNull('u.employee_no')
+            ->where('u.employee_no', '<>', '')->orderBy('u.name')->get() as $u) {
+            // an administrator opens every menu but signs no letter: only a group that has the button
+            $menus = $this->access->menus($u);
+            if ($menus !== null && in_array($button, $menus[$menu] ?? [], true)) {
+                $out[] = ['nik' => (string) $u->employee_no, 'nama' => $u->name];
+            }
+        }
+
+        return $out;
+    }
+
     public function recruiters(Request $request)
     {
         $this->allow($request, '/recruitment_employee_request', ['/recruitment_employee_request']);
-        $q = mb_strtolower(trim((string) $request->query('search')));
+
+        return $this->ok($this->recruiterList((string) $request->query('search'), 50));
+    }
+
+    /** @return array<int, array{nik: string, nama: string}> the recruiters, by name; $search matches the name or the employee number */
+    private function recruiterList(string $search, ?int $limit = null): array
+    {
+        $q = mb_strtolower(trim($search));
         $out = [];
         foreach ($this->sessions->userQuery()->where('u.status', 'Active')->where('g.status', 'Active')->whereNotNull('u.employee_no')
             ->where('u.employee_no', '<>', '')->orderBy('u.name')->get() as $u) {
@@ -102,13 +164,13 @@ class RecruitmentPortalController extends HrisController
                 continue;
             }
             if ($this->access->canOpen($u, ['/recruitment_process'])) {
-                $out[] = ['nik' => $u->employee_no, 'nama' => $u->name];
+                $out[] = ['nik' => (string) $u->employee_no, 'nama' => $u->name];
             }
-            if (count($out) >= 50) {
+            if ($limit !== null && count($out) >= $limit) {
                 break;
             }
         }
 
-        return $this->ok($out);
+        return $out;
     }
 }

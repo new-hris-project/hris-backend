@@ -32,10 +32,7 @@ class LegacySync
         $masters = $this->masters();
         $employees = $this->employees();
         $ids = fn (string $c) => collect($masters[$c] ?? [])->mapWithKeys(fn ($r) => [$r->record_key => $r->id]);
-        // the org position of an employee: the same department and job title (the locations of the employees use other codes), else the job title
-        $trnPos = collect($masters['/trn_posisi'] ?? [])->reverse()->flatMap(fn ($r) => [($r->data['kode_department'] ?? '').'|'.($r->data['kode_posisi'] ?? '') => $r->id, '|'.($r->data['kode_posisi'] ?? '') => $r->id])->all();
         $detail = $ids('/detail_perusahaan');
-        $level = collect($masters['/tingkat_jabatan'] ?? [])->mapWithKeys(fn ($r) => [$r->record_key => $r->data['kode_jl_group'] ?? '']);
         $active = fn ($r) => $r->status === 'Active' ? 1 : 0;
         $plain = fn (string $c, array $more = []) => fn ($r) => array_merge(['kode' => $r->record_key, 'nama' => $r->name, 'aktif' => $active($r)], $r->data, ...array_map(fn ($f) => [$f[0] => $f[1]($r)], $more));
 
@@ -87,36 +84,10 @@ class LegacySync
         $rows["$tr.mst_talent_request_rule"] = collect($masters['/ptk_rule'] ?? [])->filter(fn ($r) => $r->status === 'Active')->map(fn ($r) => ['kode_perusahaan' => $r->record_key,
             'jumlah_approver' => max(1, (int) ($r->data['approvers_needed'] ?? 1)), 'min_level_atas' => max(1, (int) ($r->data['levels_above_requester'] ?? 1)),
             'min_grup_requester' => $letter($r->data['lowest_requester_group'] ?? '')])->filter(fn ($r) => $r['min_grup_requester'] !== null)->values()->all();
-        $rows["$m.mst_struktur_organisasi"] = [['id' => 1, 'nama' => 'HRIS']];
-
-        // the employees, one row each; their organization chart has one place per employee. The superior of a place is the
-        // place of an employee holding the parent job title (Job Title > Parent): the same department first, then the same
-        // company, then any (the user, 06-12-2026: the direct superior follows the parent job title)
-        $parentOf = collect($masters['/posisi'] ?? [])->mapWithKeys(fn ($r) => [$r->record_key => (string) ($r->data['kode_parent'] ?? '')])->all();
-        $today = substr((string) $this->now, 0, 10);
-        $holders = [];
-        foreach ($employees as $e) {
-            if ($e->job_title_code && (! $e->resign_date || $e->resign_date >= $today) && (! $e->join_date || $e->join_date <= $today)) {
-                $holders[$e->job_title_code][] = $e;
-            }
-        }
-        $superior = function ($e) use ($parentOf, $holders) {
-            $p = $parentOf[$e->job_title_code] ?? '';
-            $c = array_values(array_filter($holders[$p] ?? [], fn ($h) => $h->id !== $e->id));
-            if ($p === '' || ! $c) {
-                return null;
-            }
-            foreach ([fn ($h) => $h->department_code === $e->department_code && $h->company_code === $e->company_code, fn ($h) => $h->company_code === $e->company_code] as $same) {
-                foreach ($c as $h) {
-                    if ($same($h)) {
-                        return $h->id;
-                    }
-                }
-            }
-
-            return $c[0]->id;
-        };
-        $rows["$m.mst_biodata"] = $rows["$m.mst_struktur_organisasi_detail"] = $rows["$t.trn_struktur_organisasi"] = [];
+        // the organization structure (mst_struktur_organisasi, mst_struktur_organisasi_detail, trn_struktur_organisasi) is NOT
+        // written: it is made in HRIS SO Setup on those tables, with the concept of the old app (the user, 10-12-2026). Before,
+        // each run replaced it with one slot per employee, which would wipe the structure HR builds.
+        $rows["$m.mst_biodata"] = [];
         foreach (['trn_riwayat_detail_perusahaan', 'trn_riwayat_tipe_karyawan', 'trn_riwayat_tingkat_jabatan'] as $x) {
             $rows["$t.$x"] = [];
         }
@@ -127,11 +98,6 @@ class LegacySync
                 'kode_status_pernikahan' => $e->marital_status_code, 'kode_agama' => $e->religion_code, 'kode_etnis' => $e->ethnicity_code, 'kewarganegaraan' => $e->nationality_code,
                 'email_kantor' => $e->work_email, 'email_pribadi' => $e->personal_email, 'no_telp_01' => $e->phone_1, 'no_telp_02' => $e->phone_2,
                 'alamat_ktp' => $e->id_card_address, 'alamat_domisili' => $e->domicile_address];
-            $rows["$m.mst_struktur_organisasi_detail"][] = ['id' => $e->id, 'id_so' => 1,
-                'id_trn_posisi' => $trnPos[$e->department_code.'|'.$e->job_title_code] ?? $trnPos['|'.$e->job_title_code] ?? 0,
-                'alias' => $masters['names']['/posisi'][$e->job_title_code] ?? $e->job_title_code, 'kode_group_tingkat_jabatan' => $level[$e->job_level_code] ?? '',
-                'allow_request_ptk' => 1, 'start_date' => $e->join_date, 'end_date' => $e->resign_date, 'id_so_detail' => $superior($e)];
-            $rows["$t.trn_struktur_organisasi"][] = ['id' => $e->id, 'id_so_detail' => $e->id, 'nik' => $e->employee_no, 'start_date' => $e->join_date, 'end_date' => $e->resign_date];
             $rows["$t.trn_riwayat_detail_perusahaan"][] = ['id' => $e->id, 'nik' => $e->employee_no,
                 'id_detail_perusahaan' => $detail[$e->company_code.'|'.$e->physical_location_code] ?? 0] + $period;
             $rows["$t.trn_riwayat_tipe_karyawan"][] = ['id' => $e->id, 'nik' => $e->employee_no, 'kode_tipe_karyawan' => $e->employee_type_code] + $period;

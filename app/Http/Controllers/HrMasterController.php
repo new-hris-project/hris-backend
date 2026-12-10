@@ -706,6 +706,13 @@ class HrMasterController extends BaseController
         ## domestic=1 keeps only the cities whose province is in Indonesia (config dinas.domestic_negara), for a Domestic trip
         $domestic = filter_var($input["domestic"] ?? false, FILTER_VALIDATE_BOOLEAN);
 
+        ## area (business trip, same lists as api-employee-self-service GET get_city; from api-hris 72a54e7a): national = cities of a
+        ## National Domestic trip (mst_kota.is_kota_besar = 1), regional (&kode_provinsi=) = cities of a Regional trip inside one
+        ## province (mst_kota.tampil_regional = 1), international = the big cities of every country (is_kota_besar = 1).
+        $area = strtolower(trim((string)($input["area"] ?? '')));
+        $area = in_array($area, ['national', 'regional', 'international'], true) ? $area : '';
+        $domestic = $domestic || in_array($area, ['national', 'regional'], true);
+
         $query = KotaModel::with('provinsi.negara')->when($city_only, function ($query) {
             $query->whereNotIn('kode', config('dinas.province_level_kota'));
         })->when($domestic, function ($query) {
@@ -713,6 +720,10 @@ class HrMasterController extends BaseController
             $query->where('aktif', 1)->whereHas('provinsi', function ($query) {
                 $query->where('kode_negara', config('dinas.domestic_negara'));
             });
+        })->when($area === 'national' || $area === 'international', function ($query) {
+            $query->where('aktif', 1)->where('is_kota_besar', 1);
+        })->when($area === 'regional', function ($query) {
+            $query->where('aktif', 1)->where('tampil_regional', 1);
         })->when(isset($input["text"]), function ($query) use ($input) {
             $query->where(function ($query) use ($input) {
                 $query->where("kode", "LIKE", "%" . $input["text"] . "%")->orWhere("nama", "LIKE", "%" . $input["text"] . "%");

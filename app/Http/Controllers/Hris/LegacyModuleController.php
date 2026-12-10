@@ -113,6 +113,8 @@ abstract class LegacyModuleController extends HrisController
 
         $this->prepare($name, $sub, $user, $rights);
         $sub->attributes->set('hris_internal_nik', $nik);
+        // the old keys the user holds by User Group, for a route that checks a key itself (AccessKeyService::holds_any)
+        $sub->attributes->set('hris_internal_keys', $rights->keys($user));
         $response = $this->dispatch($sub);
         foreach ($files as $f) {
             @unlink($f->getPathname());

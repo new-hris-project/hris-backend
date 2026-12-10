@@ -349,10 +349,11 @@ class HRTransaksiController extends BaseController
 
                 return [
                     "id" => $item->id,
-                    "kode_department" => $item->trn_department->department->kode,
-                    "nama_department" => $item->trn_department->department->nama,
-                    "kode_posisi" => $item->posisi->kode,
-                    "nama_posisi" => $item->posisi->nama,
+                    // a row whose department or position is gone from the master shows empty instead of failing the whole page
+                    "kode_department" => $item->trn_department?->department?->kode,
+                    "nama_department" => $item->trn_department?->department?->nama,
+                    "kode_posisi" => $item->posisi?->kode,
+                    "nama_posisi" => $item->posisi?->nama,
                     "created_at" => $item->created_at && $createdRaw != '0000-00-00 00:00:00' ? $item->created_at->format('Y-m-d H:i:s') : null,
                     "updated_at" => $item->updated_at && $updatedRaw != '0000-00-00 00:00:00' ? $item->updated_at->format('Y-m-d H:i:s') : null,
                 ];
