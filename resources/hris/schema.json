@@ -1447,6 +1447,15 @@
       "Yes"
      ]
     },
+    "bpjs_kes_base": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Same as BPJS base",
+      "No",
+      "Yes"
+     ]
+    },
     "pph21": {
      "type": "sel",
      "required": false,
@@ -1610,6 +1619,18 @@
       "No",
       "Yes"
      ]
+    },
+    "pcn": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    "jadwal_interval": {
+     "type": "text",
+     "required": false
     }
    },
    "extra": [
@@ -1835,6 +1856,10 @@
      "required": false
     },
     "level_base": {
+     "type": "area",
+     "required": false
+    },
+    "jp_cap_hist": {
      "type": "area",
      "required": false
     }
@@ -2313,6 +2338,35 @@
     "porsi_karyawan": {
      "type": "num",
      "required": true
+    },
+    "kode_komponen_gaji_jadwal": {
+     "type": "ref",
+     "required": false,
+     "ref": "/komponen_gaji"
+    },
+    "interval_jadwal": {
+     "type": "num",
+     "required": false
+    },
+    "bulan_jadwal": {
+     "type": "num",
+     "required": false
+    },
+    "jadwal_sparepart": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Scheduled",
+      "Not scheduled"
+     ]
+    },
+    "status_sparepart": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Active",
+      "Inactive"
+     ]
     }
    },
    "extra": [],
@@ -6470,7 +6524,8 @@
      "options": [
       "All Employee",
       "Employee",
-      "Religion"
+      "Religion",
+      "Criteria"
      ]
     },
     "karyawan": {
@@ -6481,6 +6536,22 @@
      "required": false,
      "type": "refs",
      "ref": "/tipe_karyawan"
+    },
+    "member_by": {
+     "required": false,
+     "type": "text"
+    },
+    "members": {
+     "required": false,
+     "type": "json"
+    },
+    "proc_term": {
+     "required": false,
+     "type": "sel",
+     "options": [
+      "Yes",
+      "No"
+     ]
     },
     "items": {
      "required": false,

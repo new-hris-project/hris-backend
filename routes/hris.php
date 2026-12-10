@@ -4,6 +4,7 @@ use App\Http\Controllers\Hris\AccessGroupController;
 use App\Http\Controllers\Hris\AttachmentController;
 use App\Http\Controllers\Hris\AuditController;
 use App\Http\Controllers\Hris\AuthController;
+use App\Http\Controllers\Hris\BpjsFamilyController;
 use App\Http\Controllers\Hris\DraftController;
 use App\Http\Controllers\Hris\LaborCostController;
 use App\Http\Controllers\Hris\LetterTemplateController;
@@ -113,6 +114,12 @@ Route::middleware('hris.session')->group(function () {
         Route::get('employees/options', [EmployeeController::class, 'options']);
         Route::get('employees/details', [EmployeeController::class, 'allDetails']);
         Route::get('employees/assignments', [EmployeeRecordController::class, 'current']);
+        // BPJS Kesehatan additional members (the rights of BPJS Kesehatan Membership)
+        Route::get('employees/bpjs-family-counts', [BpjsFamilyController::class, 'counts']);
+        Route::get('employees/{id}/bpjs-family', [BpjsFamilyController::class, 'index'])->whereNumber('id');
+        Route::post('employees/{id}/bpjs-family', [BpjsFamilyController::class, 'store'])->whereNumber('id');
+        Route::put('employees/{id}/bpjs-family/{member}', [BpjsFamilyController::class, 'update'])->whereNumber(['id', 'member']);
+        Route::get('employees/assignment-history', [EmployeeRecordController::class, 'history']);
         Route::whereNumber(['id', 'detail'])->group(function () {
             Route::get('employees/{id}', [EmployeeController::class, 'show']);
             Route::get('employees/{id}/salary-package', [EmployeeController::class, 'package']);
@@ -207,6 +214,7 @@ Route::middleware('hris.session')->group(function () {
 
         Route::get('payroll/runs', [PayrollController::class, 'index']);
         Route::get('payroll/candidates', [PayrollController::class, 'candidates']);
+        Route::get('payroll/tax-year', [PayrollController::class, 'taxYear']);
         Route::get('payroll/criteria', [PayrollController::class, 'criteria']);
         Route::get('payroll/rule-check', [PayrollController::class, 'ruleCheck']);
         Route::post('payroll/generate', [PayrollController::class, 'generate']);
@@ -228,6 +236,7 @@ Route::middleware('hris.session')->group(function () {
         // the menu depends on the kind of record: see EmployeeRecordController
         Route::where(['id' => '[0-9]+', 'record' => '[0-9]+', 'kind' => '[A-Z_]+'])->group(function () {
             Route::get('employees/{id}/records/{kind}', [EmployeeRecordController::class, 'index']);
+            Route::get('employees/{id}/records/{kind}/months', [EmployeeRecordController::class, 'months']);
             Route::post('employees/{id}/records/{kind}', [EmployeeRecordController::class, 'store']);
             Route::put('employees/{id}/records/{kind}/{record}', [EmployeeRecordController::class, 'update']);
             Route::post('employees/{id}/records/{kind}/{record}/reveal', [EmployeeRecordController::class, 'reveal']);
@@ -245,6 +254,7 @@ Route::middleware('hris.session')->group(function () {
         // menu, button, data scope and status are checked in TransactionController
         Route::get('transactions/types', [TransactionController::class, 'types']);
         Route::get('transactions/hint', [TransactionController::class, 'hint']);
+        Route::post('transactions/effects', [TransactionController::class, 'effects']);
         Route::get('transactions', [TransactionController::class, 'index']);
         Route::post('transactions', [TransactionController::class, 'store']);
         Route::get('transactions/{id}', [TransactionController::class, 'show'])->whereNumber('id');

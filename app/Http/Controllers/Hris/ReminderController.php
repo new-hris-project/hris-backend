@@ -30,12 +30,31 @@ class ReminderController extends HrisController
 
     public function index(Request $request)
     {
-        $v = $request->validate(['days' => ['nullable', 'integer', 'between:1,366']]);
+        $v = $request->validate(['days' => ['nullable', 'integer', 'between:1,366'], 'page' => ['nullable', 'integer', 'min:1'], 'limit' => ['nullable', 'integer', 'between:1,250'],
+            'kind' => ['nullable', 'string', 'max:30'], 'due' => ['nullable', 'in:over,up'], 'search' => ['nullable', 'string', 'max:100']]);
         $m = $this->schema->menus(self::MENU);
         $this->allow($request, self::MENU, $m['open']);
         $rows = app(Reminders::class)->list($this->scope->employees($this->user($request)), isset($v['days']) ? (int) $v['days'] : null);
 
         // the list shows who reviews; their email addresses stay on the server
-        return $this->ok(array_map(fn ($r) => array_diff_key($r, ['reviewers' => 1, 'employee_id' => 1]), $rows));
+        $rows = array_map(fn ($r) => array_diff_key($r, ['reviewers' => 1, 'employee_id' => 1]), $rows);
+        if (! isset($v['page'])) {
+            return $this->ok($rows);
+        }
+
+        // one page for the screen (09-12-2026): the counts per kind and the overdue count are of the whole list, the page of the filter
+        $counts = [];
+        foreach ($rows as $r) {
+            $counts[$r['kind']] = ($counts[$r['kind']] ?? 0) + 1;
+        }
+        $over = count(array_filter($rows, fn ($r) => $r['days_left'] < 0));
+        $s = mb_strtolower(trim((string) ($v['search'] ?? '')));
+        $rows = array_values(array_filter($rows, fn ($r) => (empty($v['kind']) || $r['kind'] === $v['kind'])
+            && (empty($v['due']) || ($v['due'] === 'over' ? $r['days_left'] < 0 : $r['days_left'] >= 0))
+            && ($s === '' || str_contains(mb_strtolower($r['employee_no'].' '.$r['full_name'].' '.$r['what']), $s))));
+        $limit = (int) ($v['limit'] ?? 25);
+
+        return $this->ok(['total' => count($rows), 'counts' => (object) $counts, 'overdue' => $over,
+            'rows' => array_slice($rows, ((int) $v['page'] - 1) * $limit, $limit)]);
     }
 }

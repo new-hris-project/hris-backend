@@ -1035,6 +1035,11 @@ class ESSController extends BaseController
         // Medical Request without Medical Process (ess_medical_claim.view) only sees the claims the user created.
         // HRIS (Hris\MedicalController) sends mine=1 when the user holds Medical Request without Medical Process.
         $mine = filter_var($input['mine'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        // the server decides too (10-12-2026): a caller without Medical Process (ess_medical_claim.view) only gets the claims
+        // it created, also when it calls this API directly instead of through HRIS (claims hold diagnoses)
+        if (! $mine && ! app(\App\Services\AccessKeyService::class)->holds_any($nik, ['hris_web.ess.ess_medical_claim.view'])) {
+            $mine = true;
+        }
         $text = trim((string) ($input['text'] ?? ''));
         $limit = min(max((int) ($input['limit'] ?? 10), 1), 200);
 

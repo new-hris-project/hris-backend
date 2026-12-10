@@ -102,6 +102,12 @@ abstract class Module
         return null;
     }
 
+    /** Why an approved record may not be unapproved now, or null. Nothing is changed. */
+    public function refusesUnapproval(object $row, array $data): ?string
+    {
+        return null;
+    }
+
     /** Puts back what post() changed. */
     public function unpost(object $row, array $data, array $undo, object $user): void
     {

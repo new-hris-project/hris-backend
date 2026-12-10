@@ -25,15 +25,40 @@ class AuditController extends HrisController
             'record' => ['nullable', 'string', 'max:255'],
             'routes' => ['nullable', 'string', 'max:500'],
             'limit' => ['nullable', 'integer', 'between:1,200'],
+            // one page of a screen (C&B Diary, 09-12-2026): page, actions that start with one of a comma list, a search
+            'page' => ['nullable', 'integer', 'min:1'],
+            'actions' => ['nullable', 'string', 'max:300'],
+            'search' => ['nullable', 'string', 'max:100'],
+            'search_routes' => ['nullable', 'string', 'max:500'],
         ]);
         $salary = $this->access->canOpen($this->user($request), $this->schema->menus(config('hris_employee.salary_menu'))['open']);
-        $rows = $this->db()->table('audit_logs')
+        $like = fn (string $x) => addcslashes($x, '%_\\');
+        $query = $this->db()->table('audit_logs')
             ->when($v['before_id'] ?? null, fn ($q, $id) => $q->where('id', '<', $id))
             ->when($v['action'] ?? null, fn ($q, $a) => $q->where('action', $a))
             ->when($v['record'] ?? null, fn ($q, $r) => $q->where('record', $r))
             // several menus at once, for example the C&B Diary (salary and job changes)
             ->when($v['routes'] ?? null, fn ($q, $r) => $q->whereIn('route', explode(',', $r)))
-            ->orderByDesc('id')->limit((int) ($v['limit'] ?? 50))
+            ->when($v['actions'] ?? null, fn ($q, $a) => $q->where(function ($w) use ($a, $like) {
+                foreach (array_filter(explode(',', $a)) as $x) {
+                    $w->orWhere('action', 'like', $like(trim($x)).'%');
+                }
+            }))
+            // the search: number, detail, user or action; search_routes are the menus whose name matched on the screen
+            ->when(trim((string) ($v['search'] ?? '')) !== '' ? trim($v['search']) : null, fn ($q, $s) => $q->where(function ($w) use ($s, $like, $v) {
+                foreach (['record', 'detail', 'user_name', 'action'] as $c) {
+                    $w->orWhere($c, 'like', '%'.$like($s).'%');
+                }
+                if (! empty($v['search_routes'])) {
+                    $w->orWhereIn('route', explode(',', $v['search_routes']));
+                }
+            }));
+        $total = null;
+        if (isset($v['page'])) {
+            $total = (clone $query)->count();
+            $query->offset(((int) $v['page'] - 1) * (int) ($v['limit'] ?? 50));
+        }
+        $rows = $query->orderByDesc('id')->limit((int) ($v['limit'] ?? 50))
             ->get(['id', 'occurred_at', 'user_code', 'user_name', 'group_name', 'action', 'result', 'route', 'record', 'before_value', 'after_value', 'detail', 'ip_address', 'device'])
             ->map(function ($r) use ($salary) {
                 foreach (['before_value', 'after_value'] as $c) {
@@ -44,6 +69,6 @@ class AuditController extends HrisController
                 return $r;
             });
 
-        return $this->ok($rows);
+        return $this->ok($total === null ? $rows : ['total' => $total, 'rows' => $rows]);
     }
 }

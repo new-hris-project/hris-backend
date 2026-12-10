@@ -73,7 +73,8 @@ class TransactionController extends HrisController
         $v = $request->validate([
             'type' => ['required', 'string', 'max:100'],
             'search' => ['nullable', 'string', 'max:100'],
-            'employee_no' => ['nullable', 'string', 'max:30'],
+            // one employee or several, comma separated (one page of a report of Search Employee)
+            'employee_no' => ['nullable', 'string', 'max:4000'],
             // one status or several, comma separated (the list "To process" = Open,Approved; server paging 07-12-2026)
             'status' => ['nullable', 'regex:/^(Open|Approved|Posted|Canceled)(,(Open|Approved|Posted|Canceled))*$/'],
             'period' => ['nullable', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
@@ -93,11 +94,17 @@ class TransactionController extends HrisController
             ->when($v['date_from'] ?? null, fn ($q, $x) => $q->where('transactions.transaction_date', '>=', $x))
             ->when($v['date_to'] ?? null, fn ($q, $x) => $q->where('transactions.transaction_date', '<=', $x))
             // the records of one employee (for example in self service): exact and indexed, much lighter than a search
-            ->when($v['employee_no'] ?? null, fn ($q, $x) => $q->where('employees.employee_no', $x));
+            ->when($v['employee_no'] ?? null, fn ($q, $x) => $q->whereIn('employees.employee_no', explode(',', $x)));
         if (($v['search'] ?? '') !== '') {
             $like = '%'.addcslashes($v['search'], '%_\\').'%';
+            // also the code and the name of the master in reason_code, e.g. the loan type of a loan ("motor" finds L03 PINJAMAN MOTOR; UAT 09-12-2026)
+            $field = config('hris_transactions')[$v['type']]['reason'] ?? null;
+            $ref = $field !== null ? ($s['fields'][$field]['ref'] ?? null) : null;
+            $codes = $ref !== null ? $this->db()->table('master_records')->where('collection', $ref)->where('status', '!=', 'Deleted')
+                ->where(fn ($w) => $w->where('record_key', 'like', $like)->orWhere('name', 'like', $like))->limit(500)->pluck('record_key')->all() : [];
             $q->where(fn ($w) => $w->where('transactions.number', 'like', $like)->orWhere('employees.employee_no', 'like', $like)
-                ->orWhere('employees.full_name', 'like', $like)->orWhere('transactions.subject_name', 'like', $like));
+                ->orWhere('employees.full_name', 'like', $like)->orWhere('transactions.subject_name', 'like', $like)
+                ->when($codes !== [], fn ($w) => $w->orWhereIn('transactions.reason_code', $codes)));
         }
         // the number of records of each status, for the status filter (the user, 03-12-2026)
         $counts = isset($v['counts']) ? (clone $q)->groupBy('transactions.status')->pluck(DB::raw('count(*) as n'), 'transactions.status') : null;
@@ -165,6 +172,53 @@ class TransactionController extends HrisController
         }
 
         return $this->ok(isset($t['module']) ? app($t['module'])->hint($e) : []);
+    }
+
+    /**
+     * What posting a PCN also changes (KPP, BU BPJS, Salary by Criteria, Salary by Schedule), for the form (the values typed,
+     * not saved yet) or for a saved record (id): shown before saving, approving and posting (UAT 09-12-2026).
+     */
+    public function effects(Request $request)
+    {
+        $v = $request->validate(['type' => ['required', 'string', 'max:100'], 'employee_no' => ['required_without:id', 'string', 'max:30'],
+            'id' => ['nullable', 'integer'], 'data' => ['array', 'max:100']]);
+        [$s, $t] = $this->known($v['type']);
+        $this->allow($request, $v['type'], $s['menus']['open']);
+        $module = isset($t['module']) ? app($t['module']) : null;
+        if (! $module || ! method_exists($module, 'effects')) {
+            return $this->ok((object) []);
+        }
+        $me = $this->user($request);
+        if (! empty($v['id'])) {
+            $row = $this->row($request, (int) $v['id']);
+            if ($row->type !== $v['type']) {
+                throw new HrisStop(404, 'NOT_FOUND', 'This record is not found.');
+            }
+            if ($row->status === 'Posted') {
+                // done: the job before the posting, and the records that the posting made
+                $made = $this->db()->table('employee_assignments')->where('source_transaction_id', $row->id)->where('is_active', true)->whereIn('type', ['KPP', 'BPJS_EMPLOYMENT', 'BPJS_HEALTH'])
+                    ->get(['type', 'code', 'registration_code', 'effective_from'])->map(fn ($a) => ['label' => ['KPP' => 'KPP', 'BPJS_EMPLOYMENT' => 'BU BPJS TK (NPP)', 'BPJS_HEALTH' => 'BU BPJS Kesehatan'][$a->type],
+                        'from' => '', 'to' => $a->type === 'KPP' ? $a->code : $a->registration_code, 'date' => $a->effective_from])->all();
+
+                return $this->ok(['posted' => true, 'before' => $row->snapshot ? $this->opened($row, 'snapshot')['employee'] ?? null : null, 'memberships' => $made]);
+            }
+            $e = $this->employeeOf($row);
+            $in = $this->opened($row, 'data');
+        } else {
+            $e = $this->scope->employees($me)->where('employees.employee_no', $v['employee_no'])->first(['employees.*'])
+                ?? throw new HrisStop(404, 'NOT_FOUND', 'This employee is not found.');
+            $in = $v['data'] ?? [];
+        }
+        $data = [];
+        foreach (array_keys($s['fields']) as $k) {
+            $data[$k] = is_scalar($in[$k] ?? null) ? trim((string) $in[$k]) : '';
+        }
+        if (! preg_match('/^\d{4}-\d\d-\d\d$/', $data['tanggal_efektif'] ?? '')) {
+            $data['tanggal_efektif'] = '';
+        }
+        $amounts = $this->access->canOpen($me, ['/salary_by_schedule']) && $this->access->canOpen($me, ['/kriteria_gaji']);
+
+        return $this->ok($module->effects($module->prepare($data, $e), $e, $amounts));
     }
 
     /** the next automatic number, or the number the user typed when the numbering is Manual (the user, 05-12-2026: every setup is settable) */
@@ -339,7 +393,11 @@ class TransactionController extends HrisController
                 }
                 $saved[$field] = $date;
             }
-            $why = $action === 'approve' ? $module?->refusesApproval($saved) : null;
+            $why = match ($action) {
+                'approve' => $module?->refusesApproval($saved),
+                'unapprove' => $module?->refusesUnapproval($row, $saved),
+                default => null,
+            };
             if ($why !== null) {
                 throw new HrisStop(409, 'POLICY', $why);
             }
@@ -666,6 +724,10 @@ class TransactionController extends HrisController
         $out['posted_by_name'] = $row->posted_by_name ?? $name($row->posted_by ?? null);
         $out['cancel_reason'] = $row->cancel_reason;
         $out['data'] = array_intersect_key($this->opened($row, 'data'), $fields);
+        // a posted PCN shows the job before the posting (the employee has the new one now; UAT 09-12-2026)
+        if ($row->type === '/employee_movement' && ($row->snapshot ?? null)) {
+            $out['before'] = $this->opened($row, 'snapshot')['employee'] ?? null;
+        }
         $out['lines'] = $this->db()->table('transaction_lines')->where('transaction_id', $row->id)->orderBy('line_no')
             ->get()->map(function ($l) use ($row) {
                 $open = fn (string $c) => $this->vault->open(SalaryVault::purpose('transaction_lines.'.$c, (int) $row->employee_id), $l->{$c.'_encrypted'});

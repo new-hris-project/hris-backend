@@ -159,10 +159,17 @@ class PayrollController extends HrisController
     public function results(Request $request, string $id)
     {
         $v = $request->validate(['search' => ['nullable', 'string', 'max:100'], 'status' => ['nullable', 'in:Processed,Posted'],
-            'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,500']]);
+            'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,500'],
+            // 1 = only the counts and the results with a take-home pay of zero or less (Payroll Closing Checklist), not every row
+            'summary' => ['nullable', 'in:1'],
+            // 1 = each row also has its slip items (List tab of the Monthly Salary Editor: one page of employees with their items)
+            'slips' => ['nullable', 'in:1']]);
         $run = $this->payroll->get((int) $id);
         $this->may($request, $run->type);
         $q = $this->visible($request, $run)->when($v['status'] ?? null, fn ($q, $x) => $q->where('payroll_results.status', $x));
+        if (isset($v['summary'])) {
+            return $this->ok($this->summary($run, $q));
+        }
         if (($v['search'] ?? '') !== '') {
             $like = '%'.addcslashes($v['search'], '%_\\').'%';
             $q->where(fn ($w) => $w->where('e.employee_no', 'like', $like)->orWhere('e.full_name', 'like', $like));
@@ -173,7 +180,8 @@ class PayrollController extends HrisController
             ->get(['payroll_results.*', 'e.employee_no', 'e.full_name', 'e.join_date as e_join', 'e.resign_date as e_resign', 'e.department_code as e_department', 'e.job_title_code as e_title', 'e.job_level_code as e_level', 'e.physical_location_code as e_location']);
 
         return $this->ok(['run' => (array) $this->db()->table('payroll_runs')->where('id', $run->id)->first($this->columns()), 'total' => $total,
-            'rows' => $rows->map(fn ($r) => $this->row($run, $r))]);
+            'rows' => $rows->map(fn ($r) => $this->row($run, $r) + (isset($v['slips'])
+                ? ['slip' => array_map(fn ($x) => ['item' => $x[0], 'kind' => $x[1], 'amount' => $x[2]], PayrollService::slip($run->type, $this->payroll->totals($r)))] : []))]);
     }
 
     public function show(Request $request, string $id, string $result)
@@ -367,6 +375,54 @@ class PayrollController extends HrisController
     private function may(Request $request, string $type, ?string $button = null): void
     {
         $this->allow($request, self::MENU[$type], $this->schema->menus(self::MENU[$type])[$button === null ? 'open' : 'edit'], $button);
+    }
+
+    /**
+     * Display PPh-21 Annual: per employee the salary months of a year, the gross for tax (bruto) and the PPh 21 withheld, the
+     * last month and whether it was final. Added up here, so the browser does not read every result of the year.
+     */
+    public function taxYear(Request $request)
+    {
+        $v = $request->validate(['year' => ['required', 'regex:/^(19|20)\d{2}$/']]);
+        $this->may($request, 'Salary');
+        $runs = $this->db()->table('payroll_runs')->where('type', 'Salary')->where('period', 'like', $v['year'].'-%')->orderBy('period')->orderBy('code')->get();
+        $m = [];
+        foreach ($runs as $run) {
+            $this->visible($request, $run)->select(['payroll_results.*', 'e.employee_no', 'e.full_name'])->orderBy('payroll_results.id')->chunk(500, function ($rows) use ($run, &$m) {
+                foreach ($rows as $r) {
+                    $t = $this->payroll->totals($r);
+                    $x = $m[$r->employee_no] ??= ['no' => $r->employee_no, 'name' => $r->full_name, 'co' => '', 'm' => 0, 'b' => 0.0, 'p' => 0.0, 'last' => '', 'fin' => false];
+                    $x['m']++;
+                    $x['b'] += (float) ($t['bruto'] ?? 0);
+                    $x['p'] += (float) ($t['pph'] ?? 0);
+                    $x['last'] = $run->period;
+                    $x['fin'] = ! empty($t['final']);
+                    $x['co'] = $r->company_code ?: $x['co'];
+                    $m[$r->employee_no] = $x;
+                }
+            });
+        }
+        ksort($m, SORT_STRING);
+
+        return $this->ok(array_values($m));
+    }
+
+    /** The counts of a run and the results with a net of zero or less, read in parts so a large run needs little memory. */
+    private function summary(object $run, $q): array
+    {
+        $out = ['total' => 0, 'posted' => 0, 'nonpositive' => []];
+        $q->select(['payroll_results.*', 'e.employee_no', 'e.full_name'])->orderBy('payroll_results.id')->chunk(500, function ($rows) use ($run, &$out) {
+            foreach ($rows as $r) {
+                $out['total']++;
+                $out['posted'] += $r->status === 'Posted' ? 1 : 0;
+                $row = $this->row($run, $r);
+                if ((float) $row['net'] <= 0) {
+                    $out['nonpositive'][] = ['employee_no' => $row['employee_no'], 'full_name' => $row['full_name'], 'net' => $row['net'], 'status' => $row['status']];
+                }
+            }
+        });
+
+        return $out;
     }
 
     private function visible(Request $request, object $run)

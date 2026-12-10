@@ -192,10 +192,59 @@ final class ThrSetup
                     throw self::bad($n.': fill the start and end period of the average (yyyy-mm, in one year, the end not before the start).');
                 }
             }
-            $out[] = ['code' => $code, 'type' => $type, 'terms' => $terms, 'formula' => $formula, 'period' => strtoupper(trim((string) ($r['period'] ?? ''))), 'start' => $start, 'end' => $end];
+            // a formula per salary template (Blue's Formula List: SILVER = I01+I02+I16+I99); the formula above for the other templates
+            $byTpl = [];
+            if ($type !== 'E') {
+                foreach (preg_split('/[;\n]+/', (string) ($r['tpl'] ?? '')) as $line) {
+                    if (trim($line) === '') {
+                        continue;
+                    }
+                    if (! preg_match('/^\s*([A-Za-z0-9_.-]+)\s*=\s*(.+)$/', $line, $m)) {
+                        throw self::bad($n.': write a template formula as TEMPLATE = formula, e.g. SILVER = I01+I02.');
+                    }
+                    $c = self::components($code.' = '.trim($m[2]))[0] ?? null;
+                    if ($c === null || $c['editable']) {
+                        throw self::bad($n.': the formula of template '.strtoupper($m[1]).' cannot be read.');
+                    }
+                    $byTpl[strtoupper($m[1])] = $c['terms'];
+                }
+            }
+            $out[] = ['code' => $code, 'type' => $type, 'terms' => $terms, 'formula' => $formula, 'byTpl' => $byTpl, 'period' => strtoupper(trim((string) ($r['period'] ?? ''))), 'start' => $start, 'end' => $end];
         }
 
         return $out;
+    }
+
+    /** The terms of an item for the salary template of the employee: its own formula, else the formula of the item. */
+    public static function termsFor(array $item, string $template): array
+    {
+        return $item['byTpl'][strtoupper($template)] ?? $item['terms'];
+    }
+
+    /** The criteria of Member Type Criteria (Blue's "Group Member By") and the employee values they read. */
+    public const CRITERIA = ['Company' => 'company', 'Organization' => 'department', 'Job Level' => 'level', 'Job Title' => 'title', 'Location' => 'location',
+        'Employment Type' => 'type', 'Religion' => 'religion'];
+
+    /** @return list<string> the chosen criteria, in the order of CRITERIA */
+    public static function memberBy(array $t): array
+    {
+        $on = array_map('trim', explode(',', (string) ($t['member_by'] ?? '')));
+
+        return array_values(array_filter(array_keys(self::CRITERIA), fn ($k) => in_array($k, $on, true)));
+    }
+
+    /** @return array<string, true> the ticked combinations of the Member List, as "value;value" upper case */
+    public static function members(array $t): array
+    {
+        $v = $t['members'] ?? [];
+        $v = is_array($v) ? $v : (json_decode((string) $v, true) ?: []);
+
+        return array_fill_keys(array_map(fn ($x) => strtoupper(trim((string) $x)), $v), true);
+    }
+
+    public static function memberKey(array $t, array $e): string
+    {
+        return strtoupper(implode(';', array_map(fn ($k) => trim((string) ($e[self::CRITERIA[$k]] ?? '')), self::memberBy($t))));
     }
 
     /**
@@ -211,6 +260,22 @@ final class ThrSetup
         if ($member === 'Religion' && trim((string) ($data['agama'] ?? '')) === '') {
             throw self::bad('Member Type Religion: choose the religions.');
         }
+        // Member Type Criteria: the Member List is ticked in its own tab after the THR Name is saved (until then nobody gets it)
+        if ($member === 'Criteria' && self::members($data) !== [] && self::memberBy($data) === []) {
+            throw self::bad('Member Type Criteria: choose the criteria (Group Member By) of the Member List.');
+        }
+        if ($member === 'Criteria') {
+            foreach (array_keys(self::members($data)) as $k) {
+                if (count(explode(';', $k)) !== count(self::memberBy($data))) {
+                    throw self::bad('Member List: the combination '.$k.' does not have one value for each criterion.');
+                }
+            }
+        }
+        foreach (['min_mos' => 'Eligible months', 'min_days' => 'Eligible days', 'term_days' => 'Max. days for a terminated employee'] as $k => $label) {
+            if (($data[$k] ?? '') !== '' && $data[$k] !== null && (! is_numeric($data[$k]) || (int) $data[$k] < 0 || (int) $data[$k] != $data[$k])) {
+                throw self::bad($label.': a whole number from 0.');
+            }
+        }
         $seen = [];
         foreach (self::items((string) ($data['items'] ?? '')) as $it) {
             if (isset($seen[$it['code']])) {
@@ -223,7 +288,7 @@ final class ThrSetup
             if ($it['period'] !== '' && $it['period'] !== 'NONE' && ! $period($it['period'])) {
                 throw self::bad('The service period '.$it['period'].' of the item '.$it['code'].' is not found.');
             }
-            foreach (array_filter(array_column($it['terms'], 0)) as $code) {
+            foreach (array_filter(array_merge(array_column($it['terms'], 0), ...array_map(fn ($x) => array_column($x, 0), array_values($it['byTpl'])))) as $code) {
                 if (! $exists($code)) {
                     throw self::bad('The salary item '.$code.' in the formula of '.$it['code'].' is not found in Salary Items.');
                 }

@@ -260,6 +260,9 @@ class LegacyFullImport
                 // the old HRIS pays a criteria item only from the salary decision (SK): in the SK = paid at its amount, else not paid
                 'dari_sk' => 'Yes',
                 'jadwal' => $yes($k->is_schedule && ($sched[$k->kode_komponen_gaji] ?? 0) >= 10),
+                // a PCN recalculates the item for the new job and place (old is_pcn), and a schedule item starts every N months (old
+                // schedule_interval "first;every"; UAT 09-12-2026)
+                'pcn' => $yes($k->is_pcn ?? 0), 'jadwal_interval' => (string) ($k->schedule_interval ?? ''),
                 'amounts' => json_encode($amounts, JSON_UNESCAPED_UNICODE), 'amount_txt' => count($amounts).' amounts', 'aktif' => (string) $k->aktif === '0' ? 'Inactive' : 'Active'];
         }
         $city = $this->old()->table(self::OLD.'hr_master_2026.mst_kota')->pluck('nama', 'kode');
@@ -697,6 +700,13 @@ class LegacyFullImport
             ->selectRaw("DISTINCT DATE_FORMAT(f.tanggal_periode, '%Y-%m') AS p")->orderBy('p')->pluck('p');
         foreach ($months as $p) {
             $finals = $this->old()->table("$P.trn_gaji_final")->whereNotNull('tanggal_posting')->whereRaw("DATE_FORMAT(tanggal_periode, '%Y-%m') = ?", [$p])->get();
+            // the taxable income of the month is the one the old HRIS taxed (PPh monthly, components 01-07): the salary lines also
+            // hold items that are not taxed (I10, I28 ...), which made the yearly tax of a resign too high (the user, 10-12-2026).
+            // A month with a PPh allowance (02, gross-up) keeps the bruto of the lines, as the gross-up part is taken off later.
+            $taxed = $this->old()->table("$P.trn_pph_monthly as m")->join("$P.trn_pph_monthly_detail as d", 'd.id_trn_pph_monthly', '=', 'm.id')
+                ->where('m.type', 'monthly')->whereRaw("DATE_FORMAT(m.tanggal_periode, '%Y-%m') = ?", [$p])->groupBy('m.nik')
+                ->selectRaw("m.nik, SUM(CASE WHEN d.kode_komponen_pph IN ('01','02','03','04','05','06','07') THEN d.upah ELSE 0 END) AS b, SUM(CASE WHEN d.kode_komponen_pph = '02' THEN d.upah ELSE 0 END) AS x")
+                ->get()->keyBy(fn ($r) => (string) $r->nik);
             // someone who joins after the cut-off day is paid with the next month: the old HRIS keeps that first month as its own row
             // with only its lines but with the totals of the payment (same posting, same totals as the next month). It is not a payment
             // of its own: its lines go to the next month and it gets no result (the user, 08-12-2026)
@@ -754,6 +764,9 @@ class LegacyFullImport
                 $loan = self::add($g('D01'), $g('D02'));
                 $thp = self::sub(self::sub(self::sub(self::sub(self::sub($gross, $g('D06')), $tkE), $g('D04')), $loan), $ded);
                 $bruto = self::add(self::add($gross, $g('I59')), $g('I56'));
+                if (($tx = $taxed[$n] ?? null) && (float) $tx->x == 0.0) {
+                    $bruto = Q::text((string) round((float) $tx->b));
+                }
                 $tax = collect($ptkp[$n] ?? [])->filter(fn ($r) => $this->d($r->tanggal_awal) <= $p.'-28')->last();
                 $code = (string) ($tax->kode_tipe_ptkp ?? 'TK/0');
                 $calc = ['basic' => $g('I01'), 'comp' => $comp, 'allow' => $allow, 'ded' => $ded, 'gross' => $gross, 'kesE' => $g('D06'), 'kesC' => $g('I59'), 'tkE' => $tkE, 'tkC' => $tkC,

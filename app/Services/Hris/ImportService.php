@@ -337,7 +337,7 @@ class ImportService
     private function loan(int $id, int $employee, array $r): void
     {
         $seal = fn (string $c, mixed $v) => ($v ?? '') === '' ? null : $this->vault->seal(SalaryVault::purpose('employee_loans.'.$c, $employee), Q::text($v));
-        $monthly = Q::zero($r['amount_per_month'] ?? 0) ? Q::ceil(Q::div($r['total'], (int) ($r['tenor'] ?? 0) ?: 1)) : $r['amount_per_month'];
+        $monthly = Q::zero($r['amount_per_month'] ?? 0) ? Q::floor(Q::div($r['total'], (int) ($r['tenor'] ?? 0) ?: 1)) : $r['amount_per_month'];
         $this->db()->table('employee_loans')->insert(['transaction_id' => $id, 'employee_id' => $employee, 'loan_type_code' => (string) $r['loan_type'], 'handover_date' => $this->date($r['handover_date'] ?? null),
             'first_installment_period' => substr($r['effective_date'], 0, 7), 'principal_amount_encrypted' => $seal('principal_amount', $r['total']), 'original_tenor' => (int) (($r['tenor_orig'] ?? '') ?: $r['tenor']),
             'tenor' => (int) $r['tenor'], 'installment_amount_encrypted' => $seal('installment_amount', $monthly), 'eliminated_at' => $this->date($r['eliminated'] ?? null),

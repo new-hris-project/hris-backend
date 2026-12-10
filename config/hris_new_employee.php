@@ -99,6 +99,9 @@ return [
             'registration_code' => $ref('/npp_bpjs_tk', false), 'member_no' => $number]],
     ],
     'period' => ['effective_from' => $date + ['required' => true], 'effective_to' => $date],
+    // BPJS Kesehatan additional members (BpjsFamilyController): the relation comes from the Family Relation master
+    'bpjs_family' => ['name' => ['type' => 'text', 'max' => 150, 'required' => true], 'relation_code' => $ref('/family_relation'),
+        'effective_from' => $date + ['required' => true], 'effective_to' => $date, 'note' => ['type' => 'text', 'max' => 300]],
     'bank_menu' => '/employee_bank_account',
     'bank' => [
         'bank_code' => $ref('/bank', false),

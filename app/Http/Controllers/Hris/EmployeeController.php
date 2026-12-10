@@ -43,16 +43,16 @@ class EmployeeController extends HrisController
     }
 
     /**
-     * The details of every employee in the data scope at once, for the reports of Search Employee (POH, family,
+     * The details of the employees in the data scope (all, one, or a comma list = one page of a report), for the reports of Search Employee (POH, family,
      * education, identity cards, job experience). One query per section.
      */
     public function allDetails(Request $request)
     {
-        $v = $request->validate(['sections' => ['nullable', 'string', 'max:200'], 'profiles' => ['nullable', 'string', 'max:200'], 'employee' => ['nullable', 'string', 'max:30'], 'more' => ['nullable', 'boolean']]);
+        $v = $request->validate(['sections' => ['nullable', 'string', 'max:200'], 'profiles' => ['nullable', 'string', 'max:200'], 'employee' => ['nullable', 'string', 'max:4000'], 'more' => ['nullable', 'boolean']]);
         $this->mayOpen($request);
         $known = config('hris_employee.sections');
         $want = array_values(array_intersect(array_map('trim', explode(',', $v['sections'] ?? '')), array_keys($known)));
-        $people = $this->scope->employees($this->user($request))->when($v['employee'] ?? null, fn ($q, $x) => $q->where('employees.employee_no', $x))
+        $people = $this->scope->employees($this->user($request))->when($v['employee'] ?? null, fn ($q, $x) => $q->whereIn('employees.employee_no', explode(',', $x)))
             ->get(array_merge(['employees.id', 'employees.employee_no', 'employees.is_foreign_worker'], array_map(fn ($k) => 'employees.'.$k, self::MORE)));
         $no = $people->pluck('employee_no', 'id');
         $out = ['poh' => (object) $people->pluck('point_of_hire_code', 'employee_no')->filter()->all(), 'details' => []];
@@ -118,7 +118,7 @@ class EmployeeController extends HrisController
         foreach ([...$menus, $this->schema->menus(config('hris_employee.menu'))['open']] as $m) {
             if ($this->access->canOpen($u, $m)) {
                 return $this->ok($this->scope->employees($u)->orderBy('full_name')->orderBy('id')
-                    ->get(array_map(fn ($c) => 'employees.'.$c, [...array_diff(self::LIST, ['version']), 'contract_start', 'contract_end', 'grade_code', 'is_foreign_worker'])));
+                    ->get(array_map(fn ($c) => 'employees.'.$c, [...array_diff(self::LIST, ['version']), 'contract_start', 'contract_end', 'grade_code', 'is_foreign_worker', 'termination_code'])));
             }
         }
 

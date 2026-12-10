@@ -119,7 +119,7 @@ class MasterController extends HrisController
         $me = $this->user($request);
 
         return $this->ok($this->atomic(function () use ($v, $name, $c, $me) {
-            $data = app(RecruitmentSetup::class)->check($name, $this->rules->check($c['fields'], $v['data']));
+            $data = $this->sparepart($name, app(RecruitmentSetup::class)->check($name, $this->rules->check($c['fields'], $v['data'])));
             $this->inScope($me, $c, $data);
             $key = $this->key($c, $data);
             $cols = $this->columns($name, $c, $data, $key);
@@ -144,7 +144,7 @@ class MasterController extends HrisController
             $row = $this->row((int) $id);
             $old = $this->opened($row);
             $this->inScope($me, $c, $old);
-            $data = app(RecruitmentSetup::class)->check($name, $this->rules->check($c['fields'], $v['data'], $old));
+            $data = $this->sparepart($name, app(RecruitmentSetup::class)->check($name, $this->rules->check($c['fields'], $v['data'], $old)));
             $this->inScope($me, $c, $data);
             foreach ($c['key'] as $k) {
                 if ((string) ($data[$k] ?? '') !== (string) ($old[$k] ?? '')) {
@@ -274,6 +274,34 @@ class MasterController extends HrisController
         if ($companies !== null && ! in_array((string) ($data['kode_perusahaan'] ?? ''), $companies, true)) {
             throw new HrisStop(403, 'NO_ACCESS', 'You have no access to this company.');
         }
+    }
+
+    /** Loan Type › Sparepart Setting (UAT 09-12-2026): an item needs a whole interval of 1 or more; the length is empty (= tenor) or whole. */
+    private function sparepart(string $name, array $data): array
+    {
+        // BPJS TK Template: JP Wage Cap by Start Month, each part YYYY-MM=amount (the user, 10-12-2026)
+        if ($name === '/bpjs_tk' && trim((string) ($data['jp_cap_hist'] ?? '')) !== '') {
+            foreach (preg_split('/[;\r\n]+/', (string) $data['jp_cap_hist']) as $part) {
+                if (trim($part) !== '' && ! preg_match('/^\s*\d{4}-(0[1-9]|1[0-2])\s*=\s*\d+\s*$/', $part)) {
+                    throw ValidationException::withMessages(['jp_cap_hist' => ['Write each cap as start month = amount, e.g. 2025-03=10547400; 2026-03=11086300 ("'.trim($part).'" is not).']]);
+                }
+            }
+        }
+        if ($name !== '/tipe_pinjaman' || ($data['kode_komponen_gaji_jadwal'] ?? '') === '') {
+            return $data;
+        }
+        $errors = [];
+        if (! preg_match('/^[1-9]\d{0,2}(\.0+)?$/', (string) ($data['interval_jadwal'] ?? ''))) {
+            $errors['interval_jadwal'] = ['Give the interval in whole months, 1 or more.'];
+        }
+        if (($data['bulan_jadwal'] ?? '') !== '' && ! preg_match('/^[1-9]\d{0,2}(\.0+)?$/', (string) $data['bulan_jadwal'])) {
+            $errors['bulan_jadwal'] = ['Give the length in whole months, 1 or more, or leave it empty for the tenor of the loan.'];
+        }
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        return $data;
     }
 
     private function search($q, string $text)

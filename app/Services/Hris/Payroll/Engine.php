@@ -156,6 +156,15 @@ class Engine
         foreach ($this->data->loans($e['id']) as $l) {
             // a loan written off (eliminated) is not taken from that month on, also when its tenor was not shortened (migrated loans)
             $due = ! empty($l['eliminated']) && substr((string) $l['eliminated'], 0, 7) <= $p ? Q::n(0) : LoanSchedule::at($l, $p)['due'];
+            // a subsidized loan type (Loan Type: Subsidi Perusahaan / Porsi Karyawan, e.g. L03 70 : 30; UAT 09-12-2026): the salary
+            // deducts only the employee share; the company share pays the rest of the installment (the balance still goes down by the
+            // whole installment) and is kept as loanCo, as the Loan Subsidy of the old HRIS. Whole rupiah, the company share is the rest.
+            if (! empty($l['share']) && Q::pos($due)) {
+                $sum = Q::add($l['share']['employee'], $l['share']['company']);
+                $own = Q::round(Q::div(Q::mul($due, $l['share']['employee']), $sum));
+                $x['loanCo'] = Q::add($x['loanCo'] ?? 0, Q::sub($due, $own));
+                $due = $own;
+            }
             $x['loan'] = Q::add($x['loan'], $due);
             // the slip shows the loans per salary item (D01 Pinjaman Perusahaan, D02 Pinjaman Koperasi), as the old HRIS
             if (! Q::zero($due)) {
@@ -315,6 +324,30 @@ class Engine
         return $out;
     }
 
+    /**
+     * The amounts that Salary by Criteria maps to a job, also of the items paid from the salary decision (those are paid at
+     * the amount of the salary decision; the mapping says what the job gets). A PCN shows them before and after (UAT 09-12-2026).
+     * $job has company, location, payroll_location, department, title, level, type and poh. @return array<string, BigRational> 0 = not mapped
+     */
+    public function criteriaMapped(array $job, string $p): array
+    {
+        $e = array_map('strval', $job) + ['company' => '', 'location' => '', 'payroll_location' => '', 'department' => '', 'title' => '', 'level' => '', 'type' => ''];
+        $e['grade'] = mb_strtoupper(mb_substr($e['level'], 0, 1));
+        $e['location_group'] = (string) ($this->data->master('/lokasi', $e['location'])['kode_lokasi_grup'] ?? '');
+        $e['payroll_location_group'] = (string) ($this->data->master('/lokasi', $e['payroll_location'])['kode_lokasi_grup'] ?? '');
+        $e += $this->data->placeOf($e);
+        $out = [];
+        foreach ($this->data->criteria($p) as $h) {
+            if (! $h['by']) {
+                continue;
+            }
+            $a = ! empty($h['away']) && ! $e['away'] ? null : self::criteriaAmount($h, array_map(fn (string $k) => (string) ($e[$k] ?? ''), $h['by']));
+            $out[$h['code']] = $a ?? Q::n(0);
+        }
+
+        return $out;
+    }
+
     private function criteria(array $e, string $p, BigRational $factor, array $comp): array
     {
         $have = array_flip(array_column($comp, 0));
@@ -344,6 +377,26 @@ class Engine
         }
 
         return $comp;
+    }
+
+    /**
+     * The amount of a Salary by Criteria with Schedule = Yes for employee $e (PayrollData::employee) in month $p, or null when
+     * the criteria give the employee nothing (e.g. the spare part of a motorcycle loan only for the mapped grades and places).
+     */
+    public function scheduleCriteriaAmount(array $e, string $code, string $p): ?BigRational
+    {
+        $e += $this->data->placeOf($e);
+        foreach ($this->data->scheduleCriteria($p) as $h) {
+            if ($h['code'] !== $code || ! $h['by'] || (! empty($h['away']) && ! $e['away'])) {
+                continue;
+            }
+            $a = self::criteriaAmount($h, array_map(fn (string $k) => (string) ($e[$k] ?? ''), $h['by']));
+            if ($a !== null && Q::pos($a)) {
+                return $a;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -401,6 +454,38 @@ class Engine
         return $fixed;
     }
 
+    /**
+     * The JP wage cap of month $p (the user, 10-12-2026): the BPJS TK Template field "JP Wage Cap by Start Month"
+     * (jp_cap_hist, "2025-03=10547400; 2026-03=11086300") gives the cap from each start month, as the government changes it
+     * every March; the last start on or before $p counts. Before the first start, or when empty: the JP Wage Cap
+     * (maks_gaji_jp), else 11,086,300.
+     */
+    public static function jpCap(array $t, string $p): BigRational
+    {
+        $best = null;
+        foreach (self::jpCaps((string) ($t['jp_cap_hist'] ?? '')) as $from => $amount) {
+            if ($from <= $p) {
+                $best = $amount;
+            }
+        }
+
+        return $best !== null ? Q::n($best) : (Q::zero($t['maks_gaji_jp'] ?? 0) ? Q::n(11086300) : Q::n($t['maks_gaji_jp']));
+    }
+
+    /** @return array<string, string> start month => cap, sorted; a part not in the form YYYY-MM=amount is left out (the master refuses it) */
+    public static function jpCaps(string $text): array
+    {
+        $out = [];
+        foreach (preg_split('/[;\r\n]+/', $text) as $part) {
+            if (preg_match('/^\s*(\d{4}-(?:0[1-9]|1[0-2]))\s*=\s*(\d+)\s*$/', $part, $m)) {
+                $out[$m[1]] = $m[2];
+            }
+        }
+        ksort($out);
+
+        return $out;
+    }
+
     private function bpjs(array $e, string $p, array &$x, array $fixed): void
     {
         $tk = $this->data->employment($e['id'], $p);
@@ -410,6 +495,13 @@ class Engine
         $in = array_filter($x['comp'], fn ($c) => Q::pos($c[1]));
         $sum = fn (array $rows) => Q::add(0, ...array_column($rows, 1));
         $extra = $sum(array_filter($in, fn ($c) => $this->data->item($c[0], 'bpjs_base') === 'Yes'));
+        // BPJS Kesehatan base of a salary item (the user, 10-12-2026): empty or "Same as BPJS base" = the BPJS base;
+        // Yes / No only for BPJS Kesehatan (e.g. I07 Rapel: BPJS TK yes, BPJS Kesehatan no, as the old HRIS)
+        $kesExtra = $sum(array_filter($in, function ($c) {
+            $k = (string) $this->data->item($c[0], 'bpjs_kes_base');
+
+            return (in_array($k, ['Yes', 'No'], true) ? $k : $this->data->item($c[0], 'bpjs_base')) === 'Yes';
+        }));
         $base = Q::round(Q::add($x['basic'], $extra));
         // the BPJS TK formula of the setting: Job Level = a set wage per job level; Highest UMP vs Salary = the salary, at least the minimum wage
         $formula = (string) ($t['formula'] ?? '');
@@ -427,13 +519,13 @@ class Engine
         $premi = Q::n($k['premi_maks'] ?? 0);
         $max = Q::pos($premi) && Q::cmp($premi, 1000000000) < 0 ? $premi : Q::n(12000000);
         // health: the whole salary of the month, not only the days worked
-        $full = Q::round(Q::add(Q::zero($e['basic']) ? $x['basic'] : $e['basic'], $extra));
+        $full = Q::round(Q::add(Q::zero($e['basic']) ? $x['basic'] : $e['basic'], $kesExtra));
         $kb = Q::n(0);
         if (! Q::zero($base)) {
             $wage = ($k['tipe_bpjs'] ?? '') === 'by UMR' ? $this->data->minimumWage($e['payroll_location'], $p) : Q::n(0);
             $kb = ($k['tipe_bpjs'] ?? '') === 'by UMR' ? (Q::zero($wage) ? $full : $wage) : Q::min($max, $full);
         }
-        $cap = Q::zero($t['maks_gaji_jp'] ?? 0) ? Q::n(11086300) : Q::n($t['maks_gaji_jp']);
+        $cap = self::jpCap($t, $p);
         // the pension contribution stops after the month of the pension age
         $old = $e['birth'] && Rules::months($e['birth'], $p) > ((int) ($t['maks_umur_jp'] ?? 0) ?: 59) * 12;
         // the pension program is only for Indonesian citizens: a foreign worker (TKA) or another nationality pays no JP (the user, 04-12-2026),
@@ -464,6 +556,22 @@ class Engine
         }
         if ((isset($fixed['D06']) || isset($fixed['I59'])) && Q::zero($fixed['D06'] ?? 0) && Q::zero($fixed['I59'] ?? 0)) {
             $b['kesE'] = $b['kesC'] = Q::n(0);
+        }
+        // BPJS Kesehatan additional members (UAT 09-12-2026, as the old HRIS): each member in force in the month adds the
+        // "Additional member (%)" of the template (default 1) of the same base and ceiling as the employee share. The employee
+        // pays it (no company share). It goes to the "Additional member item" of the template; empty = with the employee share (D06).
+        $n = Q::zero($b['kesE']) ? 0 : $this->data->healthFamily($e['id'], $p);
+        if ($n > 0) {
+            $pct = is_numeric($k['tambahan_pct'] ?? null) ? $k['tambahan_pct'] : 1;
+            $fam = Q::round(Q::pct($kb, Q::mul($pct, $n)));
+            $item = strtoupper(trim((string) ($k['tambahan_item'] ?? ''))) ?: 'D06';
+            $x['kesFam'] = ['n' => $n, 'pct' => (string) $pct, 'amount' => Q::text($fam), 'item' => $item];
+            if ($item === 'D06') {
+                $b['kesE'] = Q::add($b['kesE'], $fam);
+            } elseif (Q::pos($fam)) {
+                $x['comp'][] = [$item, $fam->negated()];
+                $this->totals($x);
+            }
         }
         $x['kesE'] = $b['kesE'];
         $x['kesC'] = $b['kesC'];

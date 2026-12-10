@@ -73,7 +73,8 @@ class MovementModule extends EmployeeModule
         $list = fn (string $k) => array_values(array_filter(array_map('trim', explode(',', (string) ($type[$k] ?? ''))), fn ($x) => $x !== ''));
         $to = (string) ($type['r_to'] ?? '');
         $extends = ($type['r_contract'] ?? '') === 'Yes';
-        $required = $list('req_changes');
+        // a field that the type may not change is never required (the PCN Type master can tick both by mistake)
+        $required = array_values(array_diff($list('req_changes'), $this->noChange($type)));
         $out = [];
 
         foreach ($required as $k) {
@@ -84,7 +85,7 @@ class MovementModule extends EmployeeModule
         if (! $required && ! $extends && $to === '' && ! array_filter(array_keys(self::FIELDS), fn ($k) => $data[$k] !== '')) {
             $out['after'] = 'Fill at least one proposed change.';
         }
-        foreach ($list('r_nochange') as $k) {
+        foreach ($this->noChange($type) as $k) {
             if (isset(self::FIELDS[$k]) && $data[$k] !== '') {
                 $out[$k] = self::FIELDS[$k][1]." may not be changed by $name.";
             }
@@ -125,6 +126,8 @@ class MovementModule extends EmployeeModule
                     : 'The current payroll location is not a location of the new company: choose its payroll location.';
             }
         }
+
+        $out += $this->followProblems($data, $employee);
 
         $level = $this->levelProblem($type, $data, $employee);
         if ($level !== null) {
@@ -203,6 +206,12 @@ class MovementModule extends EmployeeModule
      */
     private function membershipDate(int $employee, string $kind, string $date): string
     {
+        // a new KPP starts N months after the month of the PCN, so the PPh 21 of the old KPP can be finalized first
+        // (Policy PCN "KPP change starts … months after the PCN month", default 2; 0 = the setting below; UAT 09-12-2026)
+        $months = $this->kppMonths();
+        if ($kind === 'KPP' && $months > 0) {
+            return (new DateTimeImmutable(substr($date, 0, 7).'-01'))->modify("+$months months")->format('Y-m-d');
+        }
         $setting = $kind === 'KPP' ? ($this->policy('pcn_kpp') ?: 'Postponed 1 month') : ($this->policy('pcn_bpjstk') ?: 'Same as PCN effective date');
         if ($setting !== 'Postponed 1 month') {
             return $date;
@@ -211,6 +220,113 @@ class MovementModule extends EmployeeModule
             ->where('r.employee_id', $employee)->where('p.type', 'Salary')->where('p.period', substr($date, 0, 7))->where('r.status', '<>', 'Replaced')->exists();
 
         return $processed ? (new DateTimeImmutable(substr($date, 0, 7).'-01'))->modify('+1 month')->format('Y-m-d') : $date;
+    }
+
+    private function kppMonths(): int
+    {
+        $v = $this->policy('pcn_kpp_months');
+
+        return $v === '' ? 2 : max(0, min(12, (int) $v));
+    }
+
+    /**
+     * What posting this PCN also changes, shown in the form, the detail and on approval (UAT 09-12-2026): the KPP and the BU
+     * BPJS TK / Kesehatan by the combination settings, the PPh 21 and BPJS templates (they stay), the items of Salary by
+     * Criteria whose mapped amount changes, and the Salary by Schedule rows of the criteria items paid by schedule. Amounts only for a user
+     * who may open the menu of the amounts ($amounts).
+     */
+    public function effects(array $data, object $employee, bool $amounts): array
+    {
+        $db = DB::connection('hris');
+        $date = $data['tanggal_efektif'] !== '' ? $data['tanggal_efektif'] : HrisTime::today();
+        $v = fn (string $f, string $col) => ($data[$f] ?? '') !== '' ? (string) $data[$f] : (string) $employee->{$col};
+        $name = fn (string $c, ?string $k) => $k === null || $k === '' ? '' : (($n = $db->table('master_records')->where('collection', $c)->where('record_key', $k)->value('name')) ? "$k - $n" : $k);
+        $assigned = fn (string $type, string $col) => $db->table('employee_assignments')->where('employee_id', $employee->id)->where('type', $type)->where('is_active', true)
+            ->where('effective_from', '<=', $date)->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $date))->orderByDesc('effective_from')->value($col);
+        $out = ['memberships' => [], 'criteria' => [], 'schedule' => ['add' => [], 'close' => [], 'cancel' => []], 'warnings' => []];
+
+        // KPP and BU BPJS
+        if (($data['after_company'] ?? '') !== '' || ($data['after_location'] ?? '') !== '' || ($data['after_level'] ?? '') !== '') {
+            try {
+                $codes = Membership::resolve(['company' => $v('after_company', 'company_code'), 'location' => $v('after_location', 'physical_location_code'), 'level' => $v('after_level', 'job_level_code')]);
+            } catch (\App\Http\Controllers\Hris\HrisStop $e) {
+                $codes = [];
+                $out['warnings'][] = $e->getMessage();
+            }
+            foreach ([['KPP', 'code', '/kpp', 'KPP'], ['BPJS_EMPLOYMENT', 'registration_code', '/npp_bpjs_tk', 'BU BPJS TK (NPP)'], ['BPJS_HEALTH', 'registration_code', '/npp_bpjs_kes', 'BU BPJS Kesehatan']] as [$kind, $col, $c, $label]) {
+                $new = $codes[$kind] ?? null;
+                if ($new === null) {
+                    continue;
+                }
+                $old = (string) $assigned($kind, $col);
+                if ($old === $new || ($old === '' && $kind !== 'KPP')) {
+                    continue;
+                }
+                $at = in_array($kind, ['KPP', 'BPJS_EMPLOYMENT'], true) ? $this->membershipDate((int) $employee->id, $kind, $date) : $date;
+                $out['memberships'][] = ['label' => $label, 'from' => $name($c, $old), 'to' => $name($c, $new), 'date' => $at];
+                if ($kind === 'KPP') {
+                    $months = $this->kppMonths();
+                    $out['warnings'][] = $months > 0
+                        ? "The KPP changes from $at ($months month(s) after the PCN month). Until then the PPh 21 stays with ".$name($c, $old).': finalize its PPh 21 before the change.'
+                        : "The KPP changes from $at. Finalize the PPh 21 of ".$name($c, $old).' first (Personnel Policy › KPP change starts … months after the PCN month is 0).';
+                }
+            }
+        }
+        // the templates are not changed by a PCN: a new BU BPJS keeps the template of the employee
+        foreach ([['PPH_TEMPLATE', '/pph_template', 'PPh 21 template'], ['BPJS_EMPLOYMENT', '/bpjs_tk', 'BPJS TK template'], ['BPJS_HEALTH', '/bpjs_kesehatan', 'BPJS Kesehatan template']] as [$kind, $c, $label]) {
+            $code = (string) $assigned($kind, 'code');
+            if ($code !== '') {
+                $out['memberships'][] = ['label' => $label, 'from' => $name($c, $code), 'to' => '', 'date' => '', 'note' => 'stays'];
+            }
+        }
+
+        // Salary by Criteria: the mapped amount before and after
+        if (array_filter(array_keys(self::FIELDS), fn ($k) => ($data[$k] ?? '') !== '')) {
+            $p = substr($date, 0, 7);
+            $pd = app(\App\Services\Hris\Payroll\PayrollData::class)->load([(int) $employee->id], substr($p, 0, 4));
+            $e = $pd->employee((int) $employee->id, $p);
+            $job = ['company' => $e['company'], 'location' => $e['location'], 'payroll_location' => $e['payroll_location'] ?? '', 'department' => $e['department'], 'title' => $e['title'], 'level' => $e['level'], 'type' => $e['type'], 'poh' => $e['poh'] ?? ''];
+            $engine = new \App\Services\Hris\Payroll\Engine($pd);
+            $before = $engine->criteriaMapped($job, $p);
+            foreach (['company' => 'after_company', 'location' => 'after_location', 'payroll_location' => 'after_payroll_location', 'department' => 'after_department', 'title' => 'after', 'level' => 'after_level', 'type' => 'after_type'] as $k => $f) {
+                if (($data[$f] ?? '') !== '') {
+                    $job[$k] = (string) $data[$f];
+                }
+            }
+            $after = $engine->criteriaMapped($job, $p);
+            $sk = $pd->individual((int) $employee->id, $date);
+            foreach ($after as $code => $a) {
+                $b = $before[$code] ?? \App\Services\Hris\Payroll\Q::n(0);
+                if ($a->isEqualTo($b)) {
+                    continue;
+                }
+                $fromSk = isset($sk[$code]);
+                $out['criteria'][] = ['code' => $code, 'name' => $name('/komponen_gaji', $code), 'from' => $amounts ? \App\Services\Hris\Payroll\Q::text($b) : null, 'to' => $amounts ? \App\Services\Hris\Payroll\Q::text($a) : null,
+                    'note' => $fromSk ? ($a->isZero() ? 'Paid from the salary decision: it stops from the PCN date (no amount at the new job and place).' : 'Paid from the salary decision: make a Salary Change with this PCN, or the old amount stays.') : ''];
+            }
+        }
+
+        // Salary by Criteria paid by Salary by Schedule (STT, communication allowance) for the new job and place
+        $after = [];
+        foreach (self::FIELDS as $f => [$col]) {
+            if (($data[$f] ?? '') !== '') {
+                $after[$col] = (string) $data[$f];
+            }
+        }
+        $plan = $after ? PcnSchedule::plan($employee, $after, $date) : ['add' => [], 'close' => [], 'cancel' => [], 'warnings' => []];
+        array_push($out['warnings'], ...$plan['warnings']);
+        foreach ($plan['add'] as [$item, $amount, $every, $from, $to]) {
+            $out['schedule']['add'][] = ['code' => $item, 'name' => $name('/komponen_gaji', $item), 'amount' => $amounts ? (string) $amount : null, 'every' => $every, 'from' => $from, 'until' => $to];
+        }
+        foreach ($plan['cancel'] as [, $item, $amount, $every, $from]) {
+            $out['schedule']['cancel'][] = ['code' => $item, 'name' => $name('/komponen_gaji', $item), 'amount' => $amounts ? (string) $amount : null, 'every' => $every, 'from' => $from];
+        }
+        foreach ($plan['close'] as [, $item, $amount, $every]) {
+            $out['schedule']['close'][] = ['code' => $item, 'name' => $name('/komponen_gaji', $item), 'amount' => $amounts ? (string) $amount : null, 'every' => $every,
+                'to' => (new DateTimeImmutable($date))->modify('-1 day')->format('Y-m-d')];
+        }
+
+        return $out;
     }
 
     public function post(object $row, array $data, object $employee, object $user): array
@@ -249,8 +365,43 @@ class MovementModule extends EmployeeModule
                 array_push($undo['records'], ...Membership::apply($employee->id, [$kind => $code], $at, $row->id, $user));
             }
         }
+        // Salary by Criteria paid by Salary by Schedule follows the new job and place (STT, communication allowance; UAT 09-12-2026)
+        $moved = array_intersect_key($values, array_flip(array_column(self::FIELDS, 0)));
+        if ($moved) {
+            $plan = PcnSchedule::plan($employee, $moved, $data['tanggal_efektif']);
+            $undo['schedule'] = PcnSchedule::apply($plan, (object) array_merge((array) $employee, $values), $data['tanggal_efektif'], $row, $user);
+        }
+        // an item of Salary by Criteria paid from the salary decision with no amount at the new job and place stops from the PCN
+        // date (the old HRIS: after = 0, not kept; the user, 10-12-2026); a later salary decision can give it again
+        if ($moved) {
+            $undo['criteria_stop'] = $this->criteriaStops($employee, $values, $data['tanggal_efektif']);
+        }
 
         return $undo;
+    }
+
+    /** @return list<string> the items paid from the salary decision that the criteria give no amount at the new job and place */
+    public function criteriaStops(object $employee, array $values, string $date): array
+    {
+        $p = substr($date, 0, 7);
+        $pd = app(\App\Services\Hris\Payroll\PayrollData::class)->load([(int) $employee->id], substr($p, 0, 4));
+        $col = ['company' => 'company_code', 'location' => 'physical_location_code', 'payroll_location' => 'payroll_location_code', 'department' => 'department_code',
+            'title' => 'job_title_code', 'level' => 'job_level_code', 'type' => 'employee_type_code'];
+        $job = ['poh' => (string) ($employee->point_of_hire_code ?? '')];
+        foreach ($col as $k => $c) {
+            $job[$k] = (string) ($values[$c] ?? $employee->{$c} ?? '');
+        }
+        $after = (new \App\Services\Hris\Payroll\Engine($pd))->criteriaMapped($job, $p);
+        $sk = $pd->individual((int) $employee->id, $date);
+        $out = [];
+        foreach ($pd->criteria($p) as $h) {
+            $code = $h['code'];
+            if ($h['sk'] && $h['amounts'] && isset($sk[$code]) && ! \App\Services\Hris\Payroll\Q::zero($sk[$code]) && \App\Services\Hris\Payroll\Q::zero($after[$code] ?? \App\Services\Hris\Payroll\Q::n(0))) {
+                $out[] = $code;
+            }
+        }
+
+        return array_values(array_unique($out));
     }
 
     public function blocked(object $row, array $data): ?string
@@ -262,6 +413,7 @@ class MovementModule extends EmployeeModule
     {
         parent::unpost($row, $data, $undo, $user);
         Membership::undo($undo['records'] ?? [], $user);
+        PcnSchedule::undo($undo['schedule'] ?? [], $user);
         // the history of the work location stays, but does not count any more
         DB::connection('hris')->table('employee_assignments')->where('source_transaction_id', $row->id)->where('type', 'LOCATION')
             ->update(['is_active' => false, 'updated_at' => HrisTime::now(), 'updated_by' => $user->id]);
@@ -307,6 +459,51 @@ class MovementModule extends EmployeeModule
         }
 
         return $need.($acting ? ', or a change to Acting' : '');
+    }
+
+    /**
+     * The fields that the type may not change (PCN Type › Must not change). The employment type after posting of the type
+     * itself is always allowed (Lulus Probation: only the employment type changes, UAT 09-12-2026).
+     */
+    private function noChange(array $type): array
+    {
+        $list = array_values(array_filter(array_map('trim', explode(',', (string) ($type['r_nochange'] ?? ''))), fn ($x) => $x !== ''));
+
+        return ($type['r_to'] ?? '') !== '' ? array_values(array_diff($list, ['after_type'])) : $list;
+    }
+
+    /**
+     * The choices follow the masters (UAT 09-12-2026), unless Personnel Policy › Job Title follows Organization is No:
+     * the work location is a location of the company (Company Detail) and the job title is one of the organization (Job
+     * Titles per Organization). A master without rows for the company or organization does not limit. Only what this PCN
+     * changes is checked.
+     */
+    private function followProblems(array $data, object $employee): array
+    {
+        if ($this->policy('jt_org') === 'No') {
+            return [];
+        }
+        $v = fn (string $f, string $col) => $data[$f] !== '' ? (string) $data[$f] : (string) $employee->{$col};
+        [$co, $loc, $dept, $title] = [$v('after_company', 'company_code'), $v('after_location', 'physical_location_code'), $v('after_department', 'department_code'), $v('after', 'job_title_code')];
+        $rows = fn (string $c, string $k, string $val, string $col) => DB::connection('hris')->table('master_records')->where('collection', $c)->where('status', 'Active')
+            ->where('data', 'like', '%"'.$k.'":"'.str_replace(['\\', '%', '_'], ['\\\\', '\%', '\_'], $val).'"%')->get(['data'])
+            ->map(fn ($m) => json_decode((string) $m->data, true) ?: [])->filter(fn ($m) => (string) ($m[$k] ?? '') === $val)->pluck($col)->map(fn ($x) => (string) $x)->unique()->all();
+        $name = fn (string $c, string $k) => ($n = DB::connection('hris')->table('master_records')->where('collection', $c)->where('record_key', $k)->value('name')) ? "$k - $n" : $k;
+        $out = [];
+        if ($data['after_company'] !== '' || $data['after_location'] !== '') {
+            $places = $rows('/detail_perusahaan', 'kode_perusahaan', $co, 'kode_lokasi');
+            if ($places && ! in_array($loc, $places, true)) {
+                $out['after_location'] = 'The work location '.$name('/lokasi', $loc).' is not a location of '.$name('/perusahaan', $co).' (Company Detail).';
+            }
+        }
+        if ($data['after_department'] !== '' || $data['after'] !== '') {
+            $titles = $rows('/trn_posisi', 'kode_department', $dept, 'kode_posisi');
+            if ($titles && ! in_array($title, $titles, true)) {
+                $out['after'] = 'The job title '.$name('/posisi', $title).' is not a job title of '.$name('/department', $dept).' (Job Titles per Organization).';
+            }
+        }
+
+        return $out;
     }
 
     /** The PCN makes the employee Acting: the proposed employment type is Acting. */

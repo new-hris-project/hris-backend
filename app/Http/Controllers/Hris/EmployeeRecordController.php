@@ -45,7 +45,9 @@ class EmployeeRecordController extends HrisController
      */
     public function current(Request $request)
     {
-        $v = $request->validate(['kinds' => ['required', 'string', 'max:200']]);
+        // latest=1: also a record that ended (a terminated employee keeps the last one, with its End Date; UAT 09-12-2026)
+        $v = $request->validate(['kinds' => ['required', 'string', 'max:200'], 'latest' => ['nullable', 'in:1']]);
+        $latest = isset($v['latest']);
         $kinds = array_values(array_unique(array_filter(explode(',', $v['kinds']))));
         $today = substr(HrisTime::now(), 0, 10);
         $out = [];
@@ -59,11 +61,71 @@ class EmployeeRecordController extends HrisController
                 ->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'))
                 ->where('a.type', $kind)->where('a.is_active', true)
                 ->where(fn ($q) => $q->whereNull('a.effective_from')->orWhere('a.effective_from', '<=', $today))
-                ->where(fn ($q) => $q->whereNull('a.effective_to')->orWhere('a.effective_to', '>=', $today))
+                ->when(! $latest, fn ($w) => $w->where(fn ($q) => $q->whereNull('a.effective_to')->orWhere('a.effective_to', '>=', $today)))
                 ->orderBy('a.effective_from')->orderBy('a.id')->get(['a.*', 'e.employee_no'])
                 ->each(function ($r) use (&$out, $kind) {
                     $out[$kind][$r->employee_no] = $this->view($kind, $r);
                 });
+        }
+
+        return $this->ok($out);
+    }
+
+    /**
+     * All records of one kind of all employees the user may see, one page, newest start first (Employee KPP Changes, UAT
+     * 09-12-2026): {total, rows}. Search on the employee ID or name, or the code.
+     */
+    public function history(Request $request)
+    {
+        $v = $request->validate(['kind' => ['required', 'string', 'max:50'], 'search' => ['nullable', 'string', 'max:100'],
+            'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,200']]);
+        if ($v['kind'] === self::BANK) {
+            throw new HrisStop(422, 'KIND', 'Bank accounts are read per employee.');
+        }
+        $this->may($request, $v['kind']);
+        $limit = (int) ($v['limit'] ?? 25);
+        $q = $this->db()->table('employee_assignments as a')->join('employees as e', 'e.id', '=', 'a.employee_id')
+            ->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'))
+            ->where('a.type', $v['kind'])->where('a.is_active', true);
+        if (($v['search'] ?? '') !== '') {
+            $like = '%'.addcslashes($v['search'], '%_\\').'%';
+            $q->where(fn ($w) => $w->where('e.employee_no', 'like', $like)->orWhere('e.full_name', 'like', $like)->orWhere('a.code', 'like', $like));
+        }
+        $total = (clone $q)->count('a.id');
+        $rows = $q->orderByDesc('a.effective_from')->orderByDesc('a.id')->offset(((int) ($v['page'] ?? 1) - 1) * $limit)->limit($limit)
+            ->get(['a.*', 'e.employee_no', 'e.full_name', 'e.company_code', 'e.employment_status'])
+            ->map(fn ($r) => $this->view($v['kind'], $r) + ['employee_id' => $r->employee_id, 'employee_no' => $r->employee_no, 'full_name' => $r->full_name,
+                'company_code' => $r->company_code, 'employment_status' => $r->employment_status])->all();
+
+        return $this->ok(['total' => $total, 'rows' => $rows]);
+    }
+
+    /**
+     * The record of each month of a year by the rule of the payroll (PayrollData::pick: the last record that starts on or
+     * before the last day of the month), with the salary result of that month (UAT 09-12-2026).
+     */
+    public function months(Request $request, string $id, string $kind)
+    {
+        $v = $request->validate(['year' => ['required', 'integer', 'between:2000,2100']]);
+        if ($kind === self::BANK) {
+            throw new HrisStop(422, 'KIND', 'Bank accounts have no months.');
+        }
+        $this->may($request, $kind);
+        $row = $this->employee($request, (int) $id);
+        $recs = $this->records($row->id, $kind)->where('is_active', true)->orderBy('effective_from')->orderBy('id')->get()
+            ->map(fn ($r) => ['id' => $r->id, 'code' => (string) $r->code, 'from' => $r->effective_from, 'to' => $r->effective_to])->all();
+        $year = (string) $v['year'];
+        $pay = [];
+        foreach ($this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('r.employee_id', $row->id)
+            ->where('p.type', 'Salary')->whereIn('r.status', ['Processed', 'Posted'])->whereBetween('p.period', [$year.'-01', $year.'-12'])->get(['p.period', 'r.status']) as $r) {
+            $pay[$r->period] = ($pay[$r->period] ?? '') === 'Posted' ? 'Posted' : $r->status;
+        }
+        $out = [];
+        for ($m = 1; $m <= 12; $m++) {
+            $p = sprintf('%s-%02d', $year, $m);
+            $last = (new \DateTimeImmutable($p.'-01'))->format('Y-m-t');
+            $r = \App\Services\Hris\Payroll\PayrollData::pick($recs, $last);
+            $out[] = ['period' => $p, 'code' => $r['code'] ?? null, 'record_id' => $r['id'] ?? null, 'payroll' => $pay[$p] ?? null];
         }
 
         return $this->ok($out);

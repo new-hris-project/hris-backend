@@ -171,10 +171,24 @@ class PayrollSetupController extends HrisController
     /** The balance of a loan at the end of a month. After an employee left, it stays as it was. */
     public function loans(Request $request)
     {
-        $v = $request->validate(['period' => ['required', 'regex:/^(19|20)\d{2}-(0[1-9]|1[0-2])$/']]);
+        $v = $request->validate(['period' => ['required', 'regex:/^(19|20)\d{2}-(0[1-9]|1[0-2])$/'], 'page' => ['nullable', 'integer', 'min:1'],
+            'limit' => ['nullable', 'integer', 'between:1,250'], 'search' => ['nullable', 'string', 'max:100']]);
         $this->may($request, self::LOAN);
+        $q = $this->loanQuery($request);
+        if (! isset($v['page'])) {
+            return $this->ok($q->orderBy('e.full_name')->orderBy('l.id')->get($this->loanColumns())->map(fn ($l) => $this->loanView($l, $v['period'])));
+        }
+        // one page for the Loan Elimination screen (3,000+ loans took 7 s, 09-12-2026): only the balances of the page are worked out
+        $s = trim((string) ($v['search'] ?? ''));
+        if ($s !== '') {
+            $like = '%'.addcslashes($s, '%_\\').'%';
+            $q->where(fn ($w) => $w->where('e.employee_no', 'like', $like)->orWhere('e.full_name', 'like', $like));
+        }
+        $limit = (int) ($v['limit'] ?? 25);
+        $total = (clone $q)->count();
 
-        return $this->ok($this->loanQuery($request)->orderBy('e.full_name')->orderBy('l.id')->get($this->loanColumns())->map(fn ($l) => $this->loanView($l, $v['period'])));
+        return $this->ok(['total' => $total, 'rows' => $q->orderBy('e.full_name')->orderBy('l.id')->offset(((int) $v['page'] - 1) * $limit)->limit($limit)
+            ->get($this->loanColumns())->map(fn ($l) => $this->loanView($l, $v['period']))->values()]);
     }
 
     public function eliminate(Request $request, string $id)

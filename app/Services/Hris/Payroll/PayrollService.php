@@ -115,6 +115,7 @@ class PayrollService
         }
         $gone = [];
         $paidBySalary = [];
+        $same = [];
         foreach ($rows as $old) {
             $e = $this->data->employee($old->employee_id, $run->period);
             $totals = $run->type === 'THR' ? $thr->calculate($old->employee_id, $run->period, $setup)
@@ -127,11 +128,23 @@ class PayrollService
             if ($run->type === 'THR' && (! empty($totals['loans']) || ($totals['pay'] ?? 'Cash') === 'Monthly')) {
                 $paidBySalary[] = $old->employee_id;
             }
+            // the same result as at Generate: only the status changes (as Unpost); a new revision only when something changed
+            // since Generate (Post of 3,201 employees took 45 s, the user 09-12-2026)
+            if ($run->type !== 'THR' && $this->same($old, $e, $totals)) {
+                $same[] = $old->id;
+
+                continue;
+            }
             $this->replace($old, $user);
             $id = $this->save($run, $e, $totals, 'Posted', $user);
             if ($run->type === 'THR') {
                 $this->loanPayments($run, $id, (int) $old->employee_id, $totals, $user);
             }
+        }
+        $now = HrisTime::now();
+        foreach (array_chunk($same, 1000) as $part) {
+            $this->db()->table('payroll_results')->whereIn('id', $part)->update(['status' => 'Posted', 'posted_at' => $now, 'posted_by' => $user->id,
+                'version' => DB::raw('version + 1'), 'updated_at' => $now, 'updated_by' => $user->id]);
         }
         $this->salaryAfter($paidBySalary, $run->period);
         if ($gone) {
@@ -368,6 +381,25 @@ class PayrollService
     public function totals(object $result): array
     {
         return json_decode($this->vault->open(SalaryVault::purpose('payroll_results.totals', $result->employee_id), $result->totals_encrypted), true, 64, JSON_THROW_ON_ERROR);
+    }
+
+    /** The processed result has the same totals and the same employee data as the result calculated now. */
+    private function same(object $old, array $e, array $totals): bool
+    {
+        $cols = ['company_code' => $e['company'], 'physical_location_code' => $e['location'], 'payroll_location_code' => $e['payroll_location'],
+            'department_code' => $e['department'], 'job_title_code' => $e['title'], 'job_level_code' => $e['level'], 'employee_type_code' => $e['type'],
+            'cost_center_code' => $e['cost_center'], 'join_date' => $e['join'], 'resign_date' => $e['resign'], 'tax_status_code' => $totals['ptkp'] ?? null,
+            'tax_category' => $totals['cat'] ?? null];
+        foreach ($cols as $k => $v) {
+            if ((string) ($old->$k ?? '') !== (string) ($v ?? '')) {
+                return false;
+            }
+        }
+        try {
+            return $this->totals($old) === json_decode(json_encode(Q::plain($totals), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), true);
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     public function sealTotals(int $employee, array $totals): string

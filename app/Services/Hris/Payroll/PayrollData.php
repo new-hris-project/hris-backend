@@ -147,6 +147,35 @@ class PayrollData
 
     private function companyAt(int $id, string $p): string
     {
+        // a posted PCN that moves the employee to another company in the year: the company follows its effective date, so the
+        // final tax at the old company is the month before it and the new tax period starts in its month, also when the slip of
+        // that month was still made at the old company (as the old HRIS; the user, 10-12-2026)
+        foreach ($this->rows['moves'][$id] ?? [] as $m) {
+            if (isset($m['changes']['company_code']) && substr((string) $m['from'], 0, 4) === substr($p, 0, 4)) {
+                return (string) ($this->employee($id, $p)['company'] ?? '');
+            }
+        }
+        // a migrated PCN keeps only its date: when the slips change company (A up to month a, B from month b) and a PCN starts
+        // after the first slip of A and not after b (the last such PCN, at most 3 months before b), the months from it are at B
+        $posted = $this->resultCompany[$id] ?? [];
+        ksort($posted);
+        $months = array_keys($posted);
+        foreach ($months as $i => $a) {
+            $b = $months[$i + 1] ?? null;
+            if ($b === null || (string) $posted[$a] === (string) $posted[$b] || $p > $a || $p >= $b) {
+                continue;
+            }
+            $switch = null;
+            foreach ($this->rows['moves'][$id] ?? [] as $m) {
+                $from = substr((string) $m['from'], 0, 7);
+                if ($from <= $b && $from > $months[0] && ($switch === null || $from > $switch)) {
+                    $switch = $from;
+                }
+            }
+            if ($switch !== null && $switch <= $p && Rules::months($switch, $b) <= 3) {
+                return (string) $posted[$b];
+            }
+        }
         $posted = (string) ($this->resultCompany[$id][$p] ?? '');
 
         return $posted !== '' ? $posted : (string) ($this->employee($id, $p)['company'] ?? '');
@@ -190,6 +219,7 @@ class PayrollData
         $e['location_group'] = (string) ($this->master('/lokasi', $e['location'])['kode_lokasi_grup'] ?? '');
         $e['payroll_location_group'] = (string) ($this->master('/lokasi', (string) ($e['payroll_location'] ?? ''))['kode_lokasi_grup'] ?? '');
         $template = $this->assignment($id, 'SALARY_TEMPLATE', $end)['code'] ?? '';
+        $e['template'] = (string) $template;
         $e['items'] = array_values(array_filter(array_map('trim', explode(',', (string) ($this->master('/template_gaji', (string) $template)['tpl_items'] ?? '')))));
 
         return $e;
@@ -337,6 +367,21 @@ class PayrollData
         return 'D01';
     }
 
+    /**
+     * The parts of an installment of a loan type: Loan Type "Porsi Karyawan" (employee) and "Subsidi Perusahaan" (company),
+     * e.g. L03 30 : 70. Null when the company pays nothing: the employee pays the whole installment, as before.
+     *
+     * @return array{employee:string, company:string}|null
+     */
+    public function loanShare(string $type): ?array
+    {
+        $m = $this->masters['/tipe_pinjaman'][$type] ?? [];
+        $co = is_numeric($m['subsidi_perusahaan'] ?? null) ? (string) $m['subsidi_perusahaan'] : '0';
+        $emp = is_numeric($m['porsi_karyawan'] ?? null) ? (string) $m['porsi_karyawan'] : '0';
+
+        return Q::pos($co) ? ['employee' => Q::text(Q::max(0, $emp)), 'company' => $co] : null;
+    }
+
     public function loans(int $id): array
     {
         return $this->rows['loans'][$id] ?? [];
@@ -421,6 +466,12 @@ class PayrollData
     public function criteria(string $p): array
     {
         return $this->criteria[$p] ??= $this->criteriaOf($p);
+    }
+
+    /** The Salary by Criteria paid by Salary by Schedule (Schedule = Yes): who gets the item and how much, e.g. the spare part of a motorcycle loan. */
+    public function scheduleCriteria(string $p): array
+    {
+        return $this->criteria['S'.$p] ??= $this->criteriaOf($p, true);
     }
 
     public function taxStatus(int $id, string $p): string
@@ -650,10 +701,12 @@ class PayrollData
     private function masters(): void
     {
         $names = ['/komponen_gaji', '/bpjs_tk', '/bpjs_kesehatan', '/pph_ter', '/pph_pajak', '/ptkp', '/biaya_jabatan', '/pph_pesangon', '/pph_template', '/kriteria_gaji', '/lokasi', '/umr', '/perusahaan',
-            '/group_bisnis', '/tingkat_peringatan', '/trn_hari_libur', '/template_gaji', '/bpc_rate', '/__terminasi', '/kota', '/provinsi', '/pinjaman_komponen_gaji'];
+            '/group_bisnis', '/tingkat_peringatan', '/trn_hari_libur', '/template_gaji', '/bpc_rate', '/__terminasi', '/kota', '/provinsi', '/pinjaman_komponen_gaji', '/tipe_pinjaman'];
         $this->masters = array_fill_keys($names, []);
         // codes of old records are still needed, but their rates are not used
-        $any = ['/komponen_gaji', '/lokasi', '/perusahaan', '/group_bisnis', '/tingkat_peringatan', '/pph_template', '/template_gaji', '/__terminasi', '/kota', '/provinsi', '/pph_ter', '/pph_pesangon'];
+        $any = ['/komponen_gaji', '/lokasi', '/perusahaan', '/group_bisnis', '/tingkat_peringatan', '/pph_template', '/template_gaji', '/__terminasi', '/kota', '/provinsi', '/pph_ter', '/pph_pesangon',
+            // a running loan keeps the subsidy of its type, also when the type is made Inactive later
+            '/tipe_pinjaman'];
         // an Inactive holiday is no holiday, as for leave (the user, 05-12-2026: what is used elsewhere can be made Inactive)
         foreach ($this->db()->table('master_records')->whereIn('collection', $names)->where('status', '!=', 'Deleted')->orderBy('id')->get(['collection', 'record_key', 'status', 'data']) as $m) {
             if ($m->status === 'Active' || in_array($m->collection, $any, true)) {
@@ -717,7 +770,12 @@ class PayrollData
                     }
                     break;
                 default:
-                    $add('moves', ['from' => $t->effective_date, 'order' => $t->posted_at, 'changes' => $opened($t, 'undo_data')['employee'] ?? []]);
+                    $undo = $opened($t, 'undo_data');
+                    $add('moves', ['from' => $t->effective_date, 'order' => $t->posted_at, 'changes' => $undo['employee'] ?? []]);
+                    // items of the salary decision that the PCN stops (MovementModule::criteriaStops): 0 from its date
+                    if (! empty($undo['criteria_stop']) && $t->effective_date) {
+                        $add('salary', ['from' => $t->effective_date, 'id' => $t->id, 'basic' => null, 'items' => array_fill_keys($undo['criteria_stop'], Q::n(0))]);
+                    }
             }
         }
         foreach ($ids as $id) {
@@ -740,7 +798,8 @@ class PayrollData
         foreach ($loans as $l) {
             $open = fn (string $c) => Q::n($this->vault->open(SalaryVault::purpose('employee_loans.'.$c, $l->employee_id), $l->{$c.'_encrypted'}));
             $this->rows['loans'][$l->employee_id][] = ['id' => $l->id, 'from' => $l->first_installment_period, 'tenor' => (int) $l->tenor, 'amount' => $open('installment_amount'),
-                'principal' => $open('principal_amount'), 'eliminated' => $l->eliminated_at, 'item' => $this->loanItem((string) $l->loan_type_code), 'pays' => $pays[$l->id] ?? []];
+                'principal' => $open('principal_amount'), 'eliminated' => $l->eliminated_at, 'item' => $this->loanItem((string) $l->loan_type_code), 'pays' => $pays[$l->id] ?? [],
+                'share' => $this->loanShare((string) $l->loan_type_code)];
         }
     }
 
@@ -751,6 +810,16 @@ class PayrollData
             $this->rows[$a->type][$a->employee_id][] = ['code' => (string) $a->code, 'from' => $a->effective_from, 'to' => $a->effective_to, // a membership that ended (Inactive with an end date) still counts in the months up to its end date
                 'member' => $a->is_member === null || (bool) $a->is_member || $a->effective_to !== null];
         }
+        // BPJS Kesehatan additional members (UAT 09-12-2026)
+        foreach ($this->db()->table('employee_bpjs_health_family')->whereIn('employee_id', $ids)->where('is_active', true)->get(['employee_id', 'effective_from', 'effective_to']) as $f) {
+            $this->rows['BPJS_FAMILY'][$f->employee_id][] = ['from' => $f->effective_from, 'to' => $f->effective_to];
+        }
+    }
+
+    /** The number of BPJS Kesehatan additional members of the employee in force in month $p (any day of the month). */
+    public function healthFamily(int $id, string $p): int
+    {
+        return count(array_filter($this->rows['BPJS_FAMILY'][$id] ?? [], fn ($f) => $f['from'] <= Rules::last($p) && (! $f['to'] || $f['to'] >= Rules::first($p))));
     }
 
     private function loadResults(array $ids, string $year): void
@@ -774,7 +843,15 @@ class PayrollData
 
     private function assignment(int $id, string $type, string $date): ?array
     {
-        $rows = $this->rows[$type][$id] ?? [];
+        return self::pick($this->rows[$type][$id] ?? [], $date);
+    }
+
+    /**
+     * The record of a date: the last one (in start order) that starts on or before it, else the first. Also used by the
+     * KPP Changes screen to show the record of each month (the user, 09-12-2026). @param array<int, array{from:?string}> $rows
+     */
+    public static function pick(array $rows, string $date): ?array
+    {
         $out = null;
         foreach ($rows as $r) {
             $out = $r['from'] <= $date ? $r : $out;
@@ -818,7 +895,7 @@ class PayrollData
         return $out;
     }
 
-    private function criteriaOf(string $p): array
+    private function criteriaOf(string $p, bool $scheduled = false): array
     {
         $names = ['job level' => 'level', 'tingkat jabatan' => 'level', 'location' => 'location', 'lokasi' => 'location', 'lokasi fisik' => 'location', 'employee type' => 'type', 'tipe karyawan' => 'type',
             'department' => 'department', 'departemen' => 'department', 'company' => 'company', 'perusahaan' => 'company', 'position' => 'title', 'posisi' => 'title', 'jabatan' => 'title',
@@ -833,7 +910,7 @@ class PayrollData
                 continue;
             }
             // paid by Salary by Schedule (old HRIS is_schedule): the criteria only say who may get it, the payroll takes the schedule
-            if (($h['jadwal'] ?? '') === 'Yes') {
+            if ((($h['jadwal'] ?? '') === 'Yes') !== $scheduled) {
                 continue;
             }
             // "POH ≠ Location" is a condition, not a value of the amounts: only an employee whose point of hire is not the work location gets it

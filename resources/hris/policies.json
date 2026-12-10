@@ -48,6 +48,9 @@
      "Postponed 1 month"
     ]
    },
+   "pcn_kpp_months": {
+    "type": "num"
+   },
    "pcn_bpjstk": {
     "type": "sel",
     "options": [

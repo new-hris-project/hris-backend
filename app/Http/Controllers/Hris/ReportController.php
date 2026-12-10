@@ -10,7 +10,9 @@ use App\Services\Hris\Payroll\Rules;
 use App\Services\Hris\ReportData;
 use App\Services\Hris\SchemaService;
 use App\Services\Hris\SessionService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Posted payroll for the reports, in the form that the report screens use (payruns and thr of port 3100). The screens
@@ -36,11 +38,16 @@ class ReportController extends HrisController
             'to' => ['required', 'regex:/^(19|20)\d{2}-(0[1-9]|1[0-2])$/'],
             // 1 = also the results that are not posted yet and the lines of the slip, to compare with another payroll before Post (needs Payroll Process)
             'compare' => ['nullable', 'in:1'],
+            // 1 = only the months that have posted results, without the rows: the screens read the rows of a month when they show it
+            'index' => ['nullable', 'in:1'],
+            // only these fields of each row (a.b = field b of a), for a screen that adds up a year, e.g. Salary Analysis
+            'fields' => ['nullable', 'string', 'max:1000', 'regex:/^[A-Za-z_]+(\.[A-Za-z_]+)?(,[A-Za-z_]+(\.[A-Za-z_]+)?)*$/'],
         ]);
         if (! array_key_exists($v['menu'], config('hris_reports'))) {
             throw new HrisStop(404, 'NOT_FOUND', 'This report is not found.');
         }
-        if ($v['to'] < $v['from'] || Rules::months($v['from'], $v['to']) > 12) {
+        // the list of the months without rows is small: two years at once
+        if ($v['to'] < $v['from'] || Rules::months($v['from'], $v['to']) > (isset($v['index']) ? 24 : 12)) {
             throw new HrisStop(422, 'PERIOD', 'Use at most 13 months.');
         }
         $this->allow($request, $v['menu'], $this->schema->menus($v['menu'])['open']);
@@ -49,7 +56,11 @@ class ReportController extends HrisController
         }
         $me = $this->user($request);
 
-        return $this->ok($this->atomic(function () use ($v, $me) {
+        if (isset($v['index'])) {
+            return $this->packed($request, $this->ok($this->index($v, $me)));
+        }
+
+        return $this->packed($request, $this->ok($this->atomic(function () use ($v, $me) {
             $this->audit->add(['action' => 'Report', 'route' => $v['menu'], 'record' => $v['from'].' - '.$v['to']], $me);
             $runs = $this->db()->table('payroll_runs')->whereIn('type', ['Salary', 'THR'])->whereBetween('period', [$v['from'], $v['to']])->orderBy('period')->orderBy('code')->get()->keyBy('id');
             $rows = $this->db()->table('payroll_results as r')->join('employees as e', 'e.id', '=', 'r.employee_id')->whereIn('r.run_id', $runs->keys())->whereIn('r.status', isset($v['compare']) ? ['Posted', 'Processed'] : ['Posted'])
@@ -65,7 +76,7 @@ class ReportController extends HrisController
                 $run = $runs[$id];
                 $salary = $run->type === 'Salary';
                 $entry = ['period' => $run->period, 'status' => $run->status, 'paid' => (string) $run->payment_date, 'transfer' => (string) $run->transfer_date,
-                    'rows' => $list->map(fn ($r) => $salary ? $this->salary($run, $r, $names, $items, isset($v['compare']) || $v['menu'] === '/salary_slip') : $this->thr($run, $r, $names))->all()];
+                    'rows' => $list->map(fn ($r) => $this->only($salary ? $this->salary($run, $r, $names, $items, isset($v['compare']) || $v['menu'] === '/salary_slip') : $this->thr($run, $r, $names), $v['fields'] ?? null))->all()];
                 if ($salary) {
                     $out['payruns'][] = $entry;
                 } else {
@@ -76,7 +87,68 @@ class ReportController extends HrisController
             }
 
             return $out;
-        }));
+        })));
+    }
+
+    /**
+     * The months of the report without their rows, in the same form and order as payroll() gives them: a month is in the
+     * list when it has a posted result of an employee in the data scope. 'n' is the number of those results.
+     */
+    private function index(array $v, object $me): array
+    {
+        $runs = $this->db()->table('payroll_runs')->whereIn('type', ['Salary', 'THR'])->whereBetween('period', [$v['from'], $v['to']])->orderBy('period')->orderBy('code')->get()->keyBy('id');
+        $count = $this->db()->table('payroll_results as r')->whereIn('r.run_id', $runs->keys())->where('r.status', 'Posted')
+            ->whereIn('r.employee_id', $this->scope->employees($me)->select('employees.id'))->groupBy('r.run_id')->selectRaw('r.run_id, MIN(r.id) first, COUNT(*) n')->get()->sortBy('first');
+        $out = ['payruns' => [], 'thr' => []];
+        // the order of payroll(): the runs in the order of their first result
+        foreach ($count as $c) {
+            $run = $runs[$c->run_id];
+            $entry = ['period' => $run->period, 'status' => $run->status, 'paid' => (string) $run->payment_date, 'transfer' => (string) $run->transfer_date, 'rows' => [], 'n' => (int) $c->n];
+            if ($run->type === 'Salary') {
+                $out['payruns'][] = $entry;
+            } else {
+                $at = array_search($run->period, array_column($out['thr'], 'period'), true);
+                $at === false ? $out['thr'][] = $entry : $out['thr'][$at]['n'] += $entry['n'];
+            }
+        }
+
+        return $out;
+    }
+
+    /** The fields asked for of a row; without a list the whole row. */
+    private function only(array $row, ?string $fields): array
+    {
+        if ($fields === null) {
+            return $row;
+        }
+        $out = [];
+        foreach (explode(',', $fields) as $f) {
+            [$a, $b] = array_pad(explode('.', $f, 2), 2, null);
+            if ($b === null) {
+                if (array_key_exists($a, $row)) {
+                    $out[$a] = $row[$a];
+                }
+            } elseif (is_array($row[$a] ?? null) && array_key_exists($b, $row[$a])) {
+                $out[$a][$b] = $row[$a][$b];
+            }
+        }
+
+        return $out;
+    }
+
+    /** A large answer goes compressed when the browser accepts it (a month of payroll is a few MB of JSON). */
+    private function packed(Request $request, JsonResponse $response): Response
+    {
+        $body = (string) $response->getContent();
+        if (strlen($body) < 20000 || ! str_contains((string) $request->headers->get('Accept-Encoding'), 'gzip') || ! function_exists('gzencode')) {
+            return $response;
+        }
+        $response->setContent(gzencode($body, 5));
+        $response->headers->set('Content-Encoding', 'gzip');
+        $response->headers->set('Vary', 'Accept-Encoding');
+        $response->headers->remove('Content-Length');
+
+        return $response;
     }
 
     /** The other lists of a report, such as the tax offices or the loans. */
@@ -90,11 +162,11 @@ class ReportController extends HrisController
         }
         $me = $this->user($request);
 
-        return $this->ok($this->atomic(function () use ($menu, $parts, $data, $me) {
+        return $this->packed($request, $this->ok($this->atomic(function () use ($menu, $parts, $data, $me) {
             $this->audit->add(['action' => 'Report Data', 'route' => $menu, 'record' => $parts ? implode(', ', $parts) : '-'], $me);
 
             return $data->get($me, $parts);
-        }));
+        })));
     }
 
     /** The details of the employee in that month. An imported result has them as they were saved. */

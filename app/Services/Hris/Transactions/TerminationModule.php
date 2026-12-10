@@ -52,6 +52,8 @@ class TerminationModule extends EmployeeModule
             'last_working_date' => ($data['tanggal_kerja_terakhir'] ?? '') ?: null, 'termination_code' => $data['kode_terminasi']], $user);
         // the clearance sheet and the exit interview of the termination setup (the user, 04-12-2026)
         app(Offboarding::class)->open($row, $data, $employee, $user);
+        // PPh-21 Employee Define: the PTKP, PPh template and KPP of the employee end on the effective date (UAT 09-12-2026)
+        $undo['tax'] = $this->endTax((int) $employee->id, $data['tanggal_efektif'], $user);
 
         return $undo;
     }
@@ -60,6 +62,7 @@ class TerminationModule extends EmployeeModule
     {
         parent::unpost($row, $data, $undo, $user);
         app(Offboarding::class)->cancel($row, $user);
+        $this->reopenTax($undo['tax'] ?? [], $user);
     }
 
     public function blocked(object $row, array $data): ?string
@@ -68,6 +71,59 @@ class TerminationModule extends EmployeeModule
             return 'PPh21 Final is already processed. Cancel it in PPh21 Final first.';
         }
 
-        return $this->paid((int) $row->employee_id, $data['tanggal_efektif']);
+        return $this->salaryDone((int) $row->employee_id, $data['tanggal_efektif'], 'unposted');
+    }
+
+    /** UAT 09-12-2026: a termination cannot be unapproved once the salary of its month (or later) is processed. */
+    public function refusesUnapproval(object $row, array $data): ?string
+    {
+        return $this->salaryDone((int) $row->employee_id, $data['tanggal_efektif'], 'unapproved');
+    }
+
+    /** "Payroll 2026-11 is already processed …" when a salary result of the effective month or later exists, processed or posted */
+    private function salaryDone(int $employee, string $date, string $what): ?string
+    {
+        $months = $this->payroll->results($employee, substr($date, 0, 7));
+        if (! $months) {
+            return null;
+        }
+        $posted = array_keys(array_filter($months, fn ($s) => $s === 'Posted'));
+        $all = implode(', ', array_keys($months));
+
+        return $posted
+            ? "The salary of $all is already processed (".implode(', ', $posted).' is posted). Unpost and ungenerate the payroll of '.implode(', ', $posted).' first, ungenerate the other months, then this termination can be '.$what.'.'
+            : "The salary of $all is already processed. Ungenerate the payroll of $all first, then this termination can be $what.";
+    }
+
+    /** @return array<int, array{id:int, to:?string, end:string}> the records that were ended, for unpost */
+    private function endTax(int $employee, string $date, object $user): array
+    {
+        $db = DB::connection('hris');
+        $out = [];
+        foreach (['PTKP', 'PPH_TEMPLATE', 'KPP'] as $kind) {
+            $r = $db->table('employee_assignments')->where('employee_id', $employee)->where('type', $kind)->where('is_active', true)
+                ->where('effective_from', '<=', $date)->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>', $date))
+                ->orderByDesc('effective_from')->orderByDesc('id')->lockForUpdate()->first();
+            if ($r) {
+                $db->table('employee_assignments')->where('id', $r->id)->update(['effective_to' => $date, 'version' => $r->version + 1,
+                    'updated_at' => HrisTime::now(), 'updated_by' => $user->id]);
+                $out[] = ['id' => $r->id, 'to' => $r->effective_to, 'end' => $date];
+            }
+        }
+
+        return $out;
+    }
+
+    /** Puts back the end dates that posting set, unless someone changed them since. */
+    private function reopenTax(array $ended, object $user): void
+    {
+        $db = DB::connection('hris');
+        foreach ($ended as $u) {
+            $r = $db->table('employee_assignments')->where('id', $u['id'])->lockForUpdate()->first(['id', 'version', 'effective_to']);
+            if ($r && $r->effective_to === $u['end']) {
+                $db->table('employee_assignments')->where('id', $r->id)->update(['effective_to' => $u['to'], 'version' => $r->version + 1,
+                    'updated_at' => HrisTime::now(), 'updated_by' => $user->id]);
+            }
+        }
     }
 }

@@ -151,6 +151,11 @@ final class Thr
         if (($types = $list('tipe')) && ! in_array($e['type'], $types, true)) {
             return null;
         }
+        // Member Type Criteria (Blue's Allowance Group "Group Member By" + Member List; the user, 10-12-2026): the employee's values of the
+        // chosen criteria, joined by ";", must be one of the ticked combinations
+        if ($member === 'Criteria' && ! isset(ThrSetup::members($t)[ThrSetup::memberKey($t, $e)])) {
+            return null;
+        }
         $foreign = $e['foreign'] || ($e['nationality'] !== '' && ! in_array(strtoupper($e['nationality']), ['ID', 'IDN', 'WNI', 'INA'], true));
         if (($t['tka_rule'] ?? '') !== 'Paid' && $foreign) {
             return null;
@@ -165,12 +170,15 @@ final class Thr
             $from = (new \DateTimeImmutable(substr($from, 0, 7).'-01'))->modify('+1 month')->format('Y-m-d');
         }
         $left = $e['resign'] && $e['resign'] < $cut;
-        $after = is_numeric($t['term_days'] ?? null) ? (int) $t['term_days'] : -1;
+        $after = ($t['proc_term'] ?? '') === 'No' ? -1 : (is_numeric($t['term_days'] ?? null) ? (int) $t['term_days'] : -1);
         if (! $from || $from > $cut || ($left && ($after < 0 || Rules::days($e['resign'], $cut) > $after))) {
             return null;
         }
         $end = $left ? $e['resign'] : $cut;
-        $min = (new \DateTimeImmutable($from))->modify('+'.(int) ($policy['thr_min_mos'] ?? 0).' months')->modify('+'.(int) ($policy['thr_min_days'] ?? 0).' days')->format('Y-m-d');
+        // Eligible for Allowance of the THR Name (months and days, as Blue); empty = the THR Policy
+        $minMos = is_numeric($t['min_mos'] ?? null) ? (int) $t['min_mos'] : (int) ($policy['thr_min_mos'] ?? 0);
+        $minDays = is_numeric($t['min_days'] ?? null) ? (int) $t['min_days'] : (int) ($policy['thr_min_days'] ?? 0);
+        $min = (new \DateTimeImmutable($from))->modify('+'.$minMos.' months')->modify('+'.$minDays.' days')->format('Y-m-d');
         if ($min > $end) {
             return null;
         }
@@ -229,12 +237,12 @@ final class Thr
                         foreach ($c['comp'] ?? [] as [$code, $amount]) {
                             $values[(string) $code] = Q::add($values[(string) $code] ?? 0, $amount);
                         }
-                        $total = Q::add($total, $sum($it['terms'], $values));
+                        $total = Q::add($total, $sum(ThrSetup::termsFor($it, (string) ($e['template'] ?? '')), $values));
                         $n++;
                     }
                     $value = $n ? Q::div($total, $n) : Q::n(0);
                 } else {
-                    $value = $sum($it['terms'], $have);
+                    $value = $sum(ThrSetup::termsFor($it, (string) ($e['template'] ?? '')), $have);
                 }
                 $periods = $templates[$it['period']] ?? null;
                 $ratio = $periods === null ? Q::n(1) : (ThrSetup::ratioOf($periods, $months) ?? Q::n(0));
@@ -271,7 +279,7 @@ final class Thr
         }
         $monthly = ($opt['pay'] ?? 'Cash') === 'Monthly';
         if ($monthly && $e['resign'] && $e['resign'] < $period.'-01') {
-            throw new AppHttpControllersHrisHrisStop(422, 'THR_PAYMENT', 'Left before '.$period.', so there is no monthly salary to pay this THR with. Generate this employee with Payment Cash.');
+            throw new \App\Http\Controllers\Hris\HrisStop(422, 'THR_PAYMENT', 'Left before '.$period.', so there is no monthly salary to pay this THR with. Generate this employee with Payment Cash.');
         }
         $info = ['mos' => $months, 'days' => $days, 'base' => $base, 'factor' => $ratios ? reset($ratios) : Q::n(1), 'ratios' => $ratios, 'name' => $t['nama'] ?? '', 'by' => $byDate ? 'Date' : 'Month',
             'pay' => $monthly ? 'Monthly' : 'Cash', 'pct' => empty($opt['lalu']) ? $pct : 100, 'lalu' => ! empty($opt['lalu']), 'full' => $full];
@@ -281,42 +289,33 @@ final class Thr
         } elseif (($opt['pph'] ?? true) === false || ! Q::pos($taxable)) {
             $out = ['total' => $total, 'parts' => $parts, 'taxable' => Q::n(0), 'pph' => Q::n(0), 'noTax' => true, 'rate' => Q::n(0)] + $info + ['ptkp' => $st = $this->data->taxStatus($employeeId, $period), 'cat' => Tax::category($st)];
         } else {
-            $out = ['taxable' => $taxable] + $this->taxed($e, $employeeId, $period, $taxable, $parts, $info, $total);
+            // PPh Borne by Company gets the allowance too (the user, 10-12-2026: "Ya, dapat I52")
+            $out = in_array($this->data->taxMethod($employeeId, $period), ['Gross Up', 'Mix', 'Netto'], true) || $this->data->borneByCompany($employeeId, $period)
+                ? $this->grossedUp($employeeId, $period, $taxable, $total, $parts, $info)
+                : ['taxable' => $taxable] + $this->taxed($e, $employeeId, $period, $taxable, $parts, $info, $total);
         }
 
-        return $this->loanPart($out, $employeeId, $period, (array) ($opt['loan'] ?? []), $cut);
+        // a THR is never cut by loan installments (the user, 10-12-2026)
+        return $out;
     }
 
     /**
-     * The loan paid from the THR (THR Process Entry, Loan, as Blue; the user, 06-12-2026): by Schedule the installment of each loan, by Percentage
-     * a percentage of the THR; never more than the balance of a loan or the THR after its tax. Seq: the monthly installment of the THR month
-     * stays (Same) or the THR takes its place and the schedule goes on next month (Next). Post writes the payments to the loans.
+     * Tunjangan PPh-21 (I52, as Blue's Allowance Item "Tunjangan PPh-21"): an employee whose tax the company bears (PPh 21 template Gross Up,
+     * Mix or PPh Borne by Company) gets the tax of the THR as an allowance, so the THR is paid in full: X with TER(month + THR + X) - TER(month) = X (the user, 10-12-2026).
      */
-    private function loanPart(array $out, int $employeeId, string $period, array $o, string $cut): array
+    private function grossedUp(int $employeeId, string $period, BigRational $taxable, BigRational $total, array $parts, array $info): array
     {
-        $by = (string) ($o['by'] ?? '');
-        if ($by === '') {
-            return $out;
-        }
-        $net = Q::sub($out['total'], ($out['pay'] ?? 'Cash') === 'Monthly' ? 0 : $out['pph']);
-        $budget = Q::max(0, $by === 'Percent' ? Q::round(Q::pct($net, (int) ($o['pct'] ?? 100))) : $net);
-        $loans = [];
-        foreach ($this->data->loans($employeeId) as $l) {
-            if (! empty($l['eliminated']) && substr((string) $l['eliminated'], 0, 10) <= $cut) {
-                continue;
-            }
-            $left = LoanSchedule::leftFor($l, $period);
-            $d = Q::min($by === 'Percent' ? $left : Q::min($l['amount'], $left), $budget);
-            if (Q::pos($d)) {
-                $loans[] = [(int) $l['id'], $d];
-                $budget = Q::sub($budget, $d);
-            }
-        }
-        if ($loans === []) {
-            return $out;
+        $status = $this->data->taxStatus($employeeId, $period);
+        $basePeriod = str_ends_with($period, '-01') ? $period : (new \DateTimeImmutable($period.'-01'))->modify('-1 month')->format('Y-m');
+        $month = $this->engine->monthBruto($employeeId, $basePeriod);
+        $r = $this->data->tax->grossUpMonth($status, Q::add($month, $taxable), $month);
+        $x = Q::max(0, $r['X']);
+        if (Q::pos($x)) {
+            $parts[] = ['I52', $x];
         }
 
-        return $out + ['loan' => Q::add(0, ...array_column($loans, 1)), 'loans' => $loans, 'seq' => ($o['seq'] ?? 'Same') === 'Next' ? 'Next' : 'Same'];
+        return ['total' => Q::add($total, $x), 'parts' => $parts, 'taxable' => Q::add($taxable, $x)] + $info + ['ptkp' => $status, 'cat' => Tax::category($status),
+            'rate' => $r['rate'], 'month' => $month, 'basePeriod' => $basePeriod, 'pph' => $x, 'gu' => ['X' => $x, 'tG' => $r['tG'], 'tN' => $r['tN']]];
     }
 
     /** The tax of the THR first (TER of the month before with and without it); the monthly payroll of the month finalizes it. */

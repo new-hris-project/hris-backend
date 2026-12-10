@@ -16,7 +16,7 @@ return [
     '/rpt_nonupah' => [],
     '/rpt_pph_rekap' => ['kpp', 'tax_numbers'],
     '/rpt_upah' => [],
-    '/salary_analysis' => [],
+    '/salary_analysis' => ['kpp', 'identity'],
     '/salary_slip' => ['ptkp'],
     '/thr_analysis' => ['ptkp', 'kpp', 'religion'],
     '/pph_21' => ['ptkp', 'kpp', 'terminations'],
