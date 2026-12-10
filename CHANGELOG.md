@@ -14,6 +14,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **hris:** recruitment and business trip from the old apps, termination notice and severance fields
 - **medical:** medical module from the old ESS, recruitment and business trip fixes
 - **organization:** org structure on the old slots, recruitment roles from user groups, trip create wizard
+- **ess:** face card, IDP and talent development from HRIS, OM email readers by User Group
 
 ### Fixed
 
@@ -28,6 +29,8 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - HRIS backend update 08-12-2026: ESS payslip from HRIS, BPJS membership history, loans per salary item (D01/D02), late-hire import fix, Salary by Schedule not prorated again, Labor Costing fix
 - HRIS backend update 09-12-2026: Policy PCN Effective Date, loans as the old HRIS (rounded up, last installment = rest, import from the old schedule), written-off loans not taken by payroll
 - HRIS backend update 10-12-2026: THR like Blue, Employee ID numbering, PCN and transfer tax, BPJS, payroll speed, medical claims scope
+- HRIS backend update 10-12-2026 (2): payslip by e-mail, loan spare part rules and list, PCN work location start date
+- HRIS backend update 10-12-2026 (3): Loan Application by Tenor or by Amount, Laravel 12 and security updates
 
 <!-- unreleased:end -->
 

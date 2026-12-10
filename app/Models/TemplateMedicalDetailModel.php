@@ -76,7 +76,7 @@ class TemplateMedicalDetailModel extends ParentModel
                 if (!in_array($row->relasi, self::$relasi_anak)) {
                     continue;
                 }
-                if (isset($detail->max_umur_anak) && (!isset($row->tanggal_lahir) || Carbon::parse($row->tanggal_lahir)->diffInYears($tanggal_cek) >= $detail->max_umur_anak)) {
+                if (isset($detail->max_umur_anak) && (!isset($row->tanggal_lahir) || (int) abs(Carbon::parse($row->tanggal_lahir)->diffInYears($tanggal_cek)) >= $detail->max_umur_anak)) {
                     continue;
                 }
                 if ($detail->anak_belum_menikah && isset($row->kode_status_pernikahan) && !isset(self::$kode_belum_menikah[$row->kode_status_pernikahan])) {
@@ -290,7 +290,7 @@ class TemplateMedicalDetailModel extends ParentModel
             return false;
         }
 
-        if (isset($detail->batas_hari_klaim) && Carbon::parse($tgl_dokumen)->diffInDays(Carbon::parse($tanggal_submit)) > $detail->batas_hari_klaim) {
+        if (isset($detail->batas_hari_klaim) && (int) abs(Carbon::parse($tgl_dokumen)->diffInDays(Carbon::parse($tanggal_submit))) > $detail->batas_hari_klaim) {
             $reason = 'Kwitansi is older than ' . $detail->batas_hari_klaim . ' days';
             return false;
         }

@@ -28,6 +28,9 @@ class HrisServiceProvider extends ServiceProvider
         Route::prefix('hris-api')->middleware(HrisRequest::class)->group(base_path('routes/hris.php'));
         // the apps of the other team (recruitment portal, ESS), off unless HRIS_BRIDGE=on (the user, 04-12-2026)
         Route::prefix('hris-bridge')->middleware(\App\Http\Middleware\Hris\BridgeToken::class)->group(base_path('routes/bridge.php'));
+        // ESS asks who holds a role (the readers of an OM email), server to server with a shared secret (the user, 10-12-2026)
+        Route::prefix('hris-ess')->middleware(\App\Http\Middleware\Hris\ServiceKey::class)
+            ->get('role-holders', [\App\Http\Controllers\Hris\Bridge\EssRoleHoldersController::class, 'show']);
         Route::prefix('hris-ess')->middleware(\App\Http\Middleware\Hris\BridgeToken::class.':ess')->group(base_path('routes/ess.php'));
         // the leave approved in ESS, every 5 minutes (needs the scheduler cron line of the server)
         $this->callAfterResolving(\Illuminate\Console\Scheduling\Schedule::class, function ($schedule) {

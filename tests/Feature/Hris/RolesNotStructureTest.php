@@ -53,4 +53,28 @@ class RolesNotStructureTest extends HrisTestCase
         // the emails meant for OM go to the users who work in Accommodation & Transport, not to the holders of an OM slot
         $this->assertSame(['E301'], (new RoleHolders())->om());
     }
+
+    public function test_ess_asks_hris_who_gets_the_om_emails_with_its_service_key(): void
+    {
+        $this->account('om', $this->group('OM', 'Ordinary', ['/ess_transport_accommodation' => ['Post']]), ['employee_no' => 'E311']);
+        $this->account('med', $this->group('MED', 'Ordinary', ['/ess_medical_claim' => ['Approve']]), ['employee_no' => 'E312']);
+        $this->account('medv', $this->group('MEDV', 'Ordinary', ['/ess_medical_claim' => ['Edit']]), ['employee_no' => 'E313']);
+        config(['hris_bridge.enabled' => true, 'hris_bridge.service_key' => 'svc-secret']);
+        $url = '/hris-ess/role-holders?key=';
+
+        // no key, a wrong key: refused
+        $this->getJson($url.RoleHolders::OM_EMAIL_KEY)->assertStatus(401);
+        $this->getJson($url.RoleHolders::OM_EMAIL_KEY, ['X-Service-Key' => 'wrong'])->assertStatus(401);
+        $ok = ['X-Service-Key' => 'svc-secret'];
+        // Business Trip: a working button of Accommodation & Transport; Medical: Approve of Medical Process
+        $this->getJson($url.RoleHolders::OM_EMAIL_KEY, $ok)->assertOk()->assertJsonPath('data.niks', ['E311']);
+        $this->getJson($url.'hris_web.ess.ess_medical_claim.send_email', $ok)->assertOk()->assertJsonPath('data.niks', ['E312']);
+        // only the listed send email keys
+        $this->getJson($url.'hris_web.om.ess_transport_accommodation.view', $ok)->assertStatus(422);
+        // without a secret set the route stays closed, and it is off with the bridge
+        config(['hris_bridge.service_key' => '']);
+        $this->getJson($url.RoleHolders::OM_EMAIL_KEY, ['X-Service-Key' => ''])->assertStatus(401);
+        config(['hris_bridge.enabled' => false]);
+        $this->getJson($url.RoleHolders::OM_EMAIL_KEY, $ok)->assertNotFound();
+    }
 }

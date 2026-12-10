@@ -127,8 +127,12 @@ class BusinessTripTest extends HrisTestCase
         foreach ($rows as $r) {
             $this->assertSame('RIAU', $r['kode_provinsi']);
         }
-        $big = \App\Models\KotaModel::query()->where('aktif', 1)->where('is_kota_besar', 1)->count();
-        $this->assertCount(min($big, 50), $this->api('GET', 'business-trip/kota?area=national&limit=50')->json('data'));
+        // national = the big cities of Indonesia only; international = the big cities of every country
+        $big = fn (bool $domestic) => \App\Models\KotaModel::query()->where('aktif', 1)->where('is_kota_besar', 1)
+            ->when($domestic, fn ($q) => $q->whereHas('provinsi', fn ($q) => $q->where('kode_negara', config('dinas.domestic_negara'))))->count();
+        $this->assertCount(min($big(true), 50), $this->api('GET', 'business-trip/kota?area=national&limit=50')->json('data'));
+        $isBig = fn (string $kode) => \App\Models\KotaModel::query()->where('kode', $kode)->where('aktif', 1)->where('is_kota_besar', 1)->exists();
+        $this->assertCount(min($big(false), 50), $this->api('GET', 'business-trip/kota?area=international&limit=50')->json('data'));
 
         // Add = the guest key too; the Regional rule refuses cities of two provinces (nothing is saved)
         $before = DB::connection('ess_transaction')->table('trn_dinas_new')->count();
@@ -136,7 +140,11 @@ class BusinessTripTest extends HrisTestCase
             ->assertJsonPath('message', 'A Regional trip stays inside one province. Use National for a trip between provinces.');
         // a National trip only takes the big cities
         $this->api('POST', 'business-trip/trn_dinas', ['domestic_area' => 'NATIONAL'] + $guest)->assertJsonPath('success', false)
-            ->assertJsonPath('message', $big ? 'All cities of this trip are in one province. Use Regional for a trip inside one province.' : 'Medan is not on the National list. Pick a city from the list, or use Regional.');
+            ->assertJsonPath('message', match (false) {
+                $isBig('MEDAN') => 'Medan is not on the National list. Pick a city from the list, or use Regional.',
+                $isBig('DUMAI') => 'Dumai is not on the National list. Pick a city from the list, or use Regional.',
+                default => 'All cities of this trip are in one province. Use Regional for a trip inside one province.',
+            });
         $this->assertSame($before, DB::connection('ess_transaction')->table('trn_dinas_new')->count());
     }
 

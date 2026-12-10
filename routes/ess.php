@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Hris\Bridge\EssOffboardingController;
+use App\Http\Controllers\Hris\Bridge\EssFaceCardController;
 use App\Http\Controllers\Hris\Bridge\EssPayslipController;
 use Illuminate\Support\Facades\Route;
 
@@ -13,3 +14,5 @@ Route::post('offboarding/clearance/{id}/confirm', [EssOffboardingController::cla
 Route::post('offboarding/interview/{id}/answers', [EssOffboardingController::class, 'answers'])->whereNumber('id');
 // the own payslip: the salaries stay encrypted in HRIS and are not copied to trn_gaji_final (the user, 08-12-2026)
 Route::get('payslip', [EssPayslipController::class, 'show']);
+// the Face Card of mobile ESS, the same data as the HRIS report Facecard; no longer the informance database (the user, 10-12-2026)
+Route::get('facecard', [EssFaceCardController::class, 'show']);

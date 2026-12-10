@@ -18,4 +18,8 @@ return [
     'hr_app' => 'hris_web',
     // the app name an employee signs in with in api-users-new (ESS mobile); its NIK must be an employee of HRIS
     'ess_app' => 'ess_mobile',
+    // server to server: api-employee-self-service asks who holds a role (GET hris-ess/role-holders) with this secret in
+    // X-Service-Key, also from an email link or a cron where nobody is logged in. Same value as HRIS_ESS_SERVICE_KEY of
+    // api-employee-self-service. Empty = refused (the user, 10-12-2026)
+    'service_key' => env('HRIS_ESS_SERVICE_KEY', ''),
 ];

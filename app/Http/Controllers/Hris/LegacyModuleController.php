@@ -38,6 +38,12 @@ abstract class LegacyModuleController extends HrisController
     {
     }
 
+    /** changes the old answer before it goes to the screen (a value HRIS holds, not the old tables) */
+    protected function finish(string $name, array $data): array
+    {
+        return $data;
+    }
+
     public function forward(Request $request, string $path)
     {
         $rights = $this->rights();
@@ -134,6 +140,10 @@ abstract class LegacyModuleController extends HrisController
         if ($status >= 500) {
             // the details stay in the log; the screen gets a plain message
             return $this->fail(502, static::CODE, 'The '.strtolower(static::LABEL).' data could not be processed. Try again later.');
+        }
+
+        if (is_array($data) && $status < 400) {
+            $data = $this->finish($name, $data);
         }
 
         return response()->json($data ?? ['success' => false, 'message' => 'No answer.'], $status);

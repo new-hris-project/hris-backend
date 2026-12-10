@@ -17,6 +17,28 @@ class RoleHolders
     /** Same cache key as api-ess AccessKeyService::holders, so a test or a warm cache answers without a query. */
     public const OM_EMAIL_KEY = 'hris_web.om.ess_transport_accommodation.send_email';
 
+    /** Medical Process: who decides a claim (the Approve button) gets the medical emails meant for OM (the user, 10-12-2026). */
+    public const MEDICAL = ['/ess_medical_claim', ['Approve']];
+
+    /**
+     * The "send email" keys api-employee-self-service asks about (GET hris-ess/role-holders) and the role of each.
+     * HRIS User Group has no Send Email button, so the email goes to the people who do the work.
+     */
+    public const EMAIL_ROLES = [
+        self::OM_EMAIL_KEY => self::OM,
+        'hris_web.ess.ess_medical_claim.send_email' => self::MEDICAL,
+    ];
+
+    /**
+     * Who sees the data of every employee in mobile ESS: before, the lists roles_00_* of the informance database, which HRIS
+     * does not have (the user, 10-12-2026). Now the users whose User Group opens the menu (an admin group too).
+     */
+    public const VIEW_ROLES = [
+        'ess.idp.view_all' => '/idp',
+        'ess.talent_development.view_all' => '/talent_development',
+        'ess.employees.view_all' => '/rpt_facecard',
+    ];
+
     /** @return list<string> the employee numbers of the active users who hold the role */
     public function niks(string $menu, array $buttons): array
     {
@@ -27,7 +49,8 @@ class RoleHolders
             foreach ($sessions->userQuery()->where('u.status', 'Active')->where('g.status', 'Active')->whereNotNull('u.employee_no')
                 ->where('u.employee_no', '<>', '')->get() as $u) {
                 $menus = $access->menus($u);
-                if ($menus !== null && array_intersect($buttons, $menus[$menu] ?? [])) {
+                if ($buttons === [] ? ($menus === null || array_key_exists($menu, $menus))
+                    : ($menus !== null && array_intersect($buttons, $menus[$menu] ?? []))) {
                     $out[] = (string) $u->employee_no;
                 }
             }
@@ -39,6 +62,16 @@ class RoleHolders
 
             return [];
         }
+    }
+
+    /** @return list<string>|null the holders of the role of a "send email" key; null for a key that is not listed */
+    public function forEmailKey(string $key): ?array
+    {
+        if (isset(self::VIEW_ROLES[$key])) {
+            return $this->niks(self::VIEW_ROLES[$key], []);
+        }
+
+        return isset(self::EMAIL_ROLES[$key]) ? $this->niks(...self::EMAIL_ROLES[$key]) : null;
     }
 
     /** @return list<string> who gets the emails meant for Office Management */

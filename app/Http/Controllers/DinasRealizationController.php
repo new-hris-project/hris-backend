@@ -223,7 +223,7 @@ class DinasRealizationController extends DinasOMController
             'check_in' => $row?->check_in,
             'check_out' => $row?->check_out,
             'nights' => $row?->check_in && $row?->check_out
-                ? max(Carbon::parse($row->check_in)->startOfDay()->diffInDays(Carbon::parse($row->check_out)->startOfDay()), 0) : null,
+                ? max((int) Carbon::parse($row->check_in)->startOfDay()->diffInDays(Carbon::parse($row->check_out)->startOfDay()), 0) : null,
             'biaya_laundry' => $rp->biaya_laundry,
         ];
     }

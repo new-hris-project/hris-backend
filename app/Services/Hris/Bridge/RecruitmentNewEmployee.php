@@ -60,6 +60,11 @@ class RecruitmentNewEmployee
             'point_of_hire_code' => (string) ($rows('poh')[0]['kode_provinsi'] ?? ''),
             'is_fresh_graduate' => $jobs ? 'No' : 'Yes',
         ]];
+        // the direct superior from the offer (Report To), only once New Employee has the field (Core HR adds it; the user,
+        // 10-12-2026); HR can change it in New Employee before approving
+        if (isset(config('hris_new_employee.profile')['manager_employee_no']) && filled($p['nik_atasan'] ?? null)) {
+            $out['profile']['manager_employee_no'] = (string) $p['nik_atasan'];
+        }
 
         // the additional BPJS Kesehatan members: 0-based positions in the family list (old api-hris) => "kes" of that family row
         $kes = array_map('intval', (array) ($rows('bpjs_kes')[0]['additional_family'] ?? []));

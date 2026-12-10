@@ -52,6 +52,8 @@ Route::middleware('hris.session')->group(function () {
     Route::get('business-trip-employees', [\App\Http\Controllers\Hris\BusinessTripController::class, 'employees']);
     Route::match(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], 'business-trip/{path}', [\App\Http\Controllers\Hris\BusinessTripController::class, 'forward'])->where('path', '[A-Za-z0-9/_.-]+');
     Route::match(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], 'medical-ess/{path}', [\App\Http\Controllers\Hris\MedicalEssController::class, 'forward'])->where('path', '[A-Za-z0-9/_.-]+');
+    // IDP and Talent Development on the talent_development database, as the old HRIS app (the user, 10-12-2026)
+    Route::match(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], 'development/{path}', [\App\Http\Controllers\Hris\DevelopmentController::class, 'forward'])->where('path', '[A-Za-z0-9/_.-]+');
     Route::match(['GET', 'POST', 'PATCH'], 'organization/{path}', [\App\Http\Controllers\Hris\OrganizationController::class, 'forward'])->where('path', '[A-Za-z0-9/_.-]+');
     Route::match(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], 'recruitment-portal/{path}', [RecruitmentPortalController::class, 'forward'])->where('path', '[A-Za-z0-9/_.@+-]+');
     Route::post('auth/password', [AuthController::class, 'changePassword']);

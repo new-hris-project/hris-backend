@@ -257,7 +257,7 @@ class TrnDinasNewModel extends ParentModel
             return 0;
         }
 
-        return max(0, Carbon::parse($this->end_date)->startOfDay()->diffInDays(Carbon::parse($this->actual_return_date)->startOfDay(), false));
+        return max(0, (int) Carbon::parse($this->end_date)->startOfDay()->diffInDays(Carbon::parse($this->actual_return_date)->startOfDay(), false));
     }
 
     // Rule F3: manual finish, or the route is back at origin_city and that end date has passed.
