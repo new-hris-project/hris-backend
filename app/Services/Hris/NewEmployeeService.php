@@ -125,7 +125,7 @@ class NewEmployeeService
         $grade = mb_strtoupper(mb_substr($p['job_level_code'], 0, 1));
         $id = $this->db()->table('employees')->insertGetId(array_merge($empty(array_intersect_key($p, array_flip($copy))), [
             'employee_no' => $no, 'previous_employee_no' => $p['previous_employee_no'] === '' ? null : $p['previous_employee_no'],
-            'employment_status' => 'Active', 'is_foreign_worker' => $p['is_foreign_worker'] === 'Yes',
+            'employment_status' => 'Active', 'is_foreign_worker' => Nationality::isForeign($p['nationality_code'] ?? '', $p['is_foreign_worker'] === 'Yes'), // follows the nationality
             'birth_place' => $this->master('/kota', $p['birth_city_code'], 'name'), 'homebase_code' => $p['physical_location_code'],
             'grade_code' => $this->db()->table('master_records')->where('collection', '/golongan')->where('record_key', $grade)->value('record_key'),
         ], $this->number('tax_number', $data['tax']['tax_number'] ?? null), $by));

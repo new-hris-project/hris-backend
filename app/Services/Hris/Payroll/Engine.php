@@ -503,7 +503,7 @@ class Engine
             return (in_array($k, ['Yes', 'No'], true) ? $k : $this->data->item($c[0], 'bpjs_base')) === 'Yes';
         }));
         $base = Q::round(Q::add($x['basic'], $extra));
-        // the BPJS TK formula of the setting: Job Level = a set wage per job level; Highest UMP vs Salary = the salary, at least the minimum wage
+        // the BPJS TK formula of the setting: Job Level = a set wage per job level; Highest UMP vs Salary = the salary, at least the minimum wage; Minimum Wage (UMK) = the minimum wage
         $formula = (string) ($t['formula'] ?? '');
         $levels = [];
         foreach (preg_split('/[;,]/', (string) ($t['level_base'] ?? '')) as $pair) {
@@ -514,6 +514,11 @@ class Engine
             $base = Q::n($levels[(string) $e['level']]);
         } elseif (strcasecmp($formula, 'Highest UMP vs Salary') === 0 && Q::pos($base)) {
             $base = Q::max($base, $this->data->minimumWage($e['payroll_location'], $p));
+        } elseif (strcasecmp($formula, 'Minimum Wage (UMK)') === 0 && Q::pos($base)) {
+            // always the minimum wage of the payroll location, also when the salary is higher, as in Blue (the user, 10-12-2026);
+            // without a minimum wage for the location the salary stays the base
+            $umk = $this->data->minimumWage($e['payroll_location'], $p);
+            $base = Q::pos($umk) ? $umk : $base;
         }
         $base = Q::pos($base) ? Q::max($base, $t['min_gaji'] ?? 0) : Q::n(0);
         $premi = Q::n($k['premi_maks'] ?? 0);

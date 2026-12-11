@@ -163,6 +163,8 @@ Route::middleware('hris.session')->group(function () {
         Route::post('payroll/rates/{id}/post', [PayrollSetupController::class, 'postRate'])->whereNumber('id');
         Route::post('payroll/rates/{id}/{action}', [PayrollSetupController::class, 'approveRate'])->whereNumber('id')->whereIn('action', ['approve', 'unapprove']);
         Route::get('payroll/loans', [PayrollSetupController::class, 'loans']);
+        // End Schedule of Salary by Schedule (the user, 11-12-2026)
+        Route::post('payroll/schedules/{id}/end', [\App\Http\Controllers\Hris\ScheduleEndController::class, 'end'])->whereNumber('id');
         Route::post('payroll/loans/{id}/eliminate', [PayrollSetupController::class, 'eliminate'])->whereNumber('id');
         Route::post('payroll/loans/{id}/undo', [PayrollSetupController::class, 'undoElimination'])->whereNumber('id');
         Route::get('payroll/statutory', [PayrollSetupController::class, 'statutory']);

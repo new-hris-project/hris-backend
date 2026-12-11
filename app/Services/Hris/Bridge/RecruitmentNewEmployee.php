@@ -41,7 +41,7 @@ class RecruitmentNewEmployee
             'marital_status_code' => (string) ($p['kode_status_pernikahan'] ?? ''),
             'religion_code' => (string) ($p['kode_agama'] ?? ''),
             'nationality_code' => $country,
-            'is_foreign_worker' => $country !== '' && $country !== $this->homeCountry() ? 'Yes' : 'No',
+            'is_foreign_worker' => $country !== '' && \App\Services\Hris\Nationality::isForeign($country) ? 'Yes' : 'No',
             'personal_email' => (string) $contact('email'),
             'phone_1' => (string) $contact('telepon'),
             'id_card_address' => (string) ($address['alamat_ktp'] ?? ''),
@@ -206,11 +206,5 @@ class RecruitmentNewEmployee
     private function nameOf(string $collection, string $code): string
     {
         return $code === '' ? '' : (string) (DB::connection('hris')->table('master_records')->where('collection', $collection)->where('record_key', $code)->value('name') ?? $code);
-    }
-
-    /** the country of the companies: Indonesia in the Country master */
-    private function homeCountry(): string
-    {
-        return (string) (DB::connection('hris')->table('master_records')->where('collection', '/negara')->whereRaw('LOWER(name) = ?', ['indonesia'])->value('record_key') ?? 'INA');
     }
 }

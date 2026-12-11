@@ -91,6 +91,7 @@ class LoanSparepartModule extends Module
     public function unpost(object $row, array $data, array $undo, object $user): void
     {
         LoanSparepart::remove($undo['schedule_ids'] ?? []);
+        app(ScheduleEnd::class)->restoreFor((int) $data['loan_id'], $user);
         if (isset($undo['loan_before'])) {
             $db = DB::connection('hris');
             $loan = $db->table('transactions')->where('id', (int) $data['loan_id'])->lockForUpdate()->first(['id', 'data']);

@@ -205,7 +205,8 @@ class EmployeeController extends HrisController
             $old['tax_number'] = $row->tax_number_encrypted;
             $data = $this->rules->check($fields, $v['data'], $old);
             $save = array_map(fn ($x) => $x === '' ? null : $x, $data);
-            $save['is_foreign_worker'] = $data['is_foreign_worker'] === 'Yes';
+            // Foreign Worker follows the nationality (the user, 10-12-2026); without a nationality the entered value stays
+            $save['is_foreign_worker'] = \App\Services\Hris\Nationality::isForeign($data['nationality_code'] ?? '', $data['is_foreign_worker'] === 'Yes');
             unset($save['tax_number']);
             if (array_key_exists('tax_number', $data)) {
                 $save += $this->lists->sealed('tax_number', 'employee:tax_number', $data['tax_number']);

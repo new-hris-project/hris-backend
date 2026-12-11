@@ -66,7 +66,7 @@ class PayrollData
             $this->employees[$e->id] = [
                 'id' => (int) $e->id, 'no' => $e->employee_no, // a posted termination not in force yet still ends the pay at the resign date (prorate), the user 05-12-2026
                 'active' => $e->employment_status === 'Active' && ($e->resign_date === null || $e->resign_date < $e->join_date), 'join' => $e->join_date, 'start' => $e->start_date, 'resign' => $e->resign_date, 'birth' => $e->birth_date,
-                'foreign' => (bool) $e->is_foreign_worker, 'poh' => (string) $e->point_of_hire_code, 'religion' => (string) $e->religion_code, 'nationality' => (string) $e->nationality_code,
+                'foreign' => \App\Services\Hris\Nationality::isForeign($e->nationality_code, (bool) $e->is_foreign_worker), // follows the nationality (10-12-2026) 'poh' => (string) $e->point_of_hire_code, 'religion' => (string) $e->religion_code, 'nationality' => (string) $e->nationality_code,
                 'company' => $e->company_code, 'location' => $e->physical_location_code, 'payroll_location' => $e->payroll_location_code, 'department' => $e->department_code,
                 'title' => $e->job_title_code, 'level' => $e->job_level_code, 'type' => $e->employee_type_code, 'cost_center' => $e->cost_center_code,
                 'opening' => Q::n($this->vault->open(SalaryVault::purpose('employees.base_salary', $e->id), $e->base_salary_encrypted)),

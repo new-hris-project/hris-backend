@@ -98,6 +98,7 @@ class LoanModule extends Module
             $db->table('transactions')->where('id', $undo['schedule_id'])->where('type', '/salary_by_schedule')->delete();
         }
         LoanSparepart::remove($undo['schedule_ids'] ?? []);
+        app(ScheduleEnd::class)->restoreFor((int) $row->id, $user);
     }
 
     /** The spare part of the loan type (LoanSparepart): started here unless the type waits for the SPH and it is not returned yet. */

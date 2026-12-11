@@ -201,6 +201,10 @@ class PersonalDataChangeController extends HrisController
             }
             $set[$column] = $now === '' ? null : $now;
         }
+        if (array_key_exists('nationality_code', $set)) {
+            // Foreign Worker follows the nationality (the user, 10-12-2026)
+            $set['is_foreign_worker'] = \App\Services\Hris\Nationality::isForeign($set['nationality_code'], (bool) $e->is_foreign_worker);
+        }
         if ($set) {
             $this->db()->table('employees')->where('id', $e->id)->update($set + ['version' => $this->db()->raw('version + 1'), 'updated_at' => HrisTime::now(), 'updated_by' => $me->id]);
         }

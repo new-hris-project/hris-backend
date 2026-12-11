@@ -46,7 +46,11 @@ class PayrollService
         $run = $this->run($type, $code, $period, $user);
         $this->mayChange($run);
         // a month whose employees are all posted is finished: Generate there added the new employees of a later month (user, 03-12-2026)
-        if ($after === 0 && $run->status === 'Posted' && $this->results($run)->exists()) {
+        // Generate of chosen employees still works for those of them who are not posted, e.g. one employee who was unposted and
+        // ungenerated in a posted month (the user, 10-12-2026)
+        $chosenOpen = fn () => $this->scope->employees($user)->whereIn('employees.employee_no', $numbers)
+            ->whereNotIn('employees.id', fn ($q) => $q->select('employee_id')->from('payroll_results')->where('run_id', $run->id)->where('status', 'Posted'))->exists();
+        if ($after === 0 && $run->status === 'Posted' && $this->results($run)->exists() && ($numbers === null || ! $chosenOpen())) {
             throw new HrisStop(409, 'POSTED', 'Every employee of this month is posted. Generate is not possible; unpost the month first if it must be calculated again.');
         }
         if ($setup !== null) {

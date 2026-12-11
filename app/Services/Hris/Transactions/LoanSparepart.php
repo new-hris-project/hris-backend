@@ -78,6 +78,16 @@ class LoanSparepart
                 $next = $m;
             }
         }
+        // an older schedule of the same item (e.g. the spare part of the previous loan) ends the month before this one starts,
+        // unless a posted payroll already paid it after that (the user, 11-12-2026); Unpost of the loan gives its end back
+        $ender = app(ScheduleEnd::class);
+        foreach ($ender->older((int) $employee->id, $set['code'], Rules::first($first)) as $old) {
+            try {
+                $ender->end($old, Rules::last(Rules::month($first, -1)), $user, 'A new spare part starts with loan '.$loan['ref'], $loanId);
+            } catch (\App\Http\Controllers\Hris\HrisStop) {
+                // it stays: the new spare part is then not made (below), as before
+            }
+        }
         if ($this->taken((int) $employee->id, $set['code'], Rules::first($first), Rules::last($last))) {
             return [];
         }
