@@ -15,6 +15,10 @@ use Illuminate\Support\Facades\DB;
  *    Employee Type master of this HRIS (PBT, PMN, MGN): "Lulus Probation" asked for PRB, so no probation employee could pass.
  * 2. Family members without a gender: a father (Ayah) is Male, a mother (Ibu) Female, a wife (Istri) Female, a husband (Suami)
  *    Male. A child without a gender stays empty (nothing to go by) and is counted.
+ * 4. Termination Reason › Employment Types (the user, 11-12-2026): end of contract CON, (not) passing training TRN, not passing
+ *    probation PBT, retirement PMN; a reason that has types keeps them.
+ * 5. Family relations stored with the words of the old HRIS (Anak, Ayah, Ibu, Istri, Suami) get the name of the Family Relation
+ *    master (Child, Father, Mother, Spouse), so an old row can be edited again.
  * 3. BPJS TK Template of a location (new field kode_bpjs_tk): the template most active employees of that payroll location have
  *    (expatriate templates not counted; the user: read the pattern of the data). A location that has one keeps it.
  */
@@ -113,7 +117,45 @@ class HrisUatDataFix extends Command
             }
             $out[] = 'Location BPJS TK Template: '.$locs.' filled ('.json_encode(array_count_values($best)).' over the locations with employees)';
 
-            if (! $dry && ($types || $fixed || $locs)) {
+            // 4. employment types of termination reasons
+            $reasons = ['CONE' => 'CON', 'FAIL' => 'TRN', 'PASS' => 'TRN', 'PROB' => 'PBT', 'PENSI' => 'PMN'];
+            $set = [];
+            foreach ($db->table('master_records')->where('collection', '/__terminasi')->whereIn('record_key', array_keys($reasons))->where('status', '!=', 'Deleted')->lockForUpdate()->get() as $r) {
+                $data = json_decode((string) $r->data, true) ?: [];
+                if (($data['tipe_karyawan'] ?? '') !== '') {
+                    continue;
+                }
+                $set[] = $r->record_key.'='.$reasons[$r->record_key];
+                if (! $dry) {
+                    $data['tipe_karyawan'] = $reasons[$r->record_key];
+                    $db->table('master_records')->where('id', $r->id)->update(['data' => json_encode((object) $data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                        'version' => $r->version + 1, 'updated_at' => HrisTime::now()]);
+                }
+            }
+            $out[] = 'Termination Reason types: '.count($set).' set'.($set ? ' ('.implode(', ', $set).')' : '');
+
+            // 5. family relation words of the old HRIS
+            $names = $db->table('master_records')->where('collection', '/family_relation')->where('status', 'Active')->pluck('name')->all();
+            $words = array_filter(['anak' => 'Child', 'ayah' => 'Father', 'bapak' => 'Father', 'ibu' => 'Mother', 'istri' => 'Spouse', 'suami' => 'Spouse'], fn ($n) => in_array($n, $names, true));
+            $rel = [];
+            foreach ($rows as $r) {
+                $data = json_decode((string) $r->data, true) ?: [];
+                $now = (string) ($data['rel'] ?? $r->type_code);
+                $to = $words[mb_strtolower(trim($now))] ?? null;
+                if ($to === null) {
+                    continue;
+                }
+                $rel[$now] = ($rel[$now] ?? 0) + 1;
+                if (! $dry) {
+                    $fresh = json_decode((string) $db->table('employee_details')->where('id', $r->id)->value('data'), true) ?: [];
+                    $fresh['rel'] = $to;
+                    $db->table('employee_details')->where('id', $r->id)->update(['type_code' => $to, 'data' => json_encode($fresh, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                        'version' => DB::raw('version + 1'), 'updated_at' => HrisTime::now()]);
+                }
+            }
+            $out[] = 'Family relation words: '.array_sum($rel).' changed ('.json_encode($rel).')';
+
+            if (! $dry && ($types || $fixed || $locs || $set || $rel)) {
                 $audit->add(['action' => 'Edit', 'route' => '/pcn_type', 'record' => 'UAT data fix', 'user_code' => 'system',
                     'detail' => 'hris:uat-data-fix (UAT 11-12-2026): '.implode(' | ', $out)], null);
             }
