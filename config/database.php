@@ -77,6 +77,22 @@ return [
             'strict' => true,
         ],
 
+        // full-api: the old databases (payroll_2026, hr_master_2026, hr_transaksi_2026), read only, for hris:legacy-archive.
+        // Its own read-only account; the queries name the database of every table.
+        'hris_archive_source' => [
+            'driver' => 'mariadb',
+            'host' => env('HRIS_ARCHIVE_DB_HOST', '127.0.0.1'),
+            'port' => env('HRIS_ARCHIVE_DB_PORT', '3306'),
+            'database' => env('HRIS_ARCHIVE_DB_DATABASE', 'payroll_2026'),
+            'username' => env('HRIS_ARCHIVE_DB_USERNAME', 'none'),
+            'password' => env('HRIS_ARCHIVE_DB_PASSWORD', ''),
+            'charset' => 'utf8mb4',
+            'collation' => 'utf8mb4_unicode_ci',
+            'prefix' => '',
+            'strict' => true,
+            'engine' => 'InnoDB',
+        ],
+
         'corpu' => [
             'driver' => 'mariadb',
             'url' => env('DATABASE_URL'),

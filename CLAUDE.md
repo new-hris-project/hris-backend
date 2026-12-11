@@ -206,11 +206,11 @@ Perbedaan yang disengaja: `hris_api.settings` memakai 2 baris lama (bukan baris 
 | Kolom lama | Isi di production | Di HRIS | Usul |
 |---|---:|---|---|
 | `mst_biodata.nomor_npwp` | 11.733 | `employees.tax_number_*` (terisi 3.730 dari 4.184 karyawan) | sudah ada |
-| `mst_biodata.alamat_npwp` | 12.320 | **belum ada tempat**; laporan PDC (`PdcReportCatalog` `npwp_address`) masih membaca tabel salinan | tambah kolom alamat NPWP di `employees` dan isi dari data lama (menunggu keputusan user) |
+| `mst_biodata.alamat_npwp` | 12.320 | `employees.tax_address` (baru, keputusan user 11-12): terisi 3.606 dari 4.184; 578 tidak punya alamat di data lama | laporan PDC `npwp_address` dipindah ke kolom ini di langkah 4 |
 | `trn_keluarga.nik_karyawan` | 59 | belum ada; detail keluarga HRIS tidak menyimpan id lama, jadi pencocokan otomatis tidak pasti | dilaporkan ke HR (menunggu keputusan user) |
 | `trn_keluarga.tanggal_nikah`, `student_until`; `trn_pendidikan.nama_fakultas`; `trn_kartu_tanda_pengenal.file_path` | 0 | (`tgl_nikah`, `fakultas` sudah ada di form New Employee) | tidak ada data untuk dipindah |
 
-**Slip 2018–2025.** Sumbernya `payroll_2026.trn_gaji_final` / `_detail` di production (backup 02-12: sekitar 280 ribu slip dan 466 ribu baris detail). `hris_full` berisi payroll 2026 hasil `hris:full-import`. Cara impor riwayat menunggu keputusan user (bagian 12).
+**Slip 2018–2025** (keputusan user 11-12: arsip terpisah, semua orang termasuk yang resign). Tabel `payslip_archives` (hanya baca untuk aplikasi; nominal disegel dengan salary key; payroll, laporan dan pajak HRIS tidak membacanya), diisi `php artisan hris:legacy-archive` (sumber: koneksi `hris_archive_source`, akun hanya-baca). Hasil uji dengan backup production 02-12: 248.757 slip diarsip, sama dengan sumber, sampel 500 cocok. **Temuan:** di backup itu slip 2018–2025 **tidak punya nominal** (`total_*` NULL, tanpa baris `trn_gaji_final_detail`); rincian hanya ada untuk 2026. Sumber nominal slip lama harus ditanyakan ke user sebelum arsip ini berguna untuk ESS.
 
 ---
 

@@ -18,6 +18,9 @@ class HrisMigrate extends Command
     /** rows are only added */
     private const ADD_ONLY = ['audit_logs', 'employee_loan_changes', 'payroll_result_lines', 'leave_entries', 'attendance_logs'];
 
+    /** rows are only read: the payslips of the old HRIS (full-api, the user, 11-12-2026); hris:legacy-archive writes them as owner */
+    private const READ_ONLY = ['payslip_archives'];
+
     public function handle(): int
     {
         if ($this->call('migrate', ['--database' => 'hris_owner', '--path' => 'database/migrations/hris', '--force' => true]) !== 0) {
@@ -37,8 +40,9 @@ class HrisMigrate extends Command
         }
         $tables = array_column($owner->select('SHOW TABLES'), 'Tables_in_'.$db);
         foreach (array_diff($tables, ['migrations']) as $t) {
-            $rights = in_array($t, self::ADD_ONLY, true) ? 'SELECT, INSERT'
-                : 'SELECT, INSERT, UPDATE'.(in_array($t, self::CAN_DELETE, true) ? ', DELETE' : '');
+            $rights = in_array($t, self::READ_ONLY, true) ? 'SELECT'
+                : (in_array($t, self::ADD_ONLY, true) ? 'SELECT, INSERT'
+                : 'SELECT, INSERT, UPDATE'.(in_array($t, self::CAN_DELETE, true) ? ', DELETE' : ''));
             $owner->statement("GRANT $rights ON `$db`.`$t` TO '$app'@'$host'");
         }
         $this->info(count($tables) - 1 .' tables ready; the application account can only add and read the audit rows.');
