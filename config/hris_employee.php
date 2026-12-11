@@ -145,14 +145,16 @@ return [
             'akhir' => ['type' => 'date'],
         ]],
         'other_attribute' => ['name' => 'attr', 'type' => 'kat', 'fields' => [
-            'kat' => ['type' => 'text', 'max' => 50, 'required' => true],
+            // the category comes from the master Other Attribute Type (the user, 11-12-2026: no fixed lists)
+            'kat' => ['type' => 'sel', 'options_from' => '/other_attribute_type', 'required' => true],
             'attr' => ['type' => 'text', 'required' => true],
             'qty' => ['type' => 'num'],
             'uom' => ['type' => 'text', 'max' => 20],
             'ket' => ['type' => 'text'],
         ]],
         'other_status' => ['type' => 'st', 'from' => 'mulai', 'to' => 'akhir', 'fields' => [
-            'st' => ['type' => 'text', 'max' => 50, 'required' => true],
+            // the status comes from the master Other Status Type
+            'st' => ['type' => 'sel', 'options_from' => '/other_status_type', 'required' => true],
             'nilai' => ['type' => 'text'],
             'mulai' => ['type' => 'date', 'required' => true],
             'akhir' => ['type' => 'date'],

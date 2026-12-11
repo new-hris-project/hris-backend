@@ -37,6 +37,8 @@ class EmployeeTest extends HrisTestCase
         $this->master('/jenjang_pendidikan', 'E5', 'BACHELOR');
         $this->master('/id_card_type', 'I1', 'KTP');
         $this->master('/id_card_type', 'I2', 'Kartu Keluarga');
+        $this->master('/other_attribute_type', 'SHOE', 'Shoe Size');
+        $this->master('/other_status_type', 'POH', 'Point of Hire');
     }
 
     private function admin(): void
@@ -263,6 +265,10 @@ class EmployeeTest extends HrisTestCase
         $add('other_attribute', ['kat' => 'Shoe Size', 'attr' => '42', 'qty' => '1'])->assertStatus(201);
         $add('other_status', ['st' => 'Point of Hire', 'nilai' => 'Bali', 'mulai' => '2026-01-01'])->assertStatus(201);
         $add('other_status', ['st' => 'Point of Hire'])->assertStatus(422);
+        // the category and the status come from their masters (no fixed list): a code becomes the name, other words are refused
+        $add('other_attribute', ['kat' => 'Hobby', 'attr' => 'Chess'])->assertStatus(422)->assertJsonPath('errors.kat.0', 'Choose an active value from the master.');
+        $add('other_attribute', ['kat' => 'SHOE', 'attr' => '41'])->assertStatus(201)->assertJsonPath('data.data.kat', 'Shoe Size');
+        $add('other_status', ['st' => 'Union Member', 'mulai' => '2026-01-01'])->assertStatus(422);
         $add('document', ['nama' => 'Contract', 'file' => 'contract.pdf · 12 KB · #7'])->assertStatus(201);
         $add('physical', ['tinggi' => '170', 'berat' => '65'])->assertStatus(201);
         $add('physical', ['tinggi' => 'tall'])->assertStatus(422);
