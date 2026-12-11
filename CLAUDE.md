@@ -225,6 +225,19 @@ _Diisi di langkah 4_ (Core HR, Payroll, System, SO: alur, file dan fungsi utama,
 - Kontrak: `docs/KONTRAK-API-FULL-API.md` (draf, menunggu persetujuan kedua tim).
 - Endpoint lama yang sumbernya diganti (respons tetap): _diisi di langkah 4_ (lookup karyawan, kota, provinsi, perusahaan, lokasi di `HrMasterController` / `HRTransaksiController`).
 
+### 7.1 API v1 yang sudah dibangun (langkah 4, 11-12-2026)
+
+| Bagian | Isi |
+|---|---|
+| Alamat | `/hris-api/v1/...` (dari luar `/api/hris-api/v1/...` lewat proxy). Route di `routes/hris-api-v1.php`, didaftarkan sebelum route layar HRIS. |
+| Key | Tabel `api_clients`: satu key per aplikasi, disimpan sebagai HMAC (`HRIS_HASH_KEY`). Aplikasi HRIS hanya boleh membaca tabel ini. Dibuat, diganti atau dihentikan dengan `php artisan hris:api-client <nama> [--rotate] [--disable] [--scopes=] [--rate=] [--list]`. Key hanya tampil sekali. |
+| Izin | Per route (`ApiClientKey:<scope>`). Preset per aplikasi di `ApiClients::PRESETS` (kontrak bagian 9). `fields.personal` membuka tanggal lahir, alamat, telepon, email pribadi, alamat NPWP. |
+| Batas | Per key per menit (`rate_per_minute`); lebih dari batas: 429 dengan `Retry-After`. |
+| Log | `api_call_logs` (hanya tambah): aplikasi, method, pola route (tanpa NIK), status, lama proses. |
+| Karyawan | `GET employees/{no}`, `POST employees/batch`, `GET employees` (q, filter, status, updated_since, paging), `status`, `superiors`, `subordinates?level=1\|2`, `family`, `education`, `work-experience`, `id-cards`. Nomor NPWP dan kartu tersamar. Atasan dari `employees.manager_employee_id` (1 = manager, 2 = manager dari manager). |
+| Master | `GET masters`, `masters/{name}`, `masters/{name}/{code}`; nama ke koleksi di `ApiMasters::NAMES`. ETag dan `Cache-Control: max-age=300`. Field yang namanya berisi nominal/amount/upah/gaji/nilai tidak dikirim. |
+| Belum | `position_code` (HRIS belum menyimpan slot posisi per karyawan, dikirim `null`); `history` dan `emergency-contacts` (HRIS belum punya datanya); `districts`, `payroll-cutoffs`; nomor lengkap untuk api-ess/portal; `org/*`, endpoint tulis, webhook, slip; data atasan masih kosong (`manager_employee_id` 0 dari 4.184, juga kosong di backup production). |
+
 ---
 
 ## 8. Keputusan
@@ -291,7 +304,11 @@ _Detail perintah dilengkapi di langkah 2–4._
 
 ## 11. Test
 
-_Diisi di langkah 3–4_ (perintah, hasil, test yang sudah gagal di `main`). Test backend memakai database uji sendiri di 3308, tidak memakai database 3300.
+Test backend memakai database uji sendiri `hris_test` di 3308 (akun `hris_test_owner`/`hris_test_app`, `.env.hristest` dibuat script dengan key uji sendiri), tidak memakai database 3300 atau 3200.
+
+- Perintah: `../tools/php/php.exe vendor/bin/phpunit -c phpunit.hris.xml`.
+- 11-12-2026, sebelum API v1: 276 test, 54 gagal (9 error, 45 failure). Sesudah API v1: 283 test, 54 gagal yang sama; 7 test baru `ApiVersionOneTest` lolos.
+- 54 yang gagal sudah ada di kode awal branch (bukan karena full-api): 422 saat simpan (New Employee, Salary, Employee), 502 (modul yang meneruskan ke aplikasi lain, mis. Business Trip, Development), `SalaryStore does not know daily_wage_results.rate_encrypted` (5). Perlu dicek apakah sama di `main`; perbaikan lewat `main`, lalu merge.
 
 ---
 

@@ -25,6 +25,8 @@ class HrisServiceProvider extends ServiceProvider
         Route::aliasMiddleware('hris.session', HrisSession::class);
         Route::aliasMiddleware('hris.access', HrisAccess::class);
         Route::aliasMiddleware('hris.uat', \App\Http\Middleware\Hris\HrisUatMode::class);
+        // API v1 for the other applications, with their own key (full-api, docs/KONTRAK-API-FULL-API.md); registered first
+        Route::prefix('hris-api/v1')->group(base_path('routes/hris-api-v1.php'));
         Route::prefix('hris-api')->middleware(HrisRequest::class)->group(base_path('routes/hris.php'));
         // the apps of the other team (recruitment portal, ESS), off unless HRIS_BRIDGE=on (the user, 04-12-2026)
         Route::prefix('hris-bridge')->middleware(\App\Http\Middleware\Hris\BridgeToken::class)->group(base_path('routes/bridge.php'));

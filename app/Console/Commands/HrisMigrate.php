@@ -16,10 +16,10 @@ class HrisMigrate extends Command
     private const CAN_DELETE = ['access_group_companies', 'access_group_menus', 'transaction_lines', 'transaction_employees', 'form_drafts', 'gl_accounts', 'cost_centers', 'access_groups', 'password_history'];
 
     /** rows are only added */
-    private const ADD_ONLY = ['audit_logs', 'employee_loan_changes', 'payroll_result_lines', 'leave_entries', 'attendance_logs'];
+    private const ADD_ONLY = ['audit_logs', 'employee_loan_changes', 'payroll_result_lines', 'leave_entries', 'attendance_logs', 'api_call_logs'];
 
     /** rows are only read: the payslips of the old HRIS (full-api, the user, 11-12-2026); hris:legacy-archive writes them as owner */
-    private const READ_ONLY = ['payslip_archives'];
+    private const READ_ONLY = ['payslip_archives', 'api_clients'];
 
     public function handle(): int
     {
