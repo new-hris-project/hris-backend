@@ -220,6 +220,26 @@ Perbedaan yang disengaja: `hris_api.settings` memakai 2 baris lama (bukan baris 
 
 _Diisi di langkah 4_ (Core HR, Payroll, System, SO: alur, file dan fungsi utama, sumber data sebelum dan sesudah).
 
+### 6.1 Struktur organisasi (SO), ditulis ulang di database HRIS (11-12-2026)
+
+Keputusan user 11-12-2026: konsep sama dengan `SOController` lama, tetapi memakai database baru, dan tidak ada koneksi lagi ke database lama.
+
+| Bagian | Isi |
+|---|---|
+| Alamat | `hris-api/organization/{path}` dengan path lama: `struktur_organisasi`, `list_department`, `so_history/{id}`, `change_request`, `submit_draft/{id}`, `approval_list`, `so_jabatan`, `approved_so/{id}`, `rejected_so/{id}`, `create_people`, `remove_people`. Input, pesan dan bentuk jawaban sama (`success`, `message`, `data`; ditolak = HTTP 400). |
+| Kode | `OrganizationController::run()` → `App\Services\Hris\Organization\SoStructureService` (port dari `SOController`), model di `app/Models/Hris/So/*` (koneksi `hris`). Hak akses, audit dan 5xx → 502 tetap dari `LegacyModuleController` + `config/access_routes.php`. `SOController` lama tidak dipanggil lagi oleh HRIS. |
+| Sumber data | biodata → `employees` (`employee_no`, `full_name`, `join_date`); `trn_posisi` → master `/trn_posisi` (id record = `id_trn_posisi` slot); `mst_posisi` → master `/posisi` (`name`, `level_start`/`level_end`); tingkat jabatan → `/tingkat_jabatan` (`kode_jl_group`), grup → `/jl_group`; grup user untuk approval = grup tingkat jabatan karyawan di HRIS. |
+| Aturan sama | posisi wajib; grup harus ada di master dan masuk rentang level posisi; orang baru harus Active di HRIS; NIK tidak boleh dobel dalam satu SO; draft (uuid) digabung sebelum Submit; `allow_request_ptk` default 1 untuk grup E ke atas; budget lebih → peringatan; MPP per grup A–J. |
+| Tambahan | `create_people` menolak slot yang tidak ada dan karyawan tidak aktif; pencarian nama SO tanpa beda huruf besar/kecil; `limit` 1–500. |
+| Tes | `tests/Feature/Hris/OrganizationTest.php`: hak akses, alur draft → submit → tampil → keluarkan orang, penjaga database lama. |
+| Cek data 3388 | 1 SO, 694 slot dalam 0,4 detik, semua slot punya nama posisi, 550 orang. MPP kosong karena slot UAT memakai grup `EXE/MGR/NS/STF`, bukan A–J dari master (lihat bagian 12). |
+
+### 6.2 Tidak ada koneksi ke database lama
+
+- Akun aplikasi `hris_api_app` hanya punya hak di tabel `hris_api`. Akun impor `hris_api_import` (baca `prod_*`) dihapus 11-12-2026 setelah impor arsip slip selesai; buat ulang hanya bila impor diulang.
+- `App\Services\Hris\NoLegacyDatabases` (aktif di `APP_ENV=hrisapi`, dari `HrisServiceProvider::boot`): koneksi yang bukan database `*_api` di server HRIS dibuang dari config (`hris_users`, `hr_master_2026`, `hr_transaksi_2026`, `payroll_2026`, `ess_master`, `ess_transaction`, `hris_archive_source`, …), dan query yang menyebut database lama (`hr_master_2026.`, `prod_*.`, `ess_transaction.`, `hr_access.` …) ditolak sebelum jalan. Bridge lama (`hris_bridge.users_connection`) ikut dimatikan; `DirectSuperior` dan `BridgeToken` sudah punya jalur gagal yang aman.
+- Akibat untuk tim Evan: koneksi `ess_master` / `ess_transaction` di config masih menunjuk nama lama, jadi di 3388 tertolak. Modul Evan perlu menunjuk ke `ess_master_api` / `ess_transaction_api` (dan hak akun) di sisi mereka.
+
 ---
 
 ## 7. Kontrak API
@@ -325,5 +345,5 @@ Test backend memakai database uji sendiri `hris_test` di 3308 (akun `hris_test_o
 - Kolom tabel salinan yang tidak diisi LegacySync, jadi belum jelas tempatnya di `hris_api` (dicek di langkah 3, sebelum tabel salinan dihapus): `mst_biodata.nomor_npwp`, `alamat_npwp`; `trn_keluarga.tanggal_nikah`, `nik_karyawan`, `student_until`; `trn_pendidikan.nama_fakultas`; `trn_kartu_tanda_pengenal.file_path`. Kolom `created_by`/`updated_by` tidak dipindah.
 - `mst_struktur_organisasi_detail.id_trn_posisi` menyimpan id `hr_transaksi_2026.trn_posisi`. Di langkah 3, id ini dicocokkan dengan master posisi HRIS.
 - Kontrak API menunggu persetujuan Evan dan inventaris field per aplikasi.
-- **SO lokal tidak sesuai dengan master (temuan 11-12-2026):** SO di `hris_api` (693 slot) berasal dari UAT 3200 (`id_trn_posisi` = id master `hris_local`), sedangkan master posisi dari 3300. Hanya 5 slot yang cocok dengan departemen + posisi di master 3300. SO production di backup 02-12 kosong. Saat go-live, SO dan HRIS harus diambil dari sumber dan waktu yang sama; kalau tidak, id posisi harus dipetakan ulang.
+- **SO lokal tidak sesuai dengan master (temuan 11-12-2026):** SO di `hris_api` (693 slot) berasal dari UAT 3200 (`id_trn_posisi` = id master `hris_local`), sedangkan master posisi dari 3300. Hanya 5 slot yang cocok dengan departemen + posisi di master 3300. SO production di backup 02-12 kosong. Saat go-live, SO dan HRIS harus diambil dari sumber dan waktu yang sama; kalau tidak, id posisi harus dipetakan ulang. Grup slot UAT juga `EXE/MGR/NS/STF`, bukan A–J dari master `/jl_group`, sehingga MPP kosong dan perubahan slot di SO Setup ditolak sampai grupnya diganti.
 - Risiko: ~~selisih diam-diam saat pindah ke PostgreSQL (bagian 8.1)~~ (PostgreSQL dibatalkan); `nomor_npwp` dan kolom lain yang hanya ada di tabel salinan harus mendapat tempat di `hris_api` dulu.

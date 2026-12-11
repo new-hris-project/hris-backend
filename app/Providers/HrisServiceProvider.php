@@ -22,6 +22,11 @@ class HrisServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // full-api: no connection to the old databases (NoLegacyDatabases)
+        if (\App\Services\Hris\NoLegacyDatabases::on()) {
+            \App\Services\Hris\NoLegacyDatabases::lockConnections();
+            \App\Services\Hris\NoLegacyDatabases::refuseOldQueries();
+        }
         Route::aliasMiddleware('hris.session', HrisSession::class);
         Route::aliasMiddleware('hris.access', HrisAccess::class);
         Route::aliasMiddleware('hris.uat', \App\Http\Middleware\Hris\HrisUatMode::class);

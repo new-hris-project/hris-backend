@@ -121,7 +121,7 @@ abstract class LegacyModuleController extends HrisController
         $sub->attributes->set('hris_internal_nik', $nik);
         // the old keys the user holds by User Group, for a route that checks a key itself (AccessKeyService::holds_any)
         $sub->attributes->set('hris_internal_keys', $rights->keys($user));
-        $response = $this->dispatch($sub);
+        $response = $this->run($name, $sub, $route->parameters(), $nik);
         foreach ($files as $f) {
             @unlink($f->getPathname());
         }
@@ -147,6 +147,12 @@ abstract class LegacyModuleController extends HrisController
         }
 
         return response()->json($data ?? ['success' => false, 'message' => 'No answer.'], $status);
+    }
+
+    /** runs the route: by default the old route of routes/api.php in this process; a module rewritten on HRIS answers itself */
+    protected function run(string $name, Request $sub, array $params, string $nik)
+    {
+        return $this->dispatch($sub);
     }
 
     /** runs the old route in this process and gives the HRIS request back to the container afterwards */
