@@ -15,6 +15,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **medical:** medical module from the old ESS, recruitment and business trip fixes
 - **organization:** org structure on the old slots, recruitment roles from user groups, trip create wizard
 - **ess:** face card, IDP and talent development from HRIS, OM email readers by User Group
+- **time:** leave on ESS data, Time ESS menus, Request Leave, PDR and talent development, final test fixes
 
 ### Fixed
 
@@ -31,6 +32,8 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - HRIS backend update 10-12-2026: THR like Blue, Employee ID numbering, PCN and transfer tax, BPJS, payroll speed, medical claims scope
 - HRIS backend update 10-12-2026 (2): payslip by e-mail, loan spare part rules and list, PCN work location start date
 - HRIS backend update 10-12-2026 (3): Loan Application by Tenor or by Amount, Laravel 12 and security updates
+- HRIS backend update 11-12-2026: TKA follows nationality, BPJS TK UMK wage base, End Schedule, Generate in a posted month
+- HRIS backend update 11-12-2026 (2): Generate fix, BPJS TK JP Wage Cap list and locked rates
 
 <!-- unreleased:end -->
 

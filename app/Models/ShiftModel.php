@@ -28,4 +28,10 @@ class ShiftModel extends ParentModel
     {
         return $this->belongsTo(LokasiModel::class, 'kode_lokasi', 'kode');
     }
+
+    /** The locations that use this shift (mst_shift_assignment; api-hris 3abf04d2, Shift Setting 11-12-2026). */
+    public function shift_assignment(): HasMany
+    {
+        return $this->hasMany(ShiftAssignmentModel::class, 'kode_shift', 'kode');
+    }
 }

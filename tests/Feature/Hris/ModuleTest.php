@@ -2,10 +2,12 @@
 
 namespace Tests\Feature\Hris;
 
+use App\Http\Controllers\ESSTransaksiController;
 use App\Services\Hris\AuditService;
 use App\Services\Hris\HrisTime;
 use App\Services\Hris\SalaryStore;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
 /** Leave, attendance and the other modules. All data in these tests is fictional. */
@@ -47,57 +49,75 @@ class ModuleTest extends HrisTestCase
         return $this->api('POST', "transactions/$id/$action", ['version' => $version, 'reason' => 'x']);
     }
 
-    private function balance(): array
+    public function test_leave_balances_and_annual_leave_posting_are_those_of_ess(): void
     {
-        $r = $this->api('GET', 'leave/balances?year=2026')->assertOk()->json('data.0');
+        // the balances are those of ESS, the same numbers as the mobile app (the user, 11-12-2026)
+        config(['hris_bridge.ess_api_url' => 'http://ess.test/api', 'hris_bridge.service_key' => 'k1']);
+        // the second call: ESS cannot answer
+        Http::fake(['ess.test/api/hris/leave_balances' => Http::sequence()->push(['success' => true, 'data' => [['nik' => 'E1', 'date' => '2026-01-01', 'exp_date' => '2027-06-30',
+            'amount' => 12, 'used' => 2, 'pending' => 1, 'borrowed' => 1, 'remainder' => 9, 'balance' => 8, 'is_expired' => false]]])->push(['success' => false, 'message' => 'Down'], 500)]);
+        $this->assertSame(['employee_no' => 'E1', 'full_name' => 'Person E1', 'leave_type_code' => 'Annual Leave', 'period_from' => '2026-01-01', 'expires_on' => '2027-06-30',
+            'entitled' => 12, 'used' => 2, 'pending' => 1, 'taken' => 3, 'borrowed' => 1, 'balance' => 8, 'remainder' => 9, 'expired' => false],
+            $this->api('GET', 'leave/balances?year=2026')->assertOk()->json('data.0'));
+        Http::assertSent(fn ($r) => $r->url() === 'http://ess.test/api/hris/leave_balances' && $r->header('X-Service-Key') === ['k1'] && ! $r->hasHeader('X-Nik')
+            && $r['year'] === 2026 && collect($r['nik'])->sort()->values()->all() === ['E1', 'E2']);
 
-        return [(float) $r['entitled'], (float) $r['taken'], (float) $r['balance']];
+        // Annual Leave Posting runs the generate of ESS (Leave Regulation), as the yearly job
+        $ess = \Mockery::mock(ESSTransaksiController::class);
+        $ess->shouldReceive('proses_generate_cuti')->once()->with(2026, null, null)->andReturn(['berhasil' => true, 'res' => ['generated' => 1, 'skipped_existing' => 0,
+            'skipped_invalid' => [['nik' => 'E2', 'reason' => 'Join date is after the leave year']]]]);
+        $this->app->instance(ESSTransaksiController::class, $ess);
+        $this->api('POST', 'leave/generate', ['year' => 2026])->assertOk()->assertJsonPath('data', ['added' => 1, 'existing' => 0, 'not_eligible' => 1,
+            'skipped' => [['employee_no' => 'E2', 'reason' => 'Join date is after the leave year']]]);
+        $this->api('POST', 'leave/generate', ['year' => 2099])->assertStatus(422)->assertJsonPath('errors.year.0', 'This year has not started yet.');
+        $this->api('POST', 'leave/generate', ['year' => 2026, 'employee_no' => 'NONE'])->assertStatus(422)->assertJsonValidationErrorFor('employee_no');
+
+        // annual leave is asked in ESS (New Leave / Absence); other leave stays a transaction
+        $this->assertSame('Annual leave uses the balance in ESS: ask for it with New Leave / Absence.', $this->leave()->assertStatus(422)->json('errors.jenis.0'));
+        $r = $this->leave(['jenis' => 'Paid Permit'])->assertStatus(201);
+        $this->assertSame(['4', 'LV/2026/0001'], [$r->json('data.data.jumlah'), $r->json('data.number')]);
+        $this->leave(['mulai' => '2026-11-20', 'akhir' => '2026-11-16', 'jenis' => 'Paid Permit'])->assertStatus(422);
+        $this->assertSame(0, DB::connection('hris')->table('leave_entries')->count());
+
+        // ESS cannot answer: the screen says so
+        $this->api('GET', 'leave/balances?year=2026')->assertStatus(502);
+        $this->assertNull(app(AuditService::class)->verify()['problem']);
     }
 
-    public function test_leave_uses_the_balance_and_gives_it_back(): void
+    public function test_leave_adjustment_changes_the_entitlement_in_ess_without_a_balance_check(): void
     {
-        $this->assertSame('Annual leave for 2026 has not been posted for this employee.', $this->leave()->assertStatus(422)->json('errors.jenis.0'));
-        $this->assertSame([200, 200, 200], $this->together(array_fill(0, 3, ['leave/generate', ['year' => 2026]])));
-        // E2 has 6 months of service
-        $this->assertSame([1, '12.00'], [DB::connection('hris')->table('leave_entries')->count(), DB::connection('hris')->table('leave_entries')->value('days')]);
-        $this->api('POST', 'leave/generate', ['year' => 2026])->assertOk()->assertJsonPath('data', ['added' => 0, 'existing' => 1, 'not_eligible' => 1]);
+        // Adjust Leave Entitlement (the user, 11-12-2026): Post adds the days in ESS, Unpost takes them back; any balance may be adjusted
+        config(['hris_bridge.ess_api_url' => 'http://ess.test/api', 'hris_bridge.service_key' => 'k1']);
+        $year = fn (array $req) => (int) $req['year'] === 2026 ? [['nik' => 'E1', 'date' => '2026-01-01', 'exp_date' => '2027-06-30', 'amount' => 12, 'used' => 12,
+            'pending' => 0, 'borrowed' => 0, 'remainder' => 0, 'balance' => 7, 'is_expired' => false]] : [];
+        $sent = [];
+        Http::fake(function ($req) use ($year, &$sent) {
+            if (str_ends_with($req->url(), '/hris/leave_balances')) {
+                return Http::response(['success' => true, 'data' => $year($req->data())]);
+            }
+            $sent[] = $req->data();
 
-        // five working days without the holiday
-        $r = $this->leave(['jumlah' => '1'])->assertStatus(201);
-        $this->assertSame(['4', 'Full Day', 'LV/2026/0001'], [$r->json('data.data.jumlah'), $r->json('data.data.hari'), $r->json('data.number')]);
-        $this->assertSame('1.5', $this->leave(['mulai' => '2026-11-23', 'akhir' => '2026-11-25', 'hari' => '1st Half'])->json('data.data.jumlah'));
-        $this->assertSame('0', $this->leave(['jenis' => 'Late Present', 'mulai' => '2026-10-13', 'akhir' => '2026-10-16'])->json('data.data.jumlah'));
-        $id = $r->json('data.id');
+            return count($sent) === 3 ? Http::response(['success' => false, 'message' => 'Kunci tidak cocok'], 400) : Http::response(['success' => true, 'data' => []]);
+        });
+
+        // whole days only, not 0; the year needs its Annual Leave Posting in ESS
+        $this->add('/leave_adjust', ['tgl' => '2026-11-20', 'tahun' => '2026', 'adj' => '1.5', 'ket' => 'Koreksi'])->assertStatus(422)->assertJsonValidationErrorFor('adj');
+        $this->add('/leave_adjust', ['tgl' => '2026-11-20', 'tahun' => '2026', 'adj' => '0', 'ket' => 'Koreksi'])->assertStatus(422)->assertJsonValidationErrorFor('adj');
+        $this->assertStringContainsString('run Annual Leave Posting', $this->add('/leave_adjust', ['tgl' => '2026-11-20', 'tahun' => '2025', 'adj' => '2', 'ket' => 'Koreksi'])
+            ->assertStatus(422)->json('errors.tahun.0'));
+
+        // a minus adjustment of an employee whose balance is not 0 is taken: no balance check
+        $id = $this->add('/leave_adjust', ['tgl' => '2026-11-20', 'tahun' => '2026', 'adj' => '-3', 'ket' => 'Koreksi'])->assertStatus(201)->json('data.id');
+        $this->assertSame([], $sent);
         $this->act($id, 'approve')->assertOk();
-        $this->assertSame([12.0, 0.0, 12.0], $this->balance());
-        $this->act($id, 'post')->assertOk();
-        $this->assertSame([12.0, 4.0, 8.0], $this->balance());
-        $this->assertSame('Exceeds the leave balance (8 day(s) left).', $this->leave(['mulai' => '2026-12-01', 'akhir' => '2026-12-14'])->assertStatus(422)->json('errors.akhir.0'));
-        $this->leave(['mulai' => '2026-11-20', 'akhir' => '2026-11-16'])->assertStatus(422);
-        $this->leave(['jenis' => 'Paid Permit', 'mulai' => '2026-01-01', 'akhir' => '9999-12-31'])->assertStatus(422);
-
-        // an adjustment can also take days away; undo is an extra row
-        $adjust = $this->add('/leave_adjust', ['tgl' => '2026-11-20', 'tahun' => '2026', 'adj' => '-2.5', 'ket' => 'Koreksi'])->assertStatus(201)->json('data.id');
-        $this->add('/leave_adjust', ['tgl' => '2026-11-20', 'tahun' => '2026', 'adj' => '0', 'ket' => 'x'])->assertStatus(422);
-        $this->act($adjust, 'approve')->assertOk();
-        $this->act($adjust, 'post')->assertOk();
-        $this->assertSame([9.5, 4.0, 5.5], $this->balance());
+        $this->act($id, 'post')->assertOk()->assertJsonPath('data.status', 'Posted');
+        $this->assertSame([['nik' => 'E1', 'year' => 2026, 'days' => -3]], $sent);
         $this->act($id, 'unpost')->assertOk();
-        $this->assertSame([9.5, 0.0, 9.5], $this->balance());
-        $this->act($id, 'post')->assertOk();
-        $this->assertSame([9.5, 4.0, 5.5], $this->balance());
-        $this->assertSame(1, DB::connection('hris')->table('leave_entries')->where('kind', 'Reversal')->count());
-
-        // two requests for the last days: only one is posted
-        $ids = [];
-        foreach ([['2026-12-01', '2026-12-07'], ['2026-12-08', '2026-12-14']] as [$a, $b]) {
-            $ids[] = $x = $this->leave(['mulai' => $a, 'akhir' => $b])->assertStatus(201)->json('data.id');
-            $this->act($x, 'approve')->assertOk();
-        }
-        $this->assertSame([200, 422], $this->together(array_map(fn ($x) => ["transactions/$x/post", ['version' => 2]], $ids)));
-        $this->assertSame([9.5, 9.0, 0.5], $this->balance());
-        $this->master('/policy', 'lv', ['half' => 'No', 'notice' => '30']);
-        $this->leave(['mulai' => '2026-12-09', 'akhir' => '2026-12-09', 'hari' => '1st Half'])->assertStatus(422)->assertJsonValidationErrorFor('hari');
+        $this->assertSame(['nik' => 'E1', 'year' => 2026, 'days' => 3], $sent[1]);
+        // ESS refuses: nothing is posted in HRIS
+        $this->act($id, 'post')->assertStatus(422)->assertJsonPath('message', 'Kunci tidak cocok');
+        $this->assertSame('Approved', DB::connection('hris')->table('transactions')->where('id', $id)->value('status'));
+        $this->assertSame(0, DB::connection('hris')->table('leave_entries')->count());
         $this->assertNull(app(AuditService::class)->verify()['problem']);
     }
 

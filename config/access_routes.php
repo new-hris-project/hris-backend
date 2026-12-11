@@ -558,6 +558,7 @@ $routes = [
     'GET ess_medical_template_assignment' => 'hris_web.ess.ess_medical_template_assignment.view',
     'GET ess_medical_template_match' => 'hris_web.ess.ess_medical_template_assignment.view',
     'GET ess_shift' => ['hris_web.ess.ess_shift.view', 'hris_web.ess.ess_shift_detail.view'],
+    'GET ess_shift_assignment' => 'hris_web.ess.ess_shift.view',
     'GET ess_shift_detail' => 'hris_web.ess.ess_shift_detail.view',
     'GET ess_dinas_trip_type' => 'hris_web.ess.ess_dinas_trip_type.view',
     'GET ess_dinas_route_type' => 'hris_web.ess.ess_dinas_route_type.view',
@@ -646,10 +647,10 @@ $routes = [
     'POST generate_medical' => 'hris_web.ess.generate_medical.generate',
     'GET log_generate_medical' => 'hris_web.ess.log_generate_medical.view',
     'POST regenerate_medical' => 'hris_web.ess.generate_medical.generate',
-    'GET batas_plafon_cuti' => 'hris_web.ess.generate_cuti.view',
-    'POST batas_plafon_cuti' => 'hris_web.ess.generate_cuti.generate',
-    'PUT batas_plafon_cuti' => 'hris_web.ess.generate_cuti.generate',
-    'DELETE batas_plafon_cuti' => 'hris_web.ess.generate_cuti.generate',
+    'GET batas_plafon_cuti' => 'hris_web.ess.leave_regulation.view',
+    'POST batas_plafon_cuti' => 'hris_web.ess.leave_regulation.create',
+    'PUT batas_plafon_cuti' => 'hris_web.ess.leave_regulation.edit',
+    'DELETE batas_plafon_cuti' => 'hris_web.ess.leave_regulation.delete',
     // The claim form: Medical Process (create) and Medical Request (create) share it (api-hris)
     'GET medical' => ['hris_web.ess.ess_medical_claim.view', 'hris_web.ess.ess_medical_request.view'],
     // + Generate Medical Balance lists the balances it made (the old app refused a user with only that menu, 10-12-2026)
@@ -1207,7 +1208,7 @@ $routes = [
     // IDP
     'GET kompetensi_mentoring' => 'hris_web.development.idp.view',
     'GET developmentType' => 'hris_web.development.idp.view',
-    'GET searchEmployee' => 'hris_web.development.idp.view',
+    'GET searchEmployee' => ['hris_web.development.idp.view', 'hris_web.development.talent_development.view', 'hris_web.development.pdr_result.view'],
     'GET idp' => 'hris_web.development.idp.view',
     'GET idp/{id}' => 'hris_web.development.idp.view',
     'POST idp' => 'hris_web.development.idp.create',
@@ -1217,7 +1218,19 @@ $routes = [
     'GET idp_report' => ['hris_web.development.idp.view', 'hris_web.development.talent_development.view'],
     'GET idp_report_expired' => ['hris_web.development.idp.view', 'hris_web.development.talent_development.view'],
     'GET idp_all' => ['hris_web.development.idp.view', 'hris_web.development.talent_development.view'],
+    // Talent Development: its own tables (trn_talent_development*), not the IDP
     'GET talent_development' => 'hris_web.development.talent_development.view',
+    'GET talent_development/{id}' => 'hris_web.development.talent_development.view',
+    'POST talent_development' => 'hris_web.development.talent_development.create',
+    'PUT talent_development/{id}' => 'hris_web.development.talent_development.edit',
+    'PUT cancel_talent_development/{id}' => 'hris_web.development.talent_development.cancel',
+    // People Development Review: talent_development.trn_pdr (PdrController)
+    'GET pdr_kompetensi' => 'hris_web.development.pdr_result.view',
+    'GET pdr' => 'hris_web.development.pdr_result.view',
+    'GET pdr/{id}' => 'hris_web.development.pdr_result.view',
+    'POST pdr' => 'hris_web.development.pdr_result.create',
+    'PUT pdr/{id}' => 'hris_web.development.pdr_result.edit',
+    'DELETE pdr/{id}' => 'hris_web.development.pdr_result.delete',
     // copied from api-hris (20be3777, ead9e057, 5a2968bb): business trip realisation, purchase reports and dashboards
     'GET dinas_realization' => 'hris_web.om.ess_transport_accommodation.view',
     'PATCH dinas_realization' => 'hris_web.om.ess_transport_accommodation.issue',
@@ -1226,6 +1239,15 @@ $routes = [
     'GET report_dinas_ticket' => 'hris_web.om.ess_dinas_purchase_report.view',
     'GET report_dinas_hotel' => 'hris_web.om.ess_dinas_purchase_report.view',
     'GET dashboard_medical' => 'hris_web.om.ess_medical_dashboard.view',
+    // Mass Leave of ESS (api-hris 908d53e4) and the Leave Regulation menu of HRIS (11-12-2026; batas_plafon_cuti had the keys of generate_cuti)
+    'GET ess_mass_leave' => 'hris_web.ess.ess_mass_leave.view',
+    'GET ess_mass_leave_detail' => 'hris_web.ess.ess_mass_leave.view',
+    'GET ess_mass_leave_option' => ['hris_web.ess.ess_mass_leave.create', 'hris_web.ess.ess_mass_leave.edit'],
+    'GET ess_mass_leave_employee' => ['hris_web.ess.ess_mass_leave.create', 'hris_web.ess.ess_mass_leave.edit'],
+    'POST ess_mass_leave_check' => ['hris_web.ess.ess_mass_leave.create', 'hris_web.ess.ess_mass_leave.edit'],
+    'POST ess_mass_leave' => 'hris_web.ess.ess_mass_leave.create',
+    'PUT ess_mass_leave' => 'hris_web.ess.ess_mass_leave.edit',
+    'DELETE ess_mass_leave' => 'hris_web.ess.ess_mass_leave.delete',
 ];
 
 // Routes added for the new web-hris live next to their route file: config/access_routes/<group>.php (same format).

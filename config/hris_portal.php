@@ -20,7 +20,8 @@ return [
         'vacancy' => '/recruitment_job_vacancy',
         'candidate-database' => ['/recruitment_candidate_database', '/recruitment_candidate_personal_data_center'],
         'talent-pools' => '/recruitment_candidate_database',
-        'applied-candidates' => ['/recruitment_candidate_database', '/recruitment_process'],
+        // payroll reads the application on the offering page (/recruitment_cnb_proposal, QA B51); writing keeps the first menu
+        'applied-candidates' => ['/recruitment_candidate_database', '/recruitment_process', '/recruitment_cnb_proposal'],
         'candidates' => ['/recruitment_process', '/recruitment_cnb_proposal', '/recruitment_candidate_personal_data_center', '/recruitment_failed_candidate', '/recruitment_candidate_database', '/recruitment_cnb_approval'],
         'candidate-forms' => '/recruitment_process',
         'shortlist' => '/recruitment_shortlist',

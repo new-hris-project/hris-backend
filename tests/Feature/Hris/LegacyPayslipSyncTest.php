@@ -193,6 +193,12 @@ class LegacyPayslipSyncTest extends HrisTestCase
                 array_map(fn ($x) => [$x['kode'], $x['nama'], $x['upah']], $d['income']));
             $this->assertSame([['D03', 200000], ['D04', 300000]], array_map(fn ($x) => [$x['kode'], $x['upah']], $d['deduction']));
             $this->assertSame('Bank Satu - Person E1 ****4321', $d['bank']);
+            // the position and department of the payslip by name; a code without a master record stays the code
+            $this->assertSame(['J1', 'D1'], [$d['jabatan'], $d['department']]);
+            $db->table('master_records')->insert([['collection' => '/posisi', 'record_key' => 'J1', 'name' => 'Juru Mudi', 'status' => 'Active', 'data' => '{}', 'created_at' => HrisTime::now()],
+                ['collection' => '/department', 'record_key' => 'D1', 'name' => 'Shipping Site', 'status' => 'Active', 'data' => '{}', 'created_at' => HrisTime::now()]]);
+            $d = $get('E1', 'year=2026&month=11')->assertOk()->json('data');
+            $this->assertSame(['Juru Mudi', 'Shipping Site'], [$d['jabatan'], $d['department']]);
             // the same while the sync of the old databases is off: the component settings are still read
             config(['hris_legacy.enabled' => false]);
             $this->assertSame($d, $get('E1', 'year=2026&month=11')->assertOk()->json('data'));

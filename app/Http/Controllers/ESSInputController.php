@@ -72,7 +72,8 @@ class ESSInputController extends BaseController
             $res['message'] = 'Kode already exists!';
             return $this->jsonFalse($res);
         }
-        if (!AgamaModel::where('kode', $kode_agama)->exists()) {
+        // empty = every religion (ESS LeaveController reads null as all); several are split by ';' as ESS reads them
+        if ($kode_agama !== '' && $kode_agama !== null && AgamaModel::whereIn('kode', array_filter(explode(';', (string) $kode_agama)))->count() !== count(array_unique(array_filter(explode(';', (string) $kode_agama))))) {
             $res['message'] = 'Agama not found!';
             return $this->jsonFalse($res);
         }
@@ -125,7 +126,8 @@ class ESSInputController extends BaseController
             $res['message'] = 'Jekel is invalid!';
             return $this->jsonFalse($res);
         }
-        if (!AgamaModel::where('kode', $kode_agama)->exists()) {
+        // empty = every religion (ESS LeaveController reads null as all); several are split by ';' as ESS reads them
+        if ($kode_agama !== '' && $kode_agama !== null && AgamaModel::whereIn('kode', array_filter(explode(';', (string) $kode_agama)))->count() !== count(array_unique(array_filter(explode(';', (string) $kode_agama))))) {
             $res['message'] = 'Kode agama not found!';
             return $this->jsonFalse($res);
         }

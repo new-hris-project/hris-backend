@@ -148,6 +148,26 @@ class DinasBookingService
         return $text;
     }
 
+    // The airport / station / port the requester left empty ("Any"): Office Management sets it at Book and Book again (QA 11-12-2026),
+    // because every later OM edit of the trip checks the rules with both locations required. $input: origin_location /
+    // destination_location; only an empty one is filled (a set one changes through Edit). Refuses while this row still lacks one or
+    // a given one does not fit the type and the leg's cities. Other rows of the trip do not block it.
+    public function fill_booking_locations(TrnDinasTransportModel $row, array $input): void
+    {
+        foreach (['origin_location', 'destination_location'] as $key) {
+            $value = $input[$key] ?? null;
+            if ($value !== null && ! is_string($value)) {
+                throw new DinasRefusal($key.' must be text');
+            }
+            if (is_string($value) && trim($value) !== '' && ($row->{$key} ?? '') === '') {
+                $row->{$key} = trim($value);
+            }
+        }
+        if ($refusal = (new DinasRuleService())->booking_location_refusal($row)) {
+            throw $refusal;
+        }
+    }
+
     // Flight number of an airplane row: empty means none, at most 20 characters. Other transport types have no flight number, so a
     // value sent for one is ignored (the OM form only shows the field for an airplane).
     public function flight_number_for(TrnDinasTransportModel $row, mixed $value): ?string

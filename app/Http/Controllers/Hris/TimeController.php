@@ -2,7 +2,10 @@
 
 namespace App\Http\Controllers\Hris;
 
+use App\Http\Controllers\ESSTransaksiController;
+use App\Models\BiodataModel;
 use App\Services\Hris\AccessService;
+use App\Services\Hris\EssOnBehalf;
 use App\Services\Hris\AuditService;
 use App\Services\Hris\EmployeeScope;
 use App\Services\Hris\HrisTime;
@@ -21,55 +24,73 @@ class TimeController extends HrisController
     private const TAPS = '/upload_attendance';
 
     public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private EmployeeScope $scope, private SchemaService $schema,
-        private LeaveService $leave, private PolicyService $policies)
+        private LeaveService $leave, private PolicyService $policies, private EssOnBehalf $ess)
     {
         parent::__construct($sessions, $audit, $access);
     }
 
+    /**
+     * Annual leave balances of a year. They are those of ESS (trn_plafon_cuti), the balances the employees see in the mobile app
+     * (the user, 11-12-2026: "saldo HRIS tidak boleh beda dengan mobile ESS"): ESS computes them with the same code as the app.
+     * One row per leave period that starts in that year. taken = used + still waiting for approval, as ESS counts them;
+     * balance = what is left in the app (the debt of borrowed days is taken from the latest period).
+     */
     public function balances(Request $request)
     {
-        $v = $request->validate(['year' => ['required', 'integer', 'between:1900,2200']]);
-        $this->allow($request, self::LEAVE, [...$this->schema->menus(self::LEAVE)['open'], '/severance']);
-        // a reversal belongs to the kind of the row that it takes back
-        $taken = "COALESCE(o.kind, l.kind) = 'Taken'";
+        $v = $request->validate(['year' => ['required', 'integer', 'between:2000,2200'], 'employee_no' => ['nullable', 'string', 'max:30']]);
+        $this->allow($request, self::LEAVE, [...$this->schema->menus(self::LEAVE)['open'], '/severance', '/personal_data_center']);
+        $people = $this->scope->employees($this->user($request))
+            ->when($v['employee_no'] ?? null, fn ($q, $no) => $q->where('employees.employee_no', $no))
+            ->get(['employees.employee_no', 'employees.full_name'])->keyBy('employee_no');
+        if ($people->isEmpty()) {
+            return $this->ok([]);
+        }
+        [$status, $json] = $this->ess->call('POST', 'leave_balances', '', [], ['year' => (int) $v['year'], 'nik' => $people->keys()->map(fn ($n) => (string) $n)->all()]);
+        if ($status !== 200) {
+            throw new HrisStop(502, 'ESS_LEAVE', (string) ($json['message'] ?? 'ESS did not give the leave balances.'));
+        }
 
-        return $this->ok($this->paged($request, $this->db()->table('leave_entries as l')->leftJoin('leave_entries as o', 'o.id', '=', 'l.reversal_of_id')->join('employees as e', 'e.id', '=', 'l.employee_id')
-            ->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'))->where('l.entitlement_year', $v['year'])
-            ->groupBy('e.employee_no', 'e.full_name', 'l.leave_type_code')->orderBy('e.full_name')
-            ->selectRaw("e.employee_no, e.full_name, l.leave_type_code, SUM(IF($taken, 0, l.days)) entitled, -SUM(IF($taken, l.days, 0)) taken, SUM(l.days) balance, MAX(l.expires_on) expires_on")->get()));
+        return $this->ok(collect($json['data'] ?? [])->map(fn ($p) => [
+            'employee_no' => (string) $p['nik'], 'full_name' => (string) ($people[$p['nik']]->full_name ?? ''), 'leave_type_code' => LeaveService::ANNUAL,
+            'period_from' => $p['date'], 'expires_on' => $p['exp_date'], 'entitled' => (int) $p['amount'], 'used' => (int) $p['used'], 'pending' => (int) $p['pending'],
+            'taken' => (int) $p['used'] + (int) $p['pending'], 'borrowed' => (int) $p['borrowed'], 'balance' => (int) $p['balance'], 'remainder' => (int) $p['remainder'], 'expired' => (bool) $p['is_expired'],
+        ])->sortBy('full_name')->values()->all());
     }
 
-    /** Gives the entitlement of a year to active employees with enough service. Who already has that year is skipped. */
+    /**
+     * Annual Leave Posting = the Generate Leave Balance of the old HRIS app (the user, 11-12-2026): the leave periods of ESS
+     * (trn_plafon_cuti) of a year for the active employees, or for one, from the Leave Regulation of their company. It runs the
+     * same code as the yearly job cuti:generate, so the mobile app shows the new balance at once. A year never gets a period twice.
+     */
     public function generate(Request $request)
     {
         $v = $request->validate(['year' => ['required', 'integer', 'between:2000,2200'], 'employee_no' => ['nullable', 'string', 'max:30']]);
         $this->may($request, self::LEAVE, 'Add');
         $me = $this->user($request);
+        if ($v['year'] > (int) substr(HrisTime::today(), 0, 4)) {
+            throw ValidationException::withMessages(['year' => 'This year has not started yet.']);
+        }
+        $one = ($v['employee_no'] ?? '') !== '' ? (string) $v['employee_no'] : null;
+        if ($one !== null && ! $this->scope->employees($me)->where('employees.employee_no', $one)->exists()) {
+            throw ValidationException::withMessages(['employee_no' => 'This employee is not found.']);
+        }
+        if ($one !== null && ! BiodataModel::where('nik', $one)->exists()) {
+            throw ValidationException::withMessages(['employee_no' => 'This employee is not in ESS yet.']);
+        }
+        // created_by of trn_plafon_cuti points to mst_biodata: the NIK of the user, or nobody (as the yearly job)
+        $by = (string) ($me->employee_no ?? '');
+        $by = $by !== '' && BiodataModel::where('nik', $by)->exists() ? $by : null;
+        $out = app(ESSTransaksiController::class)->proses_generate_cuti((int) $v['year'], $by, $one);
+        if (! $out['berhasil']) {
+            throw new HrisStop(409, 'LEAVE_GENERATE', (string) $out['message']);
+        }
+        $r = $out['res'];
+        $n = ['added' => (int) $r['generated'], 'existing' => (int) $r['skipped_existing'], 'not_eligible' => count($r['skipped_invalid']),
+            'skipped' => array_values(array_map(fn ($x) => ['employee_no' => (string) $x['nik'], 'reason' => (string) $x['reason']], $r['skipped_invalid']))];
+        $this->atomic(fn () => $this->audit->add(['action' => 'Generate', 'route' => self::LEAVE, 'record' => 'Leave '.$v['year'].($one ? ' '.$one : ''),
+            'after' => ['added' => $n['added'], 'existing' => $n['existing'], 'not_eligible' => $n['not_eligible']]], $me));
 
-        return $this->ok($this->fresh(function () use ($v, $me) {
-            $rows = $this->scope->employees($me)->where('employment_status', 'Active')->when($v['employee_no'] ?? null, fn ($q, $x) => $q->where('employees.employee_no', $x))
-                ->orderBy('employees.id')->lockForUpdate()->get(['employees.id', 'employees.join_date']);
-            $have = $this->db()->table('leave_entries')->where('entitlement_year', $v['year'])->where('leave_type_code', LeaveService::ANNUAL)->whereIn('kind', ['Opening', 'Entitlement'])
-                ->whereIn('employee_id', $rows->pluck('id'))->pluck('employee_id')->flip();
-            $need = (int) $this->policies->value('lv', 'elig');
-            $days = (string) $this->policies->value('lv', 'days');
-            $n = ['added' => 0, 'existing' => 0, 'not_eligible' => 0];
-            foreach ($rows as $e) {
-                // full months of service on 31 December
-                $service = ((int) $v['year'] - (int) substr($e->join_date, 0, 4)) * 12 + 12 - (int) substr($e->join_date, 5, 2);
-                if (isset($have[$e->id])) {
-                    $n['existing']++;
-                } elseif ($service < max(0, $need)) {
-                    $n['not_eligible']++;
-                } else {
-                    $this->leave->add($me, $e->id, (int) $v['year'], 'Entitlement', $days);
-                    $n['added']++;
-                }
-            }
-            $this->audit->add(['action' => 'Generate', 'route' => self::LEAVE, 'record' => 'Leave '.$v['year'], 'after' => $n], $me);
-
-            return $n;
-        }));
+        return $this->ok($n);
     }
 
     public function taps(Request $request)

@@ -29,6 +29,11 @@ class MassLeaveController extends HrisController
         parent::__construct($sessions, $audit, $access);
     }
 
+    private function retired(): void
+    {
+        throw new HrisStop(410, 'MASS_LEAVE_ESS', 'Mass leave is set up in ESS now, so the mobile app sees it: use Mass Leave (Cuti Bersama).');
+    }
+
     public function index(Request $request)
     {
         $this->may($request);
@@ -40,14 +45,13 @@ class MassLeaveController extends HrisController
     public function check(Request $request)
     {
         $this->may($request, 'Add');
-        $v = $this->valid($request);
-
-        return $this->ok($this->db()->transaction(fn () => $this->rows($this->user($request), $v, false)));
+        $this->retired();
     }
 
     public function store(Request $request)
     {
         $this->may($request, 'Add');
+        $this->retired();
         $v = $this->valid($request) + $request->validate(['short' => ['required', 'in:Skip,Deduct']]);
         $me = $this->user($request);
 

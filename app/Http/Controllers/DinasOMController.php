@@ -526,12 +526,15 @@ class DinasOMController extends BaseController
         $provider_input = $request->only(['kode_operator', 'operator_text']);
         $arrival_at = $request->input('arrival_at');
         $flight_number = $request->input('flight_number');
-        $this->answer_refusal(function () use ($service, $trip, $row, $is_transport, $kode_operator, $kode_travel_agent, $travel_agent_text, $media_sent, $kode_dinas_media, $rooms, $provider_input, $tanggal_pesan, $flight_number) {
+        // The airport / station / port the requester left empty ("Any"): OM sets it when booking (QA 11-12-2026).
+        $location_input = $request->only(['origin_location', 'destination_location']);
+        $this->answer_refusal(function () use ($service, $trip, $row, $is_transport, $kode_operator, $kode_travel_agent, $travel_agent_text, $media_sent, $kode_dinas_media, $rooms, $provider_input, $tanggal_pesan, $flight_number, $location_input) {
             $service->refuse_unless_bookable($trip, $row);
             if ($row->booking_at || $row->canceled_at) {
                 throw DinasRefusal::key('round_already_booked');
             }
             if ($is_transport) {
+                $service->fill_booking_locations($row, $location_input);
                 (new DinasProviderService())->final_values($row, $provider_input);
                 $service->operator_for($row, $kode_operator);
                 $service->agent_pair($row, $kode_travel_agent, $travel_agent_text);
@@ -548,9 +551,16 @@ class DinasOMController extends BaseController
         $stored = $this->store_upload_list($files, $trip->id, TrnDinasFileModel::OWNER_ROUND, $is_transport ? 'booked_dinas_transport_file' : 'booked_dinas_hotel_file');
         $path = $stored[0]['path'];
 
-        $this->in_transaction(function () use ($class, $id, $service, $path, $stored, $nik, $is_transport, $arrival_at, $kode_operator, $kode_travel_agent, $travel_agent_text, $media_sent, $kode_dinas_media, $tanggal_pesan, $rooms, $prices, $provider_input, $flight_number) {
+        $this->in_transaction(function () use ($class, $id, $service, $path, $stored, $nik, $is_transport, $arrival_at, $kode_operator, $kode_travel_agent, $travel_agent_text, $media_sent, $kode_dinas_media, $tanggal_pesan, $rooms, $prices, $provider_input, $flight_number, $location_input) {
             [$row, $trip] = $this->find_row($class, $id, true);
             $service->refuse_unless_bookable($trip, $row);
+            if ($is_transport) {
+                $service->fill_booking_locations($row, $location_input);
+                if ($row->isDirty(['origin_location', 'destination_location'])) {
+                    $row->updated_by = $nik;
+                    $row->save();
+                }
+            }
             if ($prices !== null) {
                 (new DinasBookingRoundService())->quote_prices($row, $prices, $nik);
             }

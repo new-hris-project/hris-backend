@@ -7158,7 +7158,8 @@
    "title": "Training Plan",
    "menus": {
     "open": [
-     "/training_plan"
+     "/training_plan",
+     "/training_record"
     ],
     "edit": [
      "/training_plan"

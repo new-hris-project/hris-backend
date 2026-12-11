@@ -478,6 +478,52 @@ class DinasRuleService
         return in_array($location->kode_location_type, ['AIRPORT', 'STATION', 'PORT'], true) && $has_province($location_province) && $location_province === $city_province;
     }
 
+    // Rule E1 for one transport row whose type uses locations (airport / station / port). $om: Office Management books the ticket, so
+    // both locations are required; a location that is given must be of the type's kind and serve the leg's city.
+    private function location_refusal($row, $leg, $type, string $label, bool $om, Collection $locations, Collection $linked_cities, Collection $kota): ?DinasRefusal
+    {
+        if ($om && (($row->origin_location ?? '') === '' || ($row->destination_location ?? '') === '')) {
+            return DinasRefusal::key('value_origin_and_destination_location_are_required', ['arg1' => (rtrim($label))]);
+        }
+        foreach ([['origin_location', $leg->origin_city, true], ['destination_location', $leg->destination_city, false]] as [$column, $city, $is_origin]) {
+            if ($row->{$column} === null || $row->{$column} === '') {
+                continue;
+            }
+            $location = $locations[$row->{$column}] ?? null;
+            if (!$location) {
+                return DinasRefusal::key('lookup_not_found', ['arg1' => ($is_origin ? __('domain.origin_location_6aa031') : __('domain.destination_location_ff3b9d'))]);
+            }
+            if ($location->kode_location_type !== $type->kode_location_type) {
+                return DinasRefusal::key('value_locations_must_be_of_the_type_used_by_value', ['arg1' => (rtrim($label)), 'arg2' => ($type->nama)]);
+            }
+            if (! $this->serves_city($location, $linked_cities[$location->kode] ?? collect(), $city, $kota[$location->kode_kota]->kode_provinsi ?? null, $kota[$city]->kode_provinsi ?? null)) {
+                return DinasRefusal::key($is_origin ? 'valuevalue_is_not_in_the_origin_city_or_province_of_this_destination' : 'valuevalue_is_not_in_the_destination_city_or_province_of_this_destination', ['arg1' => ($label), 'arg2' => ($location->nama)]);
+            }
+        }
+
+        return null;
+    }
+
+    // Office Management books a transport row (QA 11-12-2026): a requester may leave the airport / station / port empty ("Any"), but
+    // every later OM edit of the trip runs check(om: true), which needs both. So Book asks for them and checks only this row here,
+    // other rows of the trip do not block it. null when the row's type uses no locations or both are set and valid.
+    public function booking_location_refusal(TrnDinasTransportModel $row): ?DinasRefusal
+    {
+        $type = $row->transport_type;
+        $leg = $row->leg;
+        if (!$type || !$type->kode_location_type || !$leg) {
+            return null;
+        }
+        $label = __('domain.destination_value_value_8d2938', ['arg1' => ($leg->seq), 'arg2' => ($type->nama)]);
+        $codes = collect([$row->origin_location, $row->destination_location])->filter()->unique()->values();
+        $locations = MstTransportLocationModel::whereIn('kode', $codes)->get()->keyBy('kode');
+        $linked_cities = MstTransportLocationCityModel::whereIn('kode_location', $codes)->get()
+            ->groupBy('kode_location')->map(fn(Collection $links): Collection => $links->pluck('kode_kota'));
+        $kota = $this->kota($locations->pluck('kode_kota')->merge([$leg->origin_city, $leg->destination_city])->filter()->unique()->values()->all());
+
+        return $this->location_refusal($row, $leg, $type, $label, true, $locations, $linked_cities, $kota);
+    }
+
     // Rules E1-E3.
     private function check_transports(TrnDinasNewModel $trip, bool $om = false, array $existing_dates = []): ?DinasRefusal
     {
@@ -524,23 +570,8 @@ class DinasRuleService
                     // empty or types it (origin_text / destination_text), and Office Management sets it when booking: required for OM ($om).
                     // A location that is given must be of the type's kind and serve the leg's city (rule E1).
                     // Office Management ($om) books the ticket, so it must set both locations.
-                    if ($om && (($row->origin_location ?? '') === '' || ($row->destination_location ?? '') === '')) {
-                        return DinasRefusal::key('value_origin_and_destination_location_are_required', ['arg1' => (rtrim($label))]);
-                    }
-                    foreach ([['origin_location', $leg->origin_city, true], ['destination_location', $leg->destination_city, false]] as [$column, $city, $is_origin]) {
-                        if ($row->{$column} === null || $row->{$column} === '') {
-                            continue;
-                        }
-                        $location = $locations[$row->{$column}] ?? null;
-                        if (!$location) {
-                            return DinasRefusal::key('lookup_not_found', ['arg1' => ($is_origin ? __('domain.origin_location_6aa031') : __('domain.destination_location_ff3b9d'))]);
-                        }
-                        if ($location->kode_location_type !== $type->kode_location_type) {
-                            return DinasRefusal::key('value_locations_must_be_of_the_type_used_by_value', ['arg1' => (rtrim($label)), 'arg2' => ($type->nama)]);
-                        }
-                        if (! $this->serves_city($location, $linked_cities[$location->kode] ?? collect(), $city, $kota[$location->kode_kota]->kode_provinsi ?? null, $kota[$city]->kode_provinsi ?? null)) {
-                            return DinasRefusal::key($is_origin ? 'valuevalue_is_not_in_the_origin_city_or_province_of_this_destination' : 'valuevalue_is_not_in_the_destination_city_or_province_of_this_destination', ['arg1' => ($label), 'arg2' => ($location->nama)]);
-                        }
+                    if ($refusal = $this->location_refusal($row, $leg, $type, $label, $om, $locations, $linked_cities, $kota)) {
+                        return $refusal;
                     }
                 } else {
                     if ($row->origin_location || $row->destination_location) {

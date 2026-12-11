@@ -72,10 +72,18 @@ class EssFaceCardTest extends HrisTestCase
             $db->table('employee_details')->insert(['employee_id' => $id['MID'], 'section' => $s, 'sequence' => $i + 1, 'name' => $n, 'is_active' => 1, 'data' => json_encode($d), 'created_at' => $now]);
         }
         foreach ([['/performance_appraisal', ['year' => 2023, 'rating' => 'B']], ['/performance_appraisal', ['year' => 2024, 'rating' => 'A']], ['/performance_appraisal', ['year' => 2022, 'rating' => 'C']],
-            ['/performance_appraisal', ['year' => 2021, 'rating' => 'D']], ['/pdr_result', ['year' => 2024, 'result' => 'Ready']],
+            ['/performance_appraisal', ['year' => 2021, 'rating' => 'D']],
             ['profile:jobh', ['efektif' => '2020-01-01', 'jab' => 'Helper', 'lvl' => 'B1', 'tipe' => 'CON']], ['profile:jobh', ['efektif' => '2022-01-01', 'jab' => 'Juru Mudi', 'lvl' => 'C1', 'tipe' => 'PMN']]] as $i => [$c, $d]) {
             $db->table('module_records')->insert(['collection' => $c, 'record_key' => 'R'.$i, 'employee_id' => $id['MID'], 'status' => 'Posted', 'data' => json_encode($d), 'created_at' => $now]);
         }
+        // the PDR is read from talent_development.trn_pdr (PdrRows, 11-12-2026), not from a HRIS module
+        $this->app->instance(\App\Services\Hris\PdrRows::class, new class extends \App\Services\Hris\PdrRows
+        {
+            public function of(array $niks): array
+            {
+                return in_array('MID', $niks, true) ? [['id' => 7, 'nik' => 'MID', 'year' => 2024, 'predikat' => 'Ready', 'saran' => '']] : [];
+            }
+        });
         $this->account('hr', $this->group('FC', 'Ordinary', ['/rpt_facecard' => []]), ['employee_no' => 'HR']);
         $this->account('other', $this->group('OT', 'Ordinary', ['/agama' => ['Edit']]), ['employee_no' => 'OUT']);
         $niks = fn (string $who) => array_column($this->card($who, 'part=employees')->assertOk()->json('data'), 'nik');

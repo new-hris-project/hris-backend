@@ -23,8 +23,12 @@ use App\Http\Controllers\PdcReportController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\HRTransaksiController;
 use App\Http\Controllers\IdpController;
+use App\Http\Controllers\TalentDevelopmentController;
+use App\Http\Controllers\PdrController;
 use App\Http\Controllers\ESSController;
 use App\Http\Controllers\ESSTransaksiController;
+use App\Http\Controllers\MassLeaveController;
+use App\Http\Controllers\ShiftController;
 use App\Http\Controllers\DinasOMCandidateController;
 use App\Http\Controllers\DinasOMController;
 use App\Http\Controllers\DinasOMCreateController;
@@ -370,7 +374,9 @@ Route::middleware([CorsAuth::class, CaptureUserAgent::class])->group(function ()
         Route::get('/ess_medical_template_template', [ESSController::class, 'ess_medical_template_template']);
         Route::get('/ess_medical_template_assignment', [ESSController::class, 'get_ess_medical_template_assignment']);
         Route::get('/ess_medical_template_match', [ESSController::class, 'get_ess_medical_template_match']);
-        Route::get('/ess_shift', [ESSController::class, 'get_ess_shift']);
+        // Shift Setting (shift + 7 days + locations), copied from api-hris 3abf04d2 (11-12-2026)
+        Route::get('/ess_shift', [ShiftController::class, 'index']);
+        Route::get('/ess_shift_assignment', [ShiftController::class, 'assignments']);
         Route::get('/ess_shift_detail', [ESSController::class, 'get_ess_shift_detail']);
         Route::get('/ess_dinas_trip_type', [ESSController::class, 'get_ess_dinas_trip_type']);
         Route::get('/ess_dinas_route_type', [ESSController::class, 'get_ess_dinas_route_type']);
@@ -418,8 +424,8 @@ Route::middleware([CorsAuth::class, CaptureUserAgent::class])->group(function ()
         Route::delete('/ess_medical_template_assignment', [ESSInputController::class, 'delete_ess_medical_template_assignment']);
         Route::post('/ess_medical_template_generate_assignment', [ESSInputController::class, 'generate_ess_medical_template_assignment']);
 
-        Route::post('/ess_shift', [ESSInputController::class, 'insert_ess_shift']);
-        Route::put('/ess_shift', [ESSInputController::class, 'update_ess_shift']);
+        Route::post('/ess_shift', [ShiftController::class, 'store']);
+        Route::put('/ess_shift', [ShiftController::class, 'update']);
         Route::delete('/ess_shift', [ESSInputController::class, 'delete_ess_shift']);
 
         Route::post('/ess_shift_detail', [ESSInputController::class, 'insert_ess_shift_detail']);
@@ -484,6 +490,15 @@ Route::middleware([CorsAuth::class, CaptureUserAgent::class])->group(function ()
         Route::get('/saldo_medical', [ESSTransaksiController::class, 'get_saldo_medical']);
         Route::get('/log_generate_medical', [ESSTransaksiController::class, 'get_log_generate_medical']);
         Route::post('/regenerate_medical', [ESSTransaksiController::class, 'regenerate_medical']);
+        // Mass Leave (cuti bersama) of ESS, copied from api-hris 908d53e4 (the user, 11-12-2026: HRIS uses the ESS mass leave the app reads)
+        Route::get('/ess_mass_leave', [MassLeaveController::class, 'index']);
+        Route::get('/ess_mass_leave_detail', [MassLeaveController::class, 'show']);
+        Route::get('/ess_mass_leave_option', [MassLeaveController::class, 'options']);
+        Route::get('/ess_mass_leave_employee', [MassLeaveController::class, 'employees']);
+        Route::post('/ess_mass_leave_check', [MassLeaveController::class, 'check']);
+        Route::post('/ess_mass_leave', [MassLeaveController::class, 'store']);
+        Route::put('/ess_mass_leave', [MassLeaveController::class, 'update']);
+        Route::delete('/ess_mass_leave', [MassLeaveController::class, 'destroy']);
         Route::get('/batas_plafon_cuti', [ESSTransaksiController::class, 'get_batas_plafon_cuti']);
         Route::post('/batas_plafon_cuti', [ESSTransaksiController::class, 'insert_batas_plafon_cuti']);
         Route::put('/batas_plafon_cuti', [ESSTransaksiController::class, 'update_batas_plafon_cuti']);
@@ -1078,9 +1093,22 @@ Route::middleware([CorsAuth::class, CaptureUserAgent::class])->group(function ()
         Route::get('/idp_report_expired', [IdpController::class, 'get_idp_report_expired']);
         Route::get('/idp_all', [IdpController::class, 'get_idp_all']);
 
-        Route::get('/talent_development', [IdpController::class, 'get_talent_development']);
-
         #### IDP ####
+
+        #### TALENT DEVELOPMENT (talent_development.trn_talent_development*, not the IDP) ####
+        Route::get('/talent_development', [TalentDevelopmentController::class, 'index']);
+        Route::get('/talent_development/{id}', [TalentDevelopmentController::class, 'show']);
+        Route::post('/talent_development', [TalentDevelopmentController::class, 'store']);
+        Route::put('/talent_development/{id}', [TalentDevelopmentController::class, 'update']);
+        Route::put('/cancel_talent_development/{id}', [TalentDevelopmentController::class, 'cancel']);
+        #### PEOPLE DEVELOPMENT REVIEW (talent_development.trn_pdr, trn_pdr_detail) ####
+        Route::get('/pdr_kompetensi', [PdrController::class, 'kompetensi']);
+        Route::get('/pdr', [PdrController::class, 'index']);
+        Route::get('/pdr/{id}', [PdrController::class, 'show']);
+        Route::post('/pdr', [PdrController::class, 'store']);
+        Route::put('/pdr/{id}', [PdrController::class, 'update']);
+        Route::delete('/pdr/{id}', [PdrController::class, 'destroy']);
+        #### TALENT DEVELOPMENT ####
 
         // New web-hris: one route file per screen group (routes/web-hris/<group>.php), access keys in config/access_routes/<group>.php
         foreach (glob(__DIR__ . '/web-hris/*.php') ?: [] as $file) {

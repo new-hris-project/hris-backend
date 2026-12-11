@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Hris;
 use App\Services\Hris\RecruitmentAccess;
 use App\Services\Hris\RecruitmentPortal;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The recruitment screens of HRIS reach the HR endpoints of the candidate portal only through here (the user, 05-12-2026):
@@ -134,6 +135,13 @@ class RecruitmentPortalController extends HrisController
                 $out[] = ['nik' => (string) $u->employee_no, 'nama' => $u->name];
             }
         }
+        // the name of the employee, as on the letter: the user name ("hrrec.uji") only when the employee is not in HRIS (QA B56)
+        $names = DB::connection('hris')->table('employees')->whereIn('employee_no', array_column($out, 'nik'))->pluck('full_name', 'employee_no');
+        foreach ($out as &$o) {
+            $o['nama'] = (string) ($names[$o['nik']] ?? '') !== '' ? (string) $names[$o['nik']] : $o['nama'];
+        }
+        unset($o);
+        usort($out, fn ($a, $b) => strcasecmp($a['nama'], $b['nama']));
 
         return $out;
     }

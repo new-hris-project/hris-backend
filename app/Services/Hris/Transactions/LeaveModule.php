@@ -2,11 +2,10 @@
 
 namespace App\Services\Hris\Transactions;
 
-use App\Services\Hris\HrisTime;
 use App\Services\Hris\LeaveService;
 use App\Services\Hris\Payroll\Rules;
 
-/** Leave and absence. Only annual leave uses the balance, when it is posted. */
+/** Leave and absence. Annual leave comes only from ESS (EssLeavePull), which already used the ESS balance. */
 class LeaveModule extends Module
 {
     /** true while HRIS takes leave approved in ESS: ESS already checked the notice and its own balance (the user, 04-12-2026) */
@@ -37,17 +36,9 @@ class LeaveModule extends Module
         if ($data['jenis'] !== LeaveService::ANNUAL || $out || self::$checked) {
             return $out;
         }
-        $notice = (int) $this->policies->value('lv', 'notice');
-        if ($id === null && $notice > 0 && Rules::days(HrisTime::today(), $data['mulai']) < $notice) {
-            $out['mulai'] = "Annual leave needs $notice day(s) notice (Leave Policy).";
-        }
-        $year = (int) substr($data['mulai'], 0, 4);
-        $b = app(LeaveService::class)->balance($employee->id, $year);
-        if (bccomp($b['entitled'], '0', 2) <= 0) {
-            $out['jenis'] = "Annual leave for $year has not been posted for this employee.";
-        } elseif (bccomp($data['jumlah'], $b['balance'], 2) > 0) {
-            $out['akhir'] = 'Exceeds the leave balance ('.(float) $b['balance'].' day(s) left).';
-        }
+        // the balance is that of ESS (the user, 11-12-2026): annual leave is asked with New Leave / Absence, which runs the ESS
+        // request (its balance, its notice, the leader's approval) and comes back here when approved
+        $out['jenis'] = 'Annual leave uses the balance in ESS: ask for it with New Leave / Absence.';
 
         return $out;
     }

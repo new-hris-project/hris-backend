@@ -10,6 +10,7 @@ use App\Services\Hris\ExitInterviewSetup;
 use App\Services\Hris\EmployeeScope;
 use App\Services\Hris\FieldRules;
 use App\Services\Hris\HrisTime;
+use App\Services\Hris\DevelopmentRecords;
 use App\Services\Hris\ModuleStore;
 use App\Services\Hris\PolicyService;
 use App\Services\Hris\SchemaService;
@@ -145,6 +146,7 @@ class ModuleController extends HrisController
             $data = $this->rules->check($m['fields'], $v['data']);
             $this->checkSetup($v['collection'], $data);
             $e = $m['employee'] ? $this->employee($me, (string) ($v['employee_no'] ?? '')) : null;
+            DevelopmentRecords::check($v['collection'], $data, fn (string $y) => $this->appraisalTaken($e?->id, $y, null), $this->planStatus(...));
             // a code of its own, or the number of the request: the same click never adds two records
             $key = ($data['kode'] ?? '') !== '' ? $data['kode'] : Str::lower($v['request_id']);
             $old = $this->store->query($v['collection'])->where('record_key', $key)->lockForUpdate()->first();
@@ -186,6 +188,7 @@ class ModuleController extends HrisController
             }
             $data = $this->rules->check($m['fields'], $v['data'], $old);
             $this->checkSetup($name, $data + $old);
+            DevelopmentRecords::check($name, $data + $old, fn (string $y) => $this->appraisalTaken($row->employee_id, $y, (int) $row->id), $this->planStatus(...));
             if (array_key_exists('kode', $data) && $data['kode'] !== ($old['kode'] ?? '')) {
                 throw new HrisStop(422, 'CODE', 'The code cannot be changed.');
             }
@@ -328,6 +331,14 @@ class ModuleController extends HrisController
         ThrSetup::check($data, fn (string $code) => isset($items[$code]));
     }
 
+    /** Another active appraisal result of the employee for the year. */
+    private function appraisalTaken(?int $employeeId, string $year, ?int $self): bool
+    {
+        return $employeeId !== null && $this->store->query(DevelopmentRecords::APPRAISAL)->where('employee_id', $employeeId)->where('status', 'Active')
+            ->when($self, fn ($q) => $q->where('id', '<>', $self))->lockForUpdate()->get()   // the fields of a record with an employee are sealed
+            ->contains(fn ($r) => (string) ($this->store->fields($r)['year'] ?? '') === $year);
+    }
+
     private function collectionOf(int $id): string
     {
         $name = $this->db()->table('module_records')->where('id', $id)->value('collection');
@@ -372,4 +383,11 @@ class ModuleController extends HrisController
     {
         $this->audit->add(['action' => $action, 'route' => $view['collection'], 'record' => '#'.$view['id'].($view['employee_no'] === null ? '' : ' '.$view['employee_no']), 'detail' => $detail], $me);
     }
+
+    /** The status of a training plan (Training History picks an approved or closed one), null when there is none. */
+    private function planStatus(int $id): ?string
+    {
+        return $this->store->query(DevelopmentRecords::PLAN)->where('id', $id)->value('status');
+    }
+
 }

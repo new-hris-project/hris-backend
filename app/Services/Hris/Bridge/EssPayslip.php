@@ -15,6 +15,8 @@ use Illuminate\Support\Facades\DB;
  *   are added (the old rows had no payment date, so all of them counted).
  * - A component code is shown once: lines with the same code are added together. The totals are those of the month itself.
  * - The bank account: the active account of HRIS, only its last 4 digits.
+ * - The position and department of the payslip itself (the posted result), by name (the user, 10-12-2026: the PDF of ESS
+ *   showed "-" because the old trn_riwayat_posisi is no longer filled by HRIS).
  */
 class EssPayslip
 {
@@ -64,7 +66,8 @@ class EssPayslip
 
         return ['periode' => $this->sync->cutoff($slip->period, $day), 'tanggal_posting' => $slip->posted_at ? substr((string) $slip->posted_at, 0, 10) : '',
             'rapel' => 0, 'total_income' => $totals['total_income'], 'total_deduction' => $totals['total_deduction'], 'total_thp' => $totals['total_thp'],
-            'income' => array_values($sides['income']), 'deduction' => array_values($sides['deduction']), 'bank' => $this->bank((int) $employee->id)];
+            'income' => array_values($sides['income']), 'deduction' => array_values($sides['deduction']), 'bank' => $this->bank((int) $employee->id),
+            'jabatan' => $this->master('/posisi', $slip->job_title_code), 'department' => $this->master('/department', $slip->department_code)];
     }
 
     private ?array $names = null;
@@ -78,6 +81,16 @@ class EssPayslip
         $this->names ??= DB::connection('hris')->table('master_records')->where('collection', '/komponen_gaji')->pluck('name', 'record_key')->all();
 
         return (string) ($this->names[$code] ?? $code);
+    }
+
+    /** the name of a master record (the code when it has no name), or null without a code */
+    private function master(string $collection, ?string $code): ?string
+    {
+        if ($code === null || $code === '') {
+            return null;
+        }
+
+        return (string) (DB::connection('hris')->table('master_records')->where('collection', $collection)->where('record_key', $code)->value('name') ?: $code);
     }
 
     /** "<bank> - <holder> ****1234" of the active account, or "-" */

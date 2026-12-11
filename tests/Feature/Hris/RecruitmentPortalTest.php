@@ -201,7 +201,7 @@ class RecruitmentPortalTest extends HrisTestCase
         $this->account('mgr', $this->group('MGR', 'Ordinary', ['/recruitment_process' => ['Approve', 'Post'], '/recruitment_employee_request' => ['Post']]), ['employee_no' => 'E001']);
         $this->signIn('mgr')->assertOk();
         $keys = $this->api('GET', 'auth/me')->assertOk()->json('data.rec_keys');
-        foreach (['recruitment_process.view', 'recruitment_process.view_all', 'recruitment_employee_request.view_all', 'recruitment_process.pass_step', 'recruitment_employee_request.post_vacancy'] as $k) {
+        foreach (['recruitment_process.view', 'recruitment_process.view_all', 'recruitment_employee_request.view_all', 'recruitment_job_vacancy.view_all', 'recruitment_candidate_personal_data_center.view_all', 'recruitment_process.pass_step', 'recruitment_employee_request.post_vacancy'] as $k) {
             $this->assertContains($k, $keys);
         }
         $this->assertNotContains('recruitment_process.create', $keys);

@@ -6,6 +6,7 @@ use App\Services\Hris\AccessService;
 use App\Services\Hris\EmployeeAccess;
 use App\Services\Hris\EmployeeScope;
 use App\Services\Hris\ModuleStore;
+use App\Services\Hris\PdrRows;
 use App\Services\Hris\PolicyService;
 use App\Services\Hris\SessionService;
 use Illuminate\Support\Facades\DB;
@@ -93,7 +94,7 @@ class EssFaceCard
             'education' => $this->education($people),
             'experience' => $this->experience($people),
             'pa' => $this->appraisal($people, '/performance_appraisal'),
-            'pdr' => $this->appraisal($people, '/pdr_result'),
+            'pdr' => $this->pdr($people),
         };
     }
 
@@ -213,7 +214,26 @@ class EssFaceCard
         return $out;
     }
 
-    /** PA (rating) or PDR (result) of the last years */
+    /** PDR of the last years, from talent_development.trn_pdr (PdrRows; the user, 11-12-2026) */
+    private function pdr(array $people): array
+    {
+        $ids = [];
+        foreach ($people as $p) {
+            $ids[(string) $p->employee_no] = true;
+        }
+        $years = max(1, (int) (app(PolicyService::class)->value('rpt', 'fc_pdr') ?: self::YEARS));
+        $out = [];
+        $count = [];
+        foreach (app(PdrRows::class)->of(array_keys($ids)) as $r) {
+            if (($count[$r['nik']] = ($count[$r['nik']] ?? 0) + 1) <= $years) {
+                $out[] = ['id' => (string) $r['id'], 'nik_staff' => $r['nik'], 'year' => (string) $r['year'], 'predikat' => $r['predikat']];
+            }
+        }
+
+        return $out;
+    }
+
+    /** PA (rating) of the last years */
     private function appraisal(array $people, string $collection): array
     {
         $store = app(ModuleStore::class);
@@ -224,12 +244,10 @@ class EssFaceCard
         $out = [];
         foreach ($by as $id => $rows) {
             usort($rows, fn ($a, $b) => (int) ($b['year'] ?? 0) <=> (int) ($a['year'] ?? 0));
-            $years = max(1, (int) (app(PolicyService::class)->value('rpt', $collection === '/pdr_result' ? 'fc_pdr' : 'fc_pa') ?: self::YEARS));
+            $years = max(1, (int) (app(PolicyService::class)->value('rpt', 'fc_pa') ?: self::YEARS));
             foreach (array_slice($rows, 0, $years) as $r) {
                 $nik = (string) $people[$id]->employee_no;
-                $out[] = $collection === '/pdr_result'
-                    ? ['id' => (string) $r['id'], 'nik_staff' => $nik, 'year' => (string) ($r['year'] ?? ''), 'predikat' => $r['result'] ?? null]
-                    : ['id' => (string) $r['id'], 'nik' => $nik, 'year' => (string) ($r['year'] ?? ''), 'performance' => $r['rating'] ?? null];
+                $out[] = ['id' => (string) $r['id'], 'nik' => $nik, 'year' => (string) ($r['year'] ?? ''), 'performance' => $r['rating'] ?? null];
             }
         }
 

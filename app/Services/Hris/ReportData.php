@@ -35,7 +35,7 @@ class ReportData
                 'religion' => $out['employees'] = $this->religion($rows),
                 'basic' => $out['basic'] = $this->basic($no),
                 'tax_numbers' => $out['tax_numbers'] = $this->taxNumbers(),
-                'appraisal' => [$out['lists']['/performance_appraisal'], $out['lists']['/pdr_result']] = [$this->people('/performance_appraisal', $no), $this->people('/pdr_result', $no)],
+                'appraisal' => [$out['lists']['/performance_appraisal'], $out['lists']['/pdr_result']] = [$this->people('/performance_appraisal', $no), $this->pdr($no)],
                 'details' => $out['families'] = $this->more($rows, (array) $out['families']),
             };
         }
@@ -132,6 +132,13 @@ class ReportData
     }
 
     /** Records of a module of employees, with the employee ID. */
+    /** PDR of talent_development.trn_pdr (PdrRows), in the shape of a list row of the Facecard: result = the predicate */
+    private function pdr(array $no): array
+    {
+        return array_map(fn ($r) => ['id' => $r['id'], 'nik' => $r['nik'], 'status' => 'Active', 'year' => $r['year'], 'result' => $r['predikat'], 'saran' => $r['saran']],
+            app(PdrRows::class)->of(array_values($no)));
+    }
+
     private function people(string $name, array $no): array
     {
         return array_values(array_map(fn ($r) => ['id' => $r->id, 'nik' => $no[$r->employee_id], 'status' => $r->status] + $r->fields,

@@ -27,6 +27,7 @@ class RecruitmentAccess
         'recruitment_employee_request.post_vacancy' => ['/recruitment_employee_request', 'Post'],
 
         'recruitment_job_vacancy.view' => ['/recruitment_job_vacancy', null],
+        'recruitment_job_vacancy.view_all' => [self::PROCESS, 'Approve'],
         'recruitment_job_vacancy.edit' => ['/recruitment_job_vacancy', 'Edit'],
         'recruitment_job_vacancy.export' => ['/recruitment_job_vacancy', 'Export'],
 
@@ -40,6 +41,7 @@ class RecruitmentAccess
         'recruitment_candidate_database.unblacklist' => ['/recruitment_candidate_database', 'Approve'],
 
         'recruitment_candidate_personal_data_center.view' => ['/recruitment_candidate_personal_data_center', null],
+        'recruitment_candidate_personal_data_center.view_all' => [self::PROCESS, 'Approve'],
         'recruitment_candidate_personal_data_center.edit' => ['/recruitment_candidate_personal_data_center', 'Edit'],
 
         'recruitment_process.view' => [self::PROCESS, null],

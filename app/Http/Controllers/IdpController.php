@@ -503,64 +503,6 @@ class IdpController extends BaseController
 
     //### IDP REPORT ####
 
-    //### TALENT DEVELOPMENT ####
-
-    // One row per active IDP: the staff, the IDP type as talent pool, and the average target achievement as performance.
-    public function get_talent_development(Request $request)
-    {
-        $input = $request->all();
-
-        $page = max((int) ($input['page'] ?? 1), 1);
-        $limit = max((int) ($input['limit'] ?? $this->defaultPerPagePagination), 1);
-        $text = $input['text'] ?? '';
-
-        $builder = $this->idp_builder();
-
-        if ($text !== '') {
-            $builder->where(function ($query) use ($text) {
-                $query->where('trn_idp.nik_staff', 'like', "%$text%")
-                    ->orWhereHas('staff', function ($query) use ($text) {
-                        $query->where('nama', 'like', "%$text%");
-                    });
-            });
-        }
-
-        $total_data = (clone $builder)->count();
-
-        $idp = $builder->withJobAtRegistration()
-            ->with(['idpTargets' => function ($query) {
-                $query->with(['developmentType', 'idpActuals']);
-            }])
-            ->orderBy('trn_idp.id')
-            ->forPage($page, $limit)
-            ->get();
-
-        $today = Carbon::now()->format('Y-m-d');
-
-        $res['total_page'] = (int) ceil($total_data / $limit);
-        $res['current_page'] = $page;
-        $res['data'] = $idp->map(function ($item) use ($today) {
-            $targets = $item->idpTargets;
-
-            return [
-                'id' => (string) $item->id,
-                'nik' => (string) $item->nik_staff,
-                'nama_lengkap' => (string) ($item->staff_job->nama ?? ''),
-                'posisi' => (string) ($item->staff_job->nama_jabatan ?? ''),
-                'talent_pool' => (string) $item->tipe_idp,
-                'potential' => '',
-                'performance' => $targets->isEmpty() ? 0 : round($targets->avg(fn ($target) => $this->target_nilai($target)), 2),
-                'program' => $targets->pluck('developmentType.nama')->filter()->unique()->implode(', '),
-                'status' => $item->tgl_selesai < $today ? 'Expired' : 'Active',
-            ];
-        });
-        $res['message'] = 'Talent development retrieved successfully';
-
-        return $this->jsonTrue($res);
-    }
-
-    //### TALENT DEVELOPMENT ####
-
     private function idp_builder()
     {
         return TrnIdpModel::whereNull('canceled_at')
@@ -712,6 +654,12 @@ class IdpController extends BaseController
         }
         if ($tgl_mulai > $tgl_selesai) {
             $res['message'] = 'Tgl mulai must be before tgl selesai!';
+
+            return $this->jsonFalse($res);
+        }
+        // the mentor reviews the mentee's progress in mobile ESS My Task: one person cannot be both (as Talent Development, QA 11-12-2026)
+        if ($nik_leader === $nik_staff) {
+            $res['message'] = 'The mentee and the mentor must be different employees.';
 
             return $this->jsonFalse($res);
         }

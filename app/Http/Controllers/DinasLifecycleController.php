@@ -95,6 +95,7 @@ class DinasLifecycleController extends DinasOMController
                 $row->tanggal_pesan = $order_date;
             }
             if ($row instanceof TrnDinasTransportModel) {
+                $booking->fill_booking_locations($row, $input);
                 if (array_key_exists('flight_number', $input)) {
                     $row->flight_number = $booking->flight_number_for($row, $input['flight_number']);
                 }

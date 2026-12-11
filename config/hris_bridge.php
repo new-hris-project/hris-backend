@@ -22,4 +22,7 @@ return [
     // X-Service-Key, also from an email link or a cron where nobody is logged in. Same value as HRIS_ESS_SERVICE_KEY of
     // api-employee-self-service. Empty = refused (the user, 10-12-2026)
     'service_key' => env('HRIS_ESS_SERVICE_KEY', ''),
+    // the other way: HRIS asks ESS on behalf of an employee (Leave Administration > Request Leave, routes hris/* of
+    // api-employee-self-service) with the same secret. The base of its API, e.g. http://127.0.0.1:8201/api (the user, 10-12-2026)
+    'ess_api_url' => env('HRIS_ESS_API_URL', ''),
 ];
