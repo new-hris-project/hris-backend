@@ -1,0 +1,294 @@
+# CLAUDE.md: full-api (branch `full-api`)
+
+Dibaca oleh AI kedua tim (tim HRIS dan tim Evan). Diperbarui di **setiap langkah**.
+Aturan commit dan changelog tetap di `AGENTS.md`.
+
+Terakhir diperbarui: 11-12-2026 (langkah 0, 1, 2 selesai; langkah 3 bagian utama selesai).
+
+---
+
+## 1. Ringkasan dan aturan
+
+- **full-api:** aplikasi lain (login, ESS, portal, psikotes, web-career) membaca data HRIS lewat **API HRIS**. LegacySync dihapus; `hr_master_2026`, `hr_transaksi_2026` dan `payroll_2026` tidak dipakai lagi dan menjadi arsip.
+- **Satu pemilik per database.** Hanya pemiliknya yang membaca dan menulis tabelnya langsung.
+- **UI/UX tidak berubah.** Folder `hris-web-frontend/prototype/` tidak diubah kecuali disetujui Evan. Bentuk respons API sama dengan `main`.
+- **`main` = arsip/patokan.** Tidak ada commit ke `main`, tidak ada force-push, tidak ada merge ke `main` tanpa persetujuan kedua tim.
+- **Rahasia:** hanya **nama** variabel `.env` yang ditulis. Tidak ada password, key, atau data karyawan asli di repo.
+- **Data tidak boleh hilang.** Data yang tidak bisa dipindah dilaporkan, tidak dibuang.
+- **Nama:** branch, folder dan proyek `full-api`; database berakhiran `_api`; port aplikasi 3388, MariaDB 3308. Nama, port dan file yang kita buat tidak memakai angka empat.
+- **Pemisahan lokasi:** "3300" (UAT berjalan, `main`, MariaDB 3307) dan "3388" (full-api, MariaDB 3308) ada di drive yang berbeda. Tidak ada file di satu sisi yang merujuk path drive sisi lain. Perbaikan UAT masuk ke `full-api` hanya lewat merge `main` dari GitHub, tidak dengan menyalin file. Scan path drive sebelum setiap commit.
+- **Siap PostgreSQL** (keputusan 11-12, lihat bagian 8): kode baru tidak memakai join lintas database, SQL khusus MySQL (`GROUP_CONCAT`, `IFNULL`, `DATE_FORMAT`, `FIND_IN_SET`, `ON DUPLICATE KEY`, backtick di SQL mentah), maupun tanggal `0000-00-00`. Perbandingan huruf besar/kecil ditulis jelas di kode.
+
+### Pembagian tim
+
+| | Tim HRIS | Tim Evan |
+|---|---|---|
+| Modul HRIS | Core HR, Payroll, System, struktur organisasi (SO) | Time & Benefits (Leave, Time, Medical, Business Trip), Talent (Recruitment, Development) |
+| Aplikasi | API HRIS (`hris-backend`) | api-users-new, api-ess, portal, psikotes, web-career, mobile ESS |
+| Database | **semua** perubahan struktur dan pemindahan data | menyesuaikan aplikasinya ke database baru dan ke API |
+
+Kode tim Evan di repo ini **tidak diubah tim HRIS**: `BusinessTrip*`, `Medical*`, `Dinas*`, `ESS*`/`ESSInput*`, `Idp*`, `TalentDevelopment*`, `Development*`, `LeaveRequest*`, `TimeEss*`, `Recruitment*`, `EssOnBehalf`, `LegacyModule*`. Dampaknya dicatat di bagian 9.
+
+---
+
+## 2. Peta database
+
+### 2.1 Database lama → baru
+
+| Lama | Baru | Pemilik |
+|---|---|---|
+| `hris_full` (3300) | `hris_api` | HRIS |
+| `ess_master` | `ess_master_api` | ESS (Evan) |
+| `ess_transaction` | `ess_transaction_api` (+ `notification`, `notification_recipient`, `notification_target`, `approval_email_token` dari `hr_master_2026`) | ESS (Evan) |
+| `hr_access` | `hr_access_api` (+ `users`, `personal_access_token`, `personal_access_token_details` dari `hr_master_2026`) | api-users-new (Evan) |
+| `talent_recruitment` | `talent_recruitment_api` (tanpa `mst_talent_request_rule`) | portal (Evan) |
+| `talent_development` | `talent_development_api` (tanpa sisa informance) | ESS (Evan) |
+| `psikotes` | `psikotes_api` | psikotes (Evan) |
+| `hr_master_2026`, `hr_transaksi_2026`, `payroll_2026` | tidak dibuat ulang; arsip | |
+| `talent_acquisition`, `corpu` | tidak dipakai | |
+
+Semua database `_api` diambil dari **saat snapshot yang sama**.
+
+### 2.2 Per tabel (langkah 2, 11-12-2026)
+
+| Database baru | Tabel | Dari |
+|---|---:|---|
+| `hris_api` | 56 (48 + 8) | semua tabel `hris_full` lewat migration Laravel (kolom sama persis: 684 kolom, dicek per tipe, null dan collation), ditambah struktur organisasi: `mst_struktur_organisasi`, `mst_struktur_organisasi_detail` (dari `hr_master_2026`), `trn_struktur_organisasi`, `trn_struktur_organisasi_coordinated`, `trn_so_change_request`, `trn_so_change_request_approval`, `trn_so_change_request_so_detail`, `trn_so_change_request_trn_people` (dari `hr_transaksi_2026`). Nama tabel dan kolom SO tetap seperti lama supaya id dan kode lama tetap cocok. |
+| `ess_master_api` | 40 | semua `ess_master` |
+| `ess_transaction_api` | 51 | semua `ess_transaction` + `notification`, `notification_recipient`, `notification_target`, `approval_email_token` |
+| `hr_access_api` | 17 | semua `hr_access` + `users`, `personal_access_token`, `personal_access_token_details` |
+| `talent_recruitment_api` | 80 | semua `talent_recruitment` kecuali `mst_talent_request_rule` (diganti master `ptk-rules`) |
+| `talent_development_api` | 19 | tanpa sisa informance: `roles_00_*`, `trn_inspection_*`, `trn_knowledge_*`, `trn_memo_*`, `trn_notes_*` (tetap di arsip) |
+| `psikotes_api` | 13 | semua `psikotes` |
+
+Master kecil dari `hr_master_2026` (`mst_kop_surat`, `mst_tipe_ptkp`, `mst_terminasi`, dan lain-lain) tidak menjadi tabel: isinya dipindah ke koleksi `master_records` di langkah 3.
+
+Semua database `_api`: InnoDB, `utf8mb4`. Collation `utf8mb4_general_ci`, kecuali kolom yang tadinya `*_bin` tetap biner (`utf8mb4_bin`, 17 kolom). Kolom `latin1`/`utf8mb3` (ess_master 2 tabel, talent_recruitment 2, psikotes 1, talent_development 7) ikut menjadi `utf8mb4`. `hris_api` tetap `utf8mb4_unicode_ci` seperti `hris_full`.
+
+Function: `ess_master_api.generate_nik2`, `ess_transaction_api.generate_id_dinas_new`, `generate_id_medical`, dengan `DEFINER=CURRENT_USER`. Sudah dites: hasilnya sama dengan aslinya (`DNS/2026/12/00001`, `2026/12/RJ/000001`).
+
+### 2.3 Foreign key yang dibuang
+
+Aturan: FK dipertahankan **hanya** kalau tabel tujuannya ada di database `_api` yang sama. Semua FK lintas database dibuang, termasuk `ess_transaction` → `ess_master` (32 FK; pemilik sama, tetapi FK lintas database tidak bisa dibawa ke PostgreSQL). Kolomnya tetap; aplikasi pemilik mengecek nilainya (ke API HRIS untuk NIK dan kode master).
+
+| Database | FK dipertahankan | FK dibuang |
+|---|---:|---:|
+| ess_master_api | 17 | 68 |
+| ess_transaction_api | 39 | 172 |
+| hr_access_api | 12 | 7 |
+| talent_recruitment_api | 83 | 153 |
+| talent_development_api | 15 | 43 |
+| psikotes_api | 13 | 0 |
+| hris_api (tabel SO) | 9 | 21 (ke `mst_biodata`, `mst_grup_tingkat_jabatan`, `trn_posisi`) |
+
+Daftar lengkap (database, tabel, constraint, kolom, tujuan lama): `database/full-api/fk-dropped.tsv`. FK dari `talent_recruitment` ke `mst_struktur_organisasi_detail` (2) juga dibuang: portal memakai `GET /org/slots`.
+
+### 2.4 Variabel `.env`
+
+`hris-backend` (nama saja):
+- `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`: `hris_api`
+- `HRIS_DB_HOST`, `HRIS_DB_PORT`, `HRIS_DB_DATABASE`, `HRIS_DB_USERNAME`, `HRIS_DB_PASSWORD`: `hris_api`, akun aplikasi
+- `HRIS_OWNER_USERNAME`, `HRIS_OWNER_PASSWORD`: akun pemilik, hanya untuk `hris:migrate`
+- `HRIS_USERS_DB_*`: pindah dari `hr_master_2026` ke `hr_access_api` (langkah 4)
+- `DB_ESS_MASTER_DATABASE`, `DB_ESS_TRN_DATABASE`, `HRIS_ESS_CONNECTION`, `HRIS_ESS_MASTER_CONNECTION`: hilang setelah HRIS memakai API ESS
+- `DB_HR_MASTER_DATABASE`, `DB_HR_TRANSAKSI_DATABASE`, `DB_PAYROLL_DATABASE`, `HRIS_LEGACY*`: hilang bersama LegacySync
+- `APP_KEY`, `HRIS_DATA_KEY`, `HRIS_SALARY_KEY`, `HRIS_HASH_KEY`, `HRIS_AUDIT_KEY`: **harus sama dengan 3300** sebelum data dipindah (langkah 3), supaya data terenkripsi tetap terbaca. Di 3388 sekarang masih kunci baru (database masih kosong).
+
+Aplikasi tim Evan: nama variabel database tiap aplikasi diisi tim Evan (api-users-new → `hr_access_api`, api-ess → `ess_master_api`/`ess_transaction_api`, portal → `talent_recruitment_api`, psikotes → `psikotes_api`).
+
+---
+
+## 3. Backup (langkah 1)
+
+| Hal | Isi |
+|---|---|
+| Lokasi | `hris-tools\backup-before-full-api-20261211` di folder kerja 3300 (di luar repo) |
+| Tanggal | 11-12-2026, sekitar 16:30 |
+| Sumber | MariaDB 3300 (127.0.0.1:3307) |
+| Isi | 13 dump `*.sql.gz`: `hris_full`, `hris_local`, `ess_master`, `ess_transaction`, `hr_access`, `hr_master_2026`, `hr_transaksi_2026`, `payroll_2026`, `psikotes`, `talent_acquisition`, `talent_development`, `talent_recruitment`, `bsc`; folder `code/` berisi git bundle dan salinan folder kerja setiap aplikasi; `README.md`; `SHA256SUMS` (36 file, dicek `sha256sum -c`: semua OK) |
+| Perintah dump | Dump lokal: `mariadb-dump --databases <db>` dengan routine dan trigger, lalu `gzip` (setiap file berisi `CREATE DATABASE`, `USE` dan baris "Dump completed"). Untuk production dipakai: `mariadb-dump --single-transaction --routines --triggers --events --hex-blob --default-character-set=utf8mb4 --databases <db> \| gzip` |
+| `corpu` | tidak ada di server lokal, jadi tidak ada dump-nya |
+
+### 3.1 Uji restore (11-12-2026)
+
+Script: `full-api\tools\restore-check.sh <folder_backup> <cnf_sumber> <port_sumber>`.
+Setiap dump di-restore ke database sementara `restoretest_<db>` di MariaDB **3308** (MariaDB 10.11.20, sama dengan sumber), lalu dibandingkan dengan database aslinya di 3307 (hanya dibaca). Yang dibandingkan: jumlah tabel, view, jumlah baris **per tabel** (`COUNT(*)`), function/procedure, trigger, dan event. Database sementara dihapus sesudahnya.
+
+| Database | Tabel | Baris | Routine | Trigger | Selisih | Waktu |
+|---|---:|---:|---:|---:|---|---:|
+| bsc | 1 | 0 | 0 | 0 | 0 | 6 s |
+| ess_master | 40 | 42.308 | 1 | 0 | 0 | 9 s |
+| ess_transaction | 47 | 54 | 2 | 0 | 0 | 7 s |
+| hr_access | 14 | 2.164 | 0 | 0 | 0 | 6 s |
+| hr_master_2026 | 50 | 4.256 | 0 | 0 | 0 | 6 s |
+| hr_transaksi_2026 | 42 | 3.270 | 0 | 0 | 0 | 6 s |
+| hris_full | 48 | 1.015.094 | 0 | 0 | 0 | 68 s |
+| hris_local | 42 | 123.573 | 0 | 0 | 0 | 16 s |
+| payroll_2026 | 89 | 30.647 | 0 | 0 | 0 | 11 s |
+| psikotes | 13 | 7.204 | 0 | 0 | 0 | 8 s |
+| talent_acquisition | 1 | 0 | 0 | 0 | 0 | 6 s |
+| talent_development | 31 | 27 | 0 | 0 | 0 | 6 s |
+| talent_recruitment | 81 | 904 | 0 | 0 | 0 | 9 s |
+
+Hasil: **13 dari 13 cocok**, tanpa error restore. Tidak ada view dan event. Function yang ada: `ess_master.generate_nik2`, `ess_transaction.generate_id_dinas_new` dan `generate_id_medical`.
+
+Catatan untuk langkah 2: function `ess_master` dan `ess_transaction` memakai `DEFINER` user tertentu (`Administrator`@`%`, `root`@`127.0.0.1`). Di database `_api` harus menjadi `SQL SECURITY INVOKER` / `DEFINER=CURRENT_USER`.
+
+### 3.2 Cara restore
+
+```
+gzip -dc <db>.sql.gz | mariadb --defaults-extra-file=<cnf> -h127.0.0.1 -P<port>
+```
+
+Dump memuat `CREATE DATABASE` dan `USE` dengan nama aslinya. Untuk restore ke nama lain, ganti nama di kedua baris itu (lihat `restore-check.sh`).
+
+---
+
+## 4. Lingkungan 3388 dan cara membangun ulang
+
+| Bagian | Isi |
+|---|---|
+| Folder | `full-api\` berisi `hris-backend`, `hris-web-frontend` (clone sendiri dari org `new-hris-project`, branch `full-api`), dan `tools\` |
+| `tools\` | salinan PHP 8.3 dan MariaDB 10.11.20; `my.ini` (port 3308, hanya 127.0.0.1, utf8mb4); `data\` (data dir); `logs\`; `secret\root.cnf` (tidak pernah dibaca atau di-commit; hanya `--defaults-extra-file`); `start-db.ps1`; `restore-check.sh` |
+| Menyalakan DB | `tools\start-db.ps1` |
+| Port | aplikasi 3388, MariaDB 3308 |
+
+### 4.1 Membuat struktur (langkah 2)
+
+Semua file di `database/full-api/` dan `database/migrations/hris/`.
+
+1. Database lain (urutan menurut nomor file `10-…` sampai `70-…`; nomor hanya urutan):
+   ```
+   database/full-api/build-structure.ps1 -Client <mariadb.exe> -Cnf <defaults-extra-file> -Port 3308 -HrisDatabase hris_api [-Recreate]
+   ```
+   Tanpa `-Recreate`, database yang sudah ada menghentikan proses. Nama database lama ditolak. Lama proses: sekitar 15 detik.
+2. `hris_api`: buat akun pemilik dan akun aplikasi (nama di `.env`), lalu `php artisan hris:migrate`. Migration juga memberi hak akun aplikasi (audit hanya tambah dan baca). Lama proses: beberapa detik.
+3. Script SQL dibuat dari struktur database lama oleh `database/full-api/generate-structure.php <mariadb-dump> <cnf> <port>` (hanya struktur, tanpa baris). Script hasilnya ikut di-commit; generator dijalankan lagi hanya bila struktur lama berubah.
+
+### 4.2 Memindahkan data (langkah 3)
+
+```
+database/full-api/move-data.ps1 -Client <mariadb.exe> -Cnf <cnf> -Port 3308 [-SourcePrefix src_] [-HrisSource hris_full]
+php database/full-api/check-sensitive.php 200
+database/full-api/check-orphans.ps1 -Client <mariadb.exe> -Cnf <cnf> -Port 3308
+```
+
+- Sumber: `<SourcePrefix><nama lama>`.
+  - **Lokal:** dump satu backup di-restore berdampingan sebagai `src_*` (`full-api\tools\stage-backup.sh <folder_backup> <db...>`). Semua database `_api` berasal dari **saat snapshot yang sama**, yaitu backup 11-12-2026 sekitar 16:30.
+  - **Production:** `-SourcePrefix ''`, yang membaca database lama di server yang sama. Database lama hanya dibaca.
+- Bisa diulang dari nol: `build-structure.ps1 -Recreate` + `hris:migrate`, lalu `move-data.ps1`. Tabel tujuan yang sudah berisi menghentikan proses, kecuali baris awal yang ditulis `hris:migrate` di `hris_api` (`settings`): baris itu diganti dengan baris lama.
+- Id dan `AUTO_INCREMENT` sama dengan aslinya. Tabel `migrations` `hris_api` milik build sendiri; tabel `migrations` database lain ikut disalin.
+- Akun dan token login (`users`, `personal_access_token*`) dipindah utuh, termasuk hash password, sehingga karyawan tidak perlu login ulang.
+- Lama proses: sekitar 8 menit, termasuk checksum. Restore `src_*` sekitar 1 menit.
+
+---
+
+## 5. Hasil verifikasi data (langkah 3, 11-12-2026)
+
+| Cek | Hasil |
+|---|---|
+| Jumlah baris per tabel, lama → baru | **sama di semua tabel**: 275 tabel, 1.069.119 baris (laporan per tabel: `move-data-report.tsv`, di luar repo) |
+| Checksum isi per tabel (CRC32 semua kolom, teks dibandingkan sebagai utf8mb4, biner sebagai hex) | **sama di semua tabel** |
+| Data terenkripsi dibuka dengan kunci `.env` 3388 (`check-sensitive.php`, 200 baris acak per cek) | NPWP (data key) 200/200, gaji pokok (salary key) 200/200 terbuka. Nilai tidak ditampilkan. |
+| Function penomoran di `ess_transaction_api` | jalan, hasil sama dengan database lama |
+| Rujukan yatim: NIK di database `_api` yang tidak ada di `hris_api.employees` (`check-orphans.ps1`, dari FK ke `mst_biodata` yang dibuang) | 6 kolom, 23 baris, semuanya `created_by`/`updated_by` di master rekrutmen dan `mst_activity`. Tidak dihapus; tim Evan memutuskan. |
+
+Perbedaan yang disengaja: `hris_api.settings` memakai 2 baris lama (bukan baris awal `hris:migrate`); tabel `migrations` `hris_api` berisi migration build sendiri (27 baris).
+
+Belum dikerjakan di langkah 3 (lanjutan):
+- master kecil `hr_master_2026` → koleksi `master_records`;
+- slip 2018–2025 dari `payroll_2026` → payroll HRIS (hanya baca);
+- tempat untuk kolom yang hanya ada di tabel salinan (bagian 12).
+
+---
+
+## 6. Logika dan proses per modul
+
+_Diisi di langkah 4_ (Core HR, Payroll, System, SO: alur, file dan fungsi utama, sumber data sebelum dan sesudah).
+
+---
+
+## 7. Kontrak API
+
+- Kontrak: `docs/KONTRAK-API-FULL-API.md` (draf, menunggu persetujuan kedua tim).
+- Endpoint lama yang sumbernya diganti (respons tetap): _diisi di langkah 4_ (lookup karyawan, kota, provinsi, perusahaan, lokasi di `HrMasterController` / `HRTransaksiController`).
+
+---
+
+## 8. Keputusan
+
+| Tanggal | Siapa | Keputusan |
+|---|---|---|
+| 11-12-2026 | user + Evan | Pindah ke full-api (API penuh). LegacySync tetap mati; data tidak dihapus lalu diisi ulang. |
+| 11-12-2026 | user | Nama: `full-api`, akhiran `_api`, port 3388/3308. Dibangun terpisah dari 3300. |
+| 11-12-2026 | user + Evan | `hris_api` dari 3300 (`hris_full`); semua database `_api` dari saat snapshot yang sama. |
+| 11-12-2026 | user + Evan | **Cuti, absensi, medical:** ESS sumber pengajuan dan approval. Pada cut-off HRIS mengambil hasil final lewat API ESS dan menyimpannya; setelah payroll diproses, data terkunci. Koreksi masuk periode berikutnya. |
+| 11-12-2026 | user + Evan | **`talent_development`:** ESS satu-satunya penulis. Layar IDP/Talent Development tetap di HRIS, lewat API ESS (pekerjaan tim Evan). |
+| 11-12-2026 | tim HRIS | **Master kecil** dari `hr_master_2026` menjadi koleksi `master_records`. |
+| 11-12-2026 | user + Evan | **`payroll_2026`** diarsip. Slip 2018–2025 diimpor ke HRIS (hanya baca), bentuk respons slip tetap. |
+| 11-12-2026 | user + Evan | Satu service key per aplikasi. Slip untuk ESS tetap memakai token karyawan. Batas per key; per NIK untuk endpoint satu karyawan. |
+| 11-12-2026 | user | Lembur: salary item I51 "Lembur" (Editable) lewat Other Income & Deduction; tidak ada layar baru. |
+| 11-12-2026 | user | Dinas tidak dibayar lewat payroll; HRIS mencatatnya (termasuk biaya tiket/hotel) untuk analisa Office Management. |
+| 11-12-2026 | user | Login berakhir pukul 00:00 sehari setelah tanggal resign (resign 31-12 → tidak bisa akses 01-01). |
+| 11-12-2026 | user | `CLAUDE.md` dan `docs/` boleh di-push: tanpa rahasia, tanpa data asli. |
+| 11-12-2026 | user | **PostgreSQL** masuk proyek full-api sebagai **langkah terakhir sebelum go-live** (tidak ada fase 2). full-api dibangun dan dibandingkan dengan 3300 di MariaDB dulu, lalu semua database `_api` pindah ke PostgreSQL dan dibandingkan lagi. Kode baru wajib siap PostgreSQL (bagian 1). |
+| terbuka | Evan | `employee.created`: apakah api-users-new membuat akun otomatis? |
+
+### 8.1 Persiapan PostgreSQL (dicatat 11-12-2026)
+
+Risiko utama (dari Evan dan tim HRIS): join lintas database (hilang dengan full-api), fungsi khusus MySQL, perbandingan huruf besar/kecil (`utf8mb4_general_ci`), stored function penomoran (`generate_id_dinas_new`, `generate_id_medical`, `generate_nik2`), tanggal nol, pembulatan payroll/PPh 21, dan tes ulang semua aplikasi.
+
+Hitungan awal SQL mentah (11-12-2026, perkiraan dengan grep):
+
+| Repo | File dengan SQL mentah | Bagian khusus MySQL |
+|---|---:|---:|
+| hris-backend | 55 | ±117 |
+| api-employee-self-service | 42 | ±23 |
+| api-hris-new | 62 | ±18 |
+| api-portal-recruitment | 116 | ±83 |
+| api-users-new / recruitment-login / psikotes | 9 / 3 / 1 | ±1 / 1 / 1 |
+
+---
+
+## 9. Dampak ke tim Evan
+
+- Time Management (commit HRIS 11-12: `TimeManagementController`, `Services/Hris/TimeManagement/*`, tabel `daily_*`) membaca `ess_transaction.trn_shift` langsung. Di full-api harus lewat `GET /shift-assignments` dari API ESS.
+- Semua FK lintas database di database tim Evan dibuang (bagian 2.3), termasuk `ess_transaction` → `ess_master`. Aplikasi harus mengecek NIK dan kode sendiri saat menyimpan.
+- `ess_master_api.generate_nik2` membaca `mst_biodata`, yang tidak ada di `ess_master`. Function ini sudah tidak bisa jalan di database lama juga. Perlu dicek apakah masih dipakai.
+- `generate_id_medical` menolak kode lebih dari 2 huruf (`v_prefix varchar(12)`, hasil `varchar(17)`): `MED` gagal, `RJ` jalan. Sama dengan database lama; tidak diubah tim HRIS.
+- Akun dan token login (`users`, `personal_access_token*`) sekarang ada di `hr_access_api`.
+- Notifikasi (`notification*`, `approval_email_token`) sekarang ada di `ess_transaction_api`.
+- _Ditambah setiap ada perubahan yang menyentuh modul tim Evan._
+
+---
+
+## 10. Runbook production
+
+1. Backup semua database (perintah di bagian 3), `SHA256SUMS`, uji restore.
+2. Hentikan penulisan (maintenance) di semua aplikasi.
+3. Buat struktur database `_api`.
+4. Pindahkan data.
+5. Verifikasi: jumlah baris, checksum, rujukan yatim, function/trigger.
+6. Ganti `.env` semua aplikasi ke database `_api` dan key per aplikasi.
+7. Uji asap: login, slip, ESS, portal, payroll.
+8. Gagal → arahkan `.env` kembali ke database lama (tidak diubah sama sekali).
+
+_Detail perintah dilengkapi di langkah 2–4._
+
+---
+
+## 11. Test
+
+_Diisi di langkah 3–4_ (perintah, hasil, test yang sudah gagal di `main`). Test backend memakai database uji sendiri di 3308, tidak memakai database 3300.
+
+---
+
+## 12. Sisa pekerjaan dan risiko
+
+- Langkah 2 selesai 11-12-2026. Sisa: `hris_test` dengan struktur yang sama (dikerjakan bersama test di langkah 4).
+- Langkah 3 bagian utama selesai 11-12-2026 (bagian 5). Kunci `.env` 3388 sudah sama dengan 3300 (dipasang user, tidak dibaca AI). Sisa: `master_records`, slip 2018–2025, kolom salinan.
+- Kolom tabel salinan yang tidak diisi LegacySync, jadi belum jelas tempatnya di `hris_api` (dicek di langkah 3, sebelum tabel salinan dihapus): `mst_biodata.nomor_npwp`, `alamat_npwp`; `trn_keluarga.tanggal_nikah`, `nik_karyawan`, `student_until`; `trn_pendidikan.nama_fakultas`; `trn_kartu_tanda_pengenal.file_path`. Kolom `created_by`/`updated_by` tidak dipindah.
+- `mst_struktur_organisasi_detail.id_trn_posisi` menyimpan id `hr_transaksi_2026.trn_posisi`. Di langkah 3, id ini dicocokkan dengan master posisi HRIS.
+- Kontrak API menunggu persetujuan Evan dan inventaris field per aplikasi.
+- `employee.created` belum dijawab Evan.
+- Risiko: selisih diam-diam saat pindah ke PostgreSQL (bagian 8.1); `nomor_npwp` dan kolom lain yang hanya ada di tabel salinan harus mendapat tempat di `hris_api` dulu.
