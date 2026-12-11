@@ -155,7 +155,25 @@ class HrisUatDataFix extends Command
             }
             $out[] = 'Family relation words: '.array_sum($rel).' changed ('.json_encode($rel).')';
 
-            if (! $dry && ($types || $fixed || $locs || $set || $rel)) {
+            // 6. PTK Rule: the Lowest Requester Group MGR of the old HRIS is group E (job levels E1-E4; the user, 12-12-2026)
+            $ptk = 0;
+            if ($db->table('master_records')->where('collection', '/jl_group')->where('record_key', 'E')->where('status', 'Active')->exists()) {
+                foreach ($db->table('master_records')->where('collection', '/ptk_rule')->where('status', '!=', 'Deleted')->lockForUpdate()->get() as $r) {
+                    $data = json_decode((string) $r->data, true) ?: [];
+                    if (($data['lowest_requester_group'] ?? '') !== 'MGR') {
+                        continue;
+                    }
+                    $ptk++;
+                    if (! $dry) {
+                        $data['lowest_requester_group'] = 'E';
+                        $db->table('master_records')->where('id', $r->id)->update(['data' => json_encode((object) $data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                            'version' => $r->version + 1, 'updated_at' => HrisTime::now()]);
+                    }
+                }
+            }
+            $out[] = "PTK Rule MGR -> E: $ptk";
+
+            if (! $dry && ($types || $fixed || $locs || $set || $rel || $ptk)) {
                 $audit->add(['action' => 'Edit', 'route' => '/pcn_type', 'record' => 'UAT data fix', 'user_code' => 'system',
                     'detail' => 'hris:uat-data-fix (UAT 11-12-2026): '.implode(' | ', $out)], null);
             }
