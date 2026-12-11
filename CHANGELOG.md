@@ -18,6 +18,11 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **time:** leave on ESS data, Time ESS menus, Request Leave, PDR and talent development, final test fixes
 - **hris:** legacy sync fills the superiors and the position of each employee
 - **hris:** big city and regional trip flags on the city master, kept in the legacy sync
+- **full-api:** build the _api databases and move the data of one snapshot into them
+- **full-api:** read-only archive of old payslips and NPWP address in HRIS
+- **full-api:** API v1 for the other applications - employees and masters with one key per application
+- **full-api:** API v1 organization structure and personal data changes
+- **full-api:** API v1 webhooks with signed deliveries and retries
 
 ### Fixed
 
@@ -36,6 +41,8 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - HRIS backend update 10-12-2026 (3): Loan Application by Tenor or by Amount, Laravel 12 and security updates
 - HRIS backend update 11-12-2026: TKA follows nationality, BPJS TK UMK wage base, End Schedule, Generate in a posted month
 - HRIS backend update 11-12-2026 (2): Generate fix, BPJS TK JP Wage Cap list and locked rates
+- HRIS backend update 11-12-2026 (3): payroll month lock, PCN acting and KPP rule, termination ends BPJS and tax records, PPh-21 Income Master, Time Management, Mass Salary Changes, New Employee and PDC validation
+- HRIS backend update 11-12-2026 (4): every Personal Data Center save is a Personal Data Change, ESS API for personal data changes
 
 <!-- unreleased:end -->
 

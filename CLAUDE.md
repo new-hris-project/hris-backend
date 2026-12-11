@@ -17,7 +17,7 @@ Terakhir diperbarui: 11-12-2026 (langkah 0, 1, 2 selesai; langkah 3 bagian utama
 - **Data tidak boleh hilang.** Data yang tidak bisa dipindah dilaporkan, tidak dibuang.
 - **Nama:** branch, folder dan proyek `full-api`; database berakhiran `_api`; port aplikasi 3388, MariaDB 3308. Nama, port dan file yang kita buat tidak memakai angka empat.
 - **Pemisahan lokasi:** "3300" (UAT berjalan, `main`, MariaDB 3307) dan "3388" (full-api, MariaDB 3308) ada di drive yang berbeda. Tidak ada file di satu sisi yang merujuk path drive sisi lain. Perbaikan UAT masuk ke `full-api` hanya lewat merge `main` dari GitHub, tidak dengan menyalin file. Scan path drive sebelum setiap commit.
-- **Siap PostgreSQL** (keputusan 11-12, lihat bagian 8): kode baru tidak memakai join lintas database, SQL khusus MySQL (`GROUP_CONCAT`, `IFNULL`, `DATE_FORMAT`, `FIND_IN_SET`, `ON DUPLICATE KEY`, backtick di SQL mentah), maupun tanggal `0000-00-00`. Perbandingan huruf besar/kecil ditulis jelas di kode.
+- ~~**Siap PostgreSQL**~~ **DIBATALKAN 11-12-2026 (user + Evan, lihat bagian 8):** full-api tetap di **MariaDB**. Kode baru tetap tidak boleh memakai join lintas database (aturan satu pemilik database), tetapi fungsi khusus MySQL (`GROUP_CONCAT`, `IFNULL`, `DATE_FORMAT`, `ON DUPLICATE KEY`, backtick) boleh dipakai.
 
 ### Pembagian tim
 
@@ -69,7 +69,7 @@ Function: `ess_master_api.generate_nik2`, `ess_transaction_api.generate_id_dinas
 
 ### 2.3 Foreign key yang dibuang
 
-Aturan: FK dipertahankan **hanya** kalau tabel tujuannya ada di database `_api` yang sama. Semua FK lintas database dibuang, termasuk `ess_transaction` → `ess_master` (32 FK; pemilik sama, tetapi FK lintas database tidak bisa dibawa ke PostgreSQL). Kolomnya tetap; aplikasi pemilik mengecek nilainya (ke API HRIS untuk NIK dan kode master).
+Aturan: FK dipertahankan **hanya** kalau tabel tujuannya ada di database `_api` yang sama. Semua FK lintas database dibuang, termasuk `ess_transaction` → `ess_master` (32 FK; pemilik sama, tetapi aturan full-api: tidak ada FK lintas database; alasan PostgreSQL sudah tidak berlaku karena migrasi dibatalkan 11-12). Kolomnya tetap; aplikasi pemilik mengecek nilainya (ke API HRIS untuk NIK dan kode master).
 
 | Database | FK dipertahankan | FK dibuang |
 |---|---:|---:|
@@ -261,10 +261,11 @@ _Diisi di langkah 4_ (Core HR, Payroll, System, SO: alur, file dan fungsi utama,
 | 11-12-2026 | user | Dinas tidak dibayar lewat payroll; HRIS mencatatnya (termasuk biaya tiket/hotel) untuk analisa Office Management. |
 | 11-12-2026 | user | Login berakhir pukul 00:00 sehari setelah tanggal resign (resign 31-12 → tidak bisa akses 01-01). |
 | 11-12-2026 | user | `CLAUDE.md` dan `docs/` boleh di-push: tanpa rahasia, tanpa data asli. |
-| 11-12-2026 | user | **PostgreSQL** masuk proyek full-api sebagai **langkah terakhir sebelum go-live** (tidak ada fase 2). full-api dibangun dan dibandingkan dengan 3300 di MariaDB dulu, lalu semua database `_api` pindah ke PostgreSQL dan dibandingkan lagi. Kode baru wajib siap PostgreSQL (bagian 1). |
+| 11-12-2026 | user | ~~**PostgreSQL** masuk proyek full-api sebagai **langkah terakhir sebelum go-live** (tidak ada fase 2). full-api dibangun dan dibandingkan dengan 3300 di MariaDB dulu, lalu semua database `_api` pindah ke PostgreSQL dan dibandingkan lagi. Kode baru wajib siap PostgreSQL (bagian 1).~~ (dibatalkan, baris berikut) |
+| 11-12-2026 | user + Evan | **Migrasi PostgreSQL DIBATALKAN.** full-api tetap MariaDB. Alasan: rilis production minggu depan; full-api sudah besar, PostgreSQL menambah risiko (SQL mentah ±240 bagian khusus MySQL, stored function penomoran, collation, pembulatan PPh) tanpa kebutuhan bisnis. Bagian 8.1 hanya arsip. |
 | terbuka | Evan | `employee.created`: apakah api-users-new membuat akun otomatis? |
 
-### 8.1 Persiapan PostgreSQL (dicatat 11-12-2026)
+### 8.1 Persiapan PostgreSQL (dicatat 11-12-2026) — ARSIP, migrasi dibatalkan 11-12-2026
 
 Risiko utama (dari Evan dan tim HRIS): join lintas database (hilang dengan full-api), fungsi khusus MySQL, perbandingan huruf besar/kecil (`utf8mb4_general_ci`), stored function penomoran (`generate_id_dinas_new`, `generate_id_medical`, `generate_nik2`), tanggal nol, pembulatan payroll/PPh 21, dan tes ulang semua aplikasi.
 
@@ -326,4 +327,4 @@ Test backend memakai database uji sendiri `hris_test` di 3308 (akun `hris_test_o
 - Kontrak API menunggu persetujuan Evan dan inventaris field per aplikasi.
 - `employee.created` belum dijawab Evan.
 - **SO lokal tidak sesuai dengan master (temuan 11-12-2026):** SO di `hris_api` (693 slot) berasal dari UAT 3200 (`id_trn_posisi` = id master `hris_local`), sedangkan master posisi dari 3300. Hanya 5 slot yang cocok dengan departemen + posisi di master 3300. SO production di backup 02-12 kosong. Saat go-live, SO dan HRIS harus diambil dari sumber dan waktu yang sama; kalau tidak, id posisi harus dipetakan ulang.
-- Risiko: selisih diam-diam saat pindah ke PostgreSQL (bagian 8.1); `nomor_npwp` dan kolom lain yang hanya ada di tabel salinan harus mendapat tempat di `hris_api` dulu.
+- Risiko: ~~selisih diam-diam saat pindah ke PostgreSQL (bagian 8.1)~~ (PostgreSQL dibatalkan); `nomor_npwp` dan kolom lain yang hanya ada di tabel salinan harus mendapat tempat di `hris_api` dulu.

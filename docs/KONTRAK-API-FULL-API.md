@@ -22,7 +22,7 @@ Nama endpoint dan field memakai bahasa Inggris; penjelasan memakai bahasa Indone
 | Nama field | snake_case bahasa Inggris (`employee_no`, `company_code`). |
 | Kode | Selalu kode master HRIS, yang nilainya sama dengan kode lama (`kode_perusahaan` → `company_code`, nilai sama). |
 | Null | Field yang tidak ada nilainya dikirim `null`, tidak dihilangkan. Daftar selalu `[]`, tidak pernah `null`. |
-| Huruf besar/kecil | Pencarian (`q`) dan pencocokan kode tidak membedakan huruf besar/kecil. Ini ditulis jelas di kode, tidak bergantung pada collation database (persiapan PostgreSQL). |
+| Huruf besar/kecil | Pencarian (`q`) dan pencocokan kode tidak membedakan huruf besar/kecil. Ini ditulis jelas di kode, tidak bergantung pada collation database (collation database `_api` berbeda-beda). |
 | Paging | `?page=1&per_page=100`, dengan `per_page` maksimal 500. Respons daftar: `{ "data": [...], "meta": { "page": 1, "per_page": 100, "total": 1234 } }`. Urutan bawaan: kode atau `employee_no` naik. |
 | Perubahan sejak | `?updated_since=<waktu>` di semua daftar, untuk sinkron cache. Record yang dinonaktifkan ikut dikirim (dengan `active: false`), supaya cache bisa menghapusnya. |
 | Respons satu record | `{ "data": { ... } }` |
