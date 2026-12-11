@@ -18,3 +18,6 @@
 *.sql.gz
 /Database Context
 !.env.hrislocal.example
+
+# full-api reports (local results)
+/database/full-api/*-report.tsv
