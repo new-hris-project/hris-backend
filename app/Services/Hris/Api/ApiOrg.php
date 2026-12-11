@@ -43,6 +43,7 @@ class ApiOrg
             ->mapWithKeys(fn ($r) => [strtoupper((string) $r->record_key) => $r])->all();
         $holders = $only($db->table('trn_struktur_organisasi'))->whereIn('id_so_detail', $rows->pluck('id')->all())
             ->orderBy('start_date')->orderBy('id')->get(['id_so_detail', 'nik', 'start_date', 'end_date'])->groupBy('id_so_detail');
+        $soNames = $db->table('mst_struktur_organisasi')->pluck('nama', 'id')->all();
         $companies = $db->table('employees')->whereIn('employee_no', $holders->flatten()->pluck('nik')->unique()->all())->pluck('company_code', 'employee_no')->all();
         $out = [];
         foreach ($rows as $d) {
@@ -59,6 +60,7 @@ class ApiOrg
                 'so_detail_id' => (int) $d->id,
                 'parent_so_detail_id' => $d->id_so_detail !== null ? (int) $d->id_so_detail : null,
                 'so_id' => $d->id_so !== null ? (int) $d->id_so : null,
+                'so_name' => $d->id_so !== null ? ($soNames[$d->id_so] ?? null) : null,
                 'alias' => $d->alias,
                 'position_id' => $d->id_trn_posisi !== null ? (int) $d->id_trn_posisi : null,
                 'company_code' => $first !== null ? ($companies[$first] ?? null) : null,

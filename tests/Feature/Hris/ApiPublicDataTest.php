@@ -101,6 +101,10 @@ class ApiPublicDataTest extends HrisTestCase
         $this->assertSame(['month' => '2026-02', 'cutoff_day' => 16, 'cutoff_date' => '2026-02-15'], $this->v1('portal', 'GET', 'payroll/cutoff?month=2026-02')->assertOk()->json('data'));
         $this->v1('portal', 'GET', 'payroll/cutoff?month=2026-2')->assertStatus(400);
         $this->v1('psikotes', 'GET', 'payroll/cutoff?month=2026-02')->assertStatus(403);
+        // a Salary month generated with its own cut-off date (12-12-2026) answers that date
+        DB::connection('hris_owner')->table('payroll_runs')->insert(['type' => 'Salary', 'code' => '', 'period' => '2031-03', 'status' => 'Processed',
+            'cutoff_date' => '2031-03-20', 'engine_version' => 'test', 'version' => 1, 'created_at' => HrisTime::now()]);
+        $this->assertSame(['month' => '2031-03', 'cutoff_day' => 21, 'cutoff_date' => '2031-03-20'], $this->v1('portal', 'GET', 'payroll/cutoff?month=2031-03')->assertOk()->json('data'));
     }
 
     public function test_the_criteria_amounts_of_a_job_that_is_not_an_employee_yet(): void
@@ -128,9 +132,50 @@ class ApiPublicDataTest extends HrisTestCase
 
     public function test_the_cnb_proposal_settings_are_payroll_masters(): void
     {
-        DB::connection('hris_owner')->table('master_records')->insert(['collection' => '/cnb_setting/kpp_map', 'record_key' => 'ZZC1|ZZLOC|ZZL1', 'status' => 'Active',
-            'version' => 1, 'created_at' => HrisTime::now(), 'data' => json_encode(['kode_perusahaan' => 'ZZC1', 'kode_lokasi' => 'ZZLOC', 'kode_tingkat_jabatan' => 'ZZL1', 'kode_kpp' => 'ZZKPP'])]);
-        $this->assertSame('ZZKPP', $this->v1('portal', 'GET', 'masters/cnb-tax-office-map')->assertOk()->json('data.0.attributes.kode_kpp'));
-        $this->v1('api-ess', 'GET', 'masters/cnb-tax-office-map')->assertStatus(403);
+        DB::connection('hris_owner')->table('master_records')->insert(['collection' => '/cnb_setting/bpjs_kes_map', 'record_key' => 'ZZL1|ZZB', 'status' => 'Active',
+            'version' => 1, 'created_at' => HrisTime::now(), 'data' => json_encode(['kode_tingkat_jabatan' => 'ZZL1', 'kode_bpjs_kes' => 'ZZB'])]);
+        $this->assertSame('ZZB', $this->v1('portal', 'GET', 'masters/cnb-bpjs-health-map')->assertOk()->json('data.0.attributes.kode_bpjs_kes'));
+        $this->v1('api-ess', 'GET', 'masters/cnb-bpjs-health-map')->assertStatus(403);
+        // the KPP / NPP / PPh template maps of the C&B settings are gone (the user, 12-12-2026): POST payroll/memberships instead
+        $this->v1('portal', 'GET', 'masters/cnb-tax-office-map')->assertStatus(404);
+    }
+
+    public function test_memberships_follow_the_hris_member_rules(): void
+    {
+        $db = DB::connection('hris_owner');
+        $now = HrisTime::now();
+        $db->table('master_records')->insert([
+            ['collection' => '/kpp', 'record_key' => 'ZZKPP', 'name' => 'SAMPLE KPP', 'status' => 'Active', 'version' => 1, 'created_at' => $now, 'data' => '{}'],
+            ['collection' => '/npp_bpjs_tk', 'record_key' => 'ZZTK', 'name' => 'SAMPLE BU TK', 'status' => 'Active', 'version' => 1, 'created_at' => $now, 'data' => json_encode(['kode_perusahaan' => 'ZZC1'])],
+            ['collection' => '/pph_template', 'record_key' => 'ZZPPH', 'name' => 'SAMPLE PPH', 'status' => 'Active', 'version' => 1, 'created_at' => $now, 'data' => json_encode(['companies' => 'ZZC1'])],
+        ]);
+        $store = app(\App\Services\Hris\ModuleStore::class);
+        $old = [];
+        foreach (['kppMem' => [['kpp' => 'ZZKPP', 'co' => ['ZZC1'], 'loc' => [], 'ploc' => ['ZZLOC'], 'lvl' => []]], 'nppTkMem' => [['npp' => 'ZZTK', 'co' => [], 'loc' => [], 'ploc' => [], 'lvl' => ['ZZL1']]], 'nppKesMem' => []] as $key => $rows) {
+            $r = $store->query('_setting')->where('record_key', $key)->first();
+            $old[$key] = $r;
+            $cols = $store->columns('_setting', $key, ['value' => $rows]);
+            $r ? $db->table('module_records')->where('id', $r->id)->update($cols) : $db->table('module_records')->insert(['collection' => '_setting', 'record_key' => $key, 'status' => 'Active', 'version' => 1, 'created_at' => $now] + $cols);
+        }
+        try {
+            $body = ['company_code' => 'ZZC1', 'location_code' => 'ZZW', 'payroll_location_code' => 'ZZLOC', 'job_level_code' => 'ZZL1'];
+            $r = $this->v1('portal', 'POST', 'payroll/memberships', $body)->assertOk();
+            $this->assertSame(['code' => 'ZZKPP', 'name' => 'SAMPLE KPP'], $r->json('data.tax_office'));
+            $this->assertSame(['code' => 'ZZTK', 'name' => 'SAMPLE BU TK'], $r->json('data.bpjs_employment'));
+            $this->assertNull($r->json('data.bpjs_health'));
+            $this->assertSame('not_set', $r->json('data.errors.bpjs_health'));
+            $this->assertSame(['code' => 'ZZPPH', 'name' => 'SAMPLE PPH'], $r->json('data.tax_template'));
+            // another payroll location: no KPP row matches, the reason is given
+            $r = $this->v1('portal', 'POST', 'payroll/memberships', ['payroll_location_code' => 'OTHER'] + $body)->assertOk();
+            $this->assertNull($r->json('data.tax_office'));
+            $this->assertStringContainsString('No KPP matches', (string) $r->json('data.errors.tax_office'));
+            $this->v1('portal', 'POST', 'payroll/memberships', ['company_code' => ''])->assertStatus(400)->assertJsonPath('error.fields.company_code', 'required');
+            $this->v1('api-ess', 'POST', 'payroll/memberships', $body)->assertStatus(403);
+        } finally {
+            foreach ($old as $key => $r) {
+                $r ? $db->table('module_records')->where('id', $r->id)->update(['data' => $r->data, 'private_encrypted' => $r->private_encrypted])
+                    : $db->table('module_records')->where('collection', '_setting')->where('record_key', $key)->delete();
+            }
+        }
     }
 }

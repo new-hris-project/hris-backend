@@ -25,7 +25,21 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **full-api:** API v1 webhooks with signed deliveries and retries
 - **full-api:** employee.created webhook when a New Employee is posted; PTK approvers stay in the recruitment app
 - **so:** organization structure rewritten on the HRIS database; no connection to the old databases
+- **uat:** loan, termination and new hire stage II rules of the UAT notes of 11-12-2026
+- **uat:** new hire organization must be one of the payroll location (Department by Location); job titles by department follow the payroll location
+- **uat:** hris:uat-data-fix for migration data (PCN Type codes PRB/PRT to PBT/PMN, family gender by relation, BPJS TK template of each location from the data); the location template is only the default of New Employee
+- **uat:** hris:uat-data-fix sets the employment types of termination reasons (end of contract CON, training TRN, probation PBT, retirement PMN) and the master names of old family relation words
+- **pcn:** PCN rules of the UAT notes of 11-12-2026
+- **masters:** new masters for the Personal Data Center lists, bank account type and blood type; THR base item from the master
+- **ptk:** the PTK order of the job level groups follows the job levels and the job title range
+- **so:** the level group of an SO slot follows the job level range of its job title
+- **uat:** KPP, BU BPJS TK and BU BPJS Kesehatan by any combination of company, work location, payroll location and job level; PPh 21 Template members (company template for New Employee and PCN, refused without one); C&B Diary type PPh 21 Template; hris:pph-template-members; NewEmployeeTest follows the UAT rules and an ID given by the system stays on edit
 - **full-api:** Evan team modules without old databases; C&B Proposal Settings and payroll endpoints for the portal
+- **full-api:** recruitment masters, HRIS member rules for C&B, Time Management via ESS API
+
+### Changed
+
+- **reports:** Q::text without the deprecated stripTrailingZeros (a deprecation on every call); Salary Slip of a month 16.6 s -> 3.5 s, same text
 
 ### Fixed
 
@@ -34,6 +48,9 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **dinas:** candidate trips wait for the requester's confirmation, file responses no longer fail
 - **roles:** take OM and Special Access superiors from roles and employee data, not the structure
 - **so:** the organization paths are known in HRIS, so the screens work on 3388 without the old route file
+- **masters:** Other Attributes and Other Status take their master; PTK Order A-J
+- **hris:** key change covers daily wages and old payslips; PDC shows the last 4 of a number as stored; tests follow the UAT rules (PDC approval, loan installment rounded down, schedule items, C&B exception items)
+- **so:** a job level without points stays a valid start/end of a job title range; slots without a job title are marked needs_mapping
 
 ### Other
 

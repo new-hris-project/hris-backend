@@ -15,10 +15,9 @@
 --   mst_bpjs_tk_formula, mst_bpjs_kes_formula                                -> /cnb_setting/bpjs_formula
 --   mst_bpjs_tk_detail (+ hr_transaksi trn_detail_perusahaan)                -> /cnb_setting/bpjs_tk_map
 --   mst_bpjs_kes_detail                                                      -> /cnb_setting/bpjs_kes_map
---   mst_npp_bpjs_tk + _detail (active)                                       -> /cnb_setting/npp_tk_map
---   mst_npp_bpjs_kes + _detail (active)                                      -> /cnb_setting/npp_kes_map
---   mst_kpp + mst_kpp_detail (active)                                        -> /cnb_setting/kpp_map
---   mst_template_pph + _detail_kriteria (active; template by its name)       -> /cnb_setting/pph_template_map
+-- Not copied (the user, 12-12-2026): the KPP, the NPP of BPJS TK / Kesehatan and the PPh 21 template of a candidate follow the HRIS
+-- rules (KPP Master / BU BPJS TK / BU BPJS Kesehatan > Members, PPh 21 Template > Members; API v1 POST payroll/memberships), so
+-- mst_npp_*_detail, mst_kpp_detail and mst_template_pph_detail_kriteria are not used.
 -- Where the old reader took "the first" of several rows, the rows are inserted in that order, so INSERT IGNORE keeps the same one.
 
 SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -67,42 +66,6 @@ SELECT '/cnb_setting/bpjs_kes_map', CONCAT(d.kode_tingkat_jabatan, '|', d.kode_b
        JSON_OBJECT('kode_tingkat_jabatan', d.kode_tingkat_jabatan, 'kode_bpjs_kes', d.kode_bpjs_kes),
        'payroll_2026.mst_bpjs_kes_detail', d.id, 1, NOW(3)
 FROM payroll_2026.mst_bpjs_kes_detail d ORDER BY d.id;
-
-INSERT IGNORE INTO hris_api.master_records (collection, record_key, name, status, data, legacy_table, legacy_id, version, created_at)
-SELECT '/cnb_setting/npp_tk_map', CONCAT(n.kode_perusahaan, '|', d.kode_lokasi, '|', d.kode_tingkat_jabatan), NULL, 'Active',
-       JSON_OBJECT('kode_perusahaan', n.kode_perusahaan, 'kode_lokasi', d.kode_lokasi, 'kode_tingkat_jabatan', d.kode_tingkat_jabatan, 'kode_npp', n.kode),
-       'payroll_2026.mst_npp_bpjs_tk_detail', d.id, 1, NOW(3)
-FROM payroll_2026.mst_npp_bpjs_tk n
-JOIN payroll_2026.mst_npp_bpjs_tk_detail d ON d.kode_npp_bpjs_tk = n.kode
-WHERE n.aktif = 1
-ORDER BY n.kode, d.id;
-
-INSERT IGNORE INTO hris_api.master_records (collection, record_key, name, status, data, legacy_table, legacy_id, version, created_at)
-SELECT '/cnb_setting/npp_kes_map', CONCAT(n.kode_perusahaan, '|', d.kode_tingkat_jabatan), NULL, 'Active',
-       JSON_OBJECT('kode_perusahaan', n.kode_perusahaan, 'kode_tingkat_jabatan', d.kode_tingkat_jabatan, 'kode_npp', n.kode),
-       'payroll_2026.mst_npp_bpjs_kes_detail', d.id, 1, NOW(3)
-FROM payroll_2026.mst_npp_bpjs_kes n
-JOIN payroll_2026.mst_npp_bpjs_kes_detail d ON d.kode_npp_bpjs_kes = n.kode
-WHERE n.aktif = 1
-ORDER BY n.kode, d.id;
-
-INSERT IGNORE INTO hris_api.master_records (collection, record_key, name, status, data, legacy_table, legacy_id, version, created_at)
-SELECT '/cnb_setting/kpp_map', CONCAT(d.kode_perusahaan, '|', d.kode_lokasi, '|', d.kode_tingkat_jabatan), NULL, 'Active',
-       JSON_OBJECT('kode_perusahaan', d.kode_perusahaan, 'kode_lokasi', d.kode_lokasi, 'kode_tingkat_jabatan', d.kode_tingkat_jabatan, 'kode_kpp', k.kode),
-       'payroll_2026.mst_kpp_detail', d.id, 1, NOW(3)
-FROM payroll_2026.mst_kpp_detail d
-JOIN payroll_2026.mst_kpp k ON k.kode = d.kode_kpp
-WHERE d.aktif = 1 AND k.aktif = 1
-ORDER BY d.id;
-
-INSERT IGNORE INTO hris_api.master_records (collection, record_key, name, status, data, legacy_table, legacy_id, version, created_at)
-SELECT '/cnb_setting/pph_template_map', CONCAT(c.kode_perusahaan, '|', c.kode_lokasi, '|', c.kode_tipe_karyawan), NULL, 'Active',
-       JSON_OBJECT('kode_perusahaan', c.kode_perusahaan, 'kode_lokasi', c.kode_lokasi, 'kode_tipe_karyawan', c.kode_tipe_karyawan, 'kode_pph_template', t.nama),
-       'payroll_2026.mst_template_pph_detail_kriteria', c.id, 1, NOW(3)
-FROM payroll_2026.mst_template_pph_detail_kriteria c
-JOIN payroll_2026.mst_template_pph t ON t.id = c.id_template_pph
-WHERE t.aktif = 1
-ORDER BY t.id, c.id;
 
 -- what was copied, and the codes the HRIS masters do not know (to fix in HRIS before using the C&B sheet)
 SELECT collection, COUNT(*) AS rows_now FROM hris_api.master_records WHERE collection LIKE '/cnb\_setting/%' GROUP BY collection;

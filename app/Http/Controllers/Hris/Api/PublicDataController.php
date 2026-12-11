@@ -10,6 +10,8 @@ use App\Services\Hris\Payroll\PayrollData;
 use App\Services\Hris\Payroll\Q;
 use App\Services\Hris\PolicyService;
 use App\Services\Hris\SensitiveData;
+use App\Services\Hris\Transactions\Membership;
+use App\Http\Controllers\Hris\HrisStop;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -109,6 +111,13 @@ class PublicDataController extends Controller
         if (! preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)) {
             return ApiClients::error(400, 'bad_request', 'month must be YYYY-MM', ['month' => 'invalid']);
         }
+        // a Salary month generated with its own cut-off date (PayrollService::salaryCutoff, 12-12-2026) uses that date
+        $own = DB::connection('hris')->table('payroll_runs')->where('type', 'Salary')->where('period', $month)->whereNotNull('cutoff_date')->value('cutoff_date');
+        if ($own) {
+            $paid = (int) substr((string) $own, 8, 2);
+
+            return response()->json(['data' => ['month' => $month, 'cutoff_day' => $paid + 1, 'cutoff_date' => $month.'-'.str_pad((string) $paid, 2, '0', STR_PAD_LEFT)]]);
+        }
         $policy = array_merge(config('hris.policy_default.pay'), array_filter($policies->get('pay'), fn ($v) => $v !== null && $v !== ''));
         $day = min(31, max(1, (int) $policy['cutoff'] ?: 16));
         $last = (int) date('t', strtotime($month.'-01'));
@@ -203,5 +212,60 @@ class PublicDataController extends Controller
         }
 
         return $out;
+    }
+
+    /**
+     * POST payroll/memberships {company_code, location_code, payroll_location_code, job_level_code}: the KPP, BU BPJS TK, BU BPJS
+     * Kesehatan and PPh 21 template HRIS gives an employee of that job (Evan team, 12-12-2026; the C&B proposal of the portal uses
+     * the HRIS rules instead of its own mapping). The same rules as New Employee and PCN (Membership: KPP Master › Members,
+     * BU BPJS TK › Members, BU BPJS Kesehatan › Members, PPh 21 Template › Members). Per kind {code, name} or null with the
+     * reason in errors (no setting yet, nothing matches, a company in more than one PPh template).
+     */
+    public function memberships(Request $r): JsonResponse
+    {
+        $job = [];
+        $fields = [];
+        foreach (['company_code' => true, 'location_code' => false, 'payroll_location_code' => false, 'job_level_code' => false] as $k => $needed) {
+            $v = $r->input($k);
+            if ($v !== null && (! is_scalar($v) || mb_strlen((string) $v) > 60)) {
+                $fields[$k] = 'invalid';
+            } elseif ($needed && (string) $v === '') {
+                $fields[$k] = 'required';
+            }
+            $job[$k] = trim((string) $v);
+        }
+        if ($fields) {
+            return ApiClients::error(400, 'bad_request', 'company_code is required; the codes are text', $fields);
+        }
+        $e = ['company' => $job['company_code'], 'location' => $job['location_code'], 'payroll_location' => $job['payroll_location_code'], 'level' => $job['job_level_code']];
+        $masters = ['KPP' => '/kpp', 'BPJS_EMPLOYMENT' => '/npp_bpjs_tk', 'BPJS_HEALTH' => '/npp_bpjs_kes'];
+        $keys = ['KPP' => 'tax_office', 'BPJS_EMPLOYMENT' => 'bpjs_employment', 'BPJS_HEALTH' => 'bpjs_health'];
+        $out = $errors = [];
+        foreach ($masters as $kind => $collection) {
+            try {
+                $code = Membership::resolve($e, [$kind])[$kind] ?? null;
+                if ($code === null) {
+                    $errors[$keys[$kind]] = 'not_set';
+                }
+            } catch (HrisStop $x) {
+                [$code, $errors[$keys[$kind]]] = [null, $x->getMessage()];
+            }
+            $out[$keys[$kind]] = $code === null ? null : ['code' => $code, 'name' => $this->masterName($collection, $code)];
+        }
+        try {
+            $tpl = Membership::pphTemplate($e['company']);
+            $out['tax_template'] = ['code' => $tpl, 'name' => $this->masterName('/pph_template', $tpl)];
+        } catch (HrisStop $x) {
+            [$out['tax_template'], $errors['tax_template']] = [null, $x->getMessage()];
+        }
+
+        return response()->json(['data' => $out + ['errors' => (object) $errors]]);
+    }
+
+    private function masterName(string $collection, string $code): ?string
+    {
+        $name = DB::connection('hris')->table('master_records')->where('collection', $collection)->where('record_key', $code)->value('name');
+
+        return $name === null || $name === '' ? null : (string) $name;
     }
 }

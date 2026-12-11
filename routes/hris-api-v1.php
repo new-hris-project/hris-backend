@@ -12,6 +12,7 @@ Route::post('employees/by-id-card', [\App\Http\Controllers\Hris\Api\PublicDataCo
 Route::get('payroll/periods', [\App\Http\Controllers\Hris\Api\PublicDataController::class, 'payrollPeriods'])->middleware(K::class.':payroll.periods');
 Route::get('payroll/cutoff', [\App\Http\Controllers\Hris\Api\PublicDataController::class, 'payrollCutoff'])->middleware(K::class.':payroll.periods');
 Route::post('payroll/criteria-amounts', [\App\Http\Controllers\Hris\Api\PublicDataController::class, 'criteriaAmounts'])->middleware(K::class.':payroll.criteria');
+Route::post('payroll/memberships', [\App\Http\Controllers\Hris\Api\PublicDataController::class, 'memberships'])->middleware(K::class.':payroll.criteria');
 Route::get('employees', [V1::class, 'search'])->middleware(K::class.':employees.search');
 Route::get('employees/{no}', [V1::class, 'employee'])->where('no', $no)->middleware(K::class.':employees.read');
 Route::get('employees/{no}/status', [V1::class, 'status'])->where('no', $no)->middleware(K::class.':employees.status');
