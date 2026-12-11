@@ -10,22 +10,28 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * The KPP and the BPJS registrations (NPP) of an employee follow the combination settings (the user, 05-12-2026), as Blue:
- * KPP Master › Company · Location · Level (kppMem), BU BPJS TK › Location · Level (nppTkMem; the company is that of the BU),
- * BU BPJS Kesehatan › Level (nppKesMem; the company is that of the BU). The row that matches the most of company, location
- * and job level wins; a list without ticks means any. A setting without rows is not used yet.
+ * KPP Master › Members (kppMem), BU BPJS TK › Members (nppTkMem), BU BPJS Kesehatan › Members (nppKesMem). Since 11-12-2026 every
+ * row is any combination of company (co), work location (loc), payroll location (ploc) and job level (lvl); for a BU BPJS the
+ * company must also be that of the BU (the NPP belongs to it). The row that matches the most filled lists wins; a list without
+ * ticks means any. A setting without rows is not used yet. The PPh 21 template is the template that has the company of the
+ * employee as a member (pphTemplate); an employee who does not use it gets a C&B Diary exception.
  * When a posting moves the employee, the record that runs ends the day before and a new one starts on the effective date.
  */
 final class Membership
 {
     /** kind => [setting, column of the code, name, BU master] */
     private const KINDS = [
-        'KPP' => ['kppMem', 'code', 'KPP', null, 'KPP Master › Company · Location · Level'],
-        'BPJS_EMPLOYMENT' => ['nppTkMem', 'registration_code', 'BU BPJS TK', '/npp_bpjs_tk', 'BU BPJS TK › Location · Level'],
-        'BPJS_HEALTH' => ['nppKesMem', 'registration_code', 'BU BPJS Kesehatan', '/npp_bpjs_kes', 'BU BPJS Kesehatan › Job Level'],
+        'KPP' => ['kppMem', 'code', 'KPP', null, 'KPP Master › Members'],
+        'BPJS_EMPLOYMENT' => ['nppTkMem', 'registration_code', 'BU BPJS TK', '/npp_bpjs_tk', 'BU BPJS TK › Members'],
+        'BPJS_HEALTH' => ['nppKesMem', 'registration_code', 'BU BPJS Kesehatan', '/npp_bpjs_kes', 'BU BPJS Kesehatan › Members'],
     ];
 
+    /** the column of the code per assignment type that apply() writes */
+    private const COLUMN = ['KPP' => 'code', 'BPJS_EMPLOYMENT' => 'registration_code', 'BPJS_HEALTH' => 'registration_code', 'PPH_TEMPLATE' => 'code'];
+
     /**
-     * @param array{company:string, location:string, level:string} $e @param ?array<int, string> $only these kinds (New Employee checks
+     * @param array{company:string, location:string, payroll_location?:string, level:string} $e (no payroll location: a row with
+     * payroll locations does not match) @param ?array<int, string> $only these kinds (New Employee checks
      * each on its own at save, UAT 11-12-2026) @return array<string, ?string> kind => code (null: no setting yet)
      */
     public static function resolve(array $e, ?array $only = null): array
@@ -50,14 +56,21 @@ final class Membership
                     // a BU that is not active (or gone) is skipped
                     continue;
                 }
-                $co = $bu ? array_filter([$own]) : (array) ($m['co'] ?? []);
-                $sets = ['company' => $co, 'location' => (array) ($m['loc'] ?? []), 'level' => (array) ($m['lvl'] ?? [])];
+                if ($bu && $own !== '' && $own !== (string) $e['company']) {
+                    // the NPP belongs to the company of the BU (a BU without a company: any company, as before)
+                    continue;
+                }
+                $co = $bu && $own !== '' ? [$own] : (array) ($m['co'] ?? []);
+                if ($bu && $own !== '' && ($m['co'] ?? []) && ! in_array($own, array_map('strval', (array) $m['co']), true)) {
+                    continue;
+                }
+                $sets = ['company' => $co, 'location' => (array) ($m['loc'] ?? []), 'payroll_location' => (array) ($m['ploc'] ?? []), 'level' => (array) ($m['lvl'] ?? [])];
                 $n = 0;
                 foreach ($sets as $k => $list) {
                     if (! $list) {
                         continue;
                     }
-                    if (! in_array($e[$k], array_map('strval', $list), true)) {
+                    if (! in_array((string) ($e[$k] ?? ''), array_map('strval', $list), true)) {
                         continue 2;
                     }
                     $n++;
@@ -67,12 +80,34 @@ final class Membership
                 }
             }
             if ($best === null) {
-                throw new HrisStop(409, 'NO_MAPPING', "No $name matches company {$e['company']}, location {$e['location']} and job level {$e['level']}. Set it in $where first.");
+                throw new HrisStop(409, 'NO_MAPPING', "No $name matches company {$e['company']}, work location {$e['location']}, payroll location ".(($e['payroll_location'] ?? '') !== '' ? $e['payroll_location'] : '-')." and job level {$e['level']}. Set it in $where first.");
             }
             $out[$kind] = $best;
         }
 
         return $out;
+    }
+
+    /**
+     * The PPh 21 template of a company: the active template that has the company in its members (the user, 11-12-2026; one
+     * template may serve several companies). Refused when no template or more than one has the company.
+     */
+    public static function pphTemplate(string $company): string
+    {
+        $hit = [];
+        foreach (DB::connection('hris')->table('master_records')->where('collection', '/pph_template')->where('status', 'Active')->orderBy('record_key')->get(['record_key', 'data']) as $r) {
+            $v = (json_decode((string) $r->data, true) ?: [])['companies'] ?? '';
+            $list = array_map('strval', is_array($v) ? $v : array_map('trim', explode(',', (string) $v)));
+            if (in_array($company, $list, true)) {
+                $hit[] = (string) $r->record_key;
+            }
+        }
+        if (count($hit) === 1) {
+            return $hit[0];
+        }
+        throw new HrisStop(409, 'NO_MAPPING', $hit
+            ? "Company $company is a member of more than one PPh 21 template (".implode(', ', $hit).'). Keep it in one template in PPh 21 Template › Members.'
+            : "No PPh 21 template has company $company as a member. Add the company in PPh 21 Template › Members first.");
     }
 
     /**
@@ -88,11 +123,11 @@ final class Membership
             if ($code === null) {
                 continue;
             }
-            $col = self::KINDS[$kind][1];
+            $col = self::COLUMN[$kind];
             $old = $db->table('employee_assignments')->where('employee_id', $employee)->where('type', $kind)->where('is_active', true)
                 ->where('effective_from', '<=', $date)->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $date))
                 ->orderByDesc('effective_from')->lockForUpdate()->first();
-            if ($old ? (string) $old->{$col} === $code : $kind !== 'KPP') {
+            if ($old ? (string) $old->{$col} === $code : ! in_array($kind, ['KPP', 'PPH_TEMPLATE'], true)) {
                 // the same code, or a BPJS without a record yet (the membership itself is entered by HR)
                 continue;
             }

@@ -59,7 +59,7 @@ class MasterTest extends HrisTestCase
     public function test_every_list_in_the_schema_is_complete(): void
     {
         $schema = app(SchemaService::class);
-        $types = ['text', 'area', 'date', 'email', 'num', 'money', 'pct', 'bool', 'sel', 'ref', 'emp', 'json'];
+        $types = ['text', 'area', 'date', 'email', 'num', 'money', 'pct', 'bool', 'sel', 'ref', 'refs', 'emp', 'json'];
         foreach ($schema->collections() as $name) {
             $c = $schema->collection($name);
             $this->assertNotEmpty($c['menus']['open'], $name);
@@ -69,7 +69,7 @@ class MasterTest extends HrisTestCase
             }
             foreach ($c['fields'] as $k => $f) {
                 $this->assertContains($f['type'], $types, "$name.$k");
-                if ($f['type'] === 'ref') {
+                if (in_array($f['type'], ['ref', 'refs'], true)) {
                     $this->assertCount(1, $schema->collection($f['ref'])['key'] ?? [], "$name.$k");
                 }
                 if (isset($f['options_from'])) {

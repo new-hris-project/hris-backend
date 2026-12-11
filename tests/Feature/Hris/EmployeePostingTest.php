@@ -29,6 +29,8 @@ class EmployeePostingTest extends HrisTestCase
             'Extension' => ['r_contract' => 'Yes', 'r_from' => 'CON', 'r_to' => 'CON'], 'Title' => ['req_changes' => 'after,after_department', 'emp_types' => 'CON']] as $n => $d) {
             $this->master('/pcn_type', 'P-'.$n, $n, $d);
         }
+        // the PPh 21 template of the companies (members, 11-12-2026): a PCN to another company takes it
+        $this->master('/pph_template', 'T1', 'Name T1', ['companies' => 'O01,J26']);
         $this->employee('E1');
         $this->account('admin1', $this->group('ADM', 'Administrator'));
         $this->signIn('admin1')->assertOk();
@@ -168,13 +170,14 @@ class EmployeePostingTest extends HrisTestCase
         $this->changed($before, 'E1', $result);
         $this->assertSame('CC-77', $this->facts('E1')['cost_center_code']);
         $place = fn () => DB::connection('hris')->table('employee_assignments')->get(['type', 'code', 'effective_from', 'is_active', 'source_transaction_id'])->map(fn ($a) => array_values((array) $a))->all();
-        $this->assertEquals([['LOCATION', 'OF01', '2026-11-20', 1, $id]], $place());
+        // the new company also gives the PPh 21 template of that company (members, 11-12-2026)
+        $this->assertEquals([['LOCATION', 'OF01', '2026-11-20', 1, $id], ['PPH_TEMPLATE', 'T1', '2026-11-15', 1, $id]], $place());
         $this->act($id, 'unpost', 'Wrong')->assertOk();
         $this->assertSame($before, $this->facts('E1'));
-        $this->assertEquals([['LOCATION', 'OF01', '2026-11-20', 0, $id]], $place());
+        $this->assertEquals([['LOCATION', 'OF01', '2026-11-20', 0, $id], ['PPH_TEMPLATE', 'T1', '2026-11-15', 0, $id]], $place());
         $this->act($id, 'post')->assertOk();
         $this->changed($before, 'E1', $result);
-        $this->assertEquals([['LOCATION', 'OF01', '2026-11-20', 1, $id]], $place());
+        $this->assertEquals([['LOCATION', 'OF01', '2026-11-20', 1, $id], ['PPH_TEMPLATE', 'T1', '2026-11-15', 0, $id], ['PPH_TEMPLATE', 'T1', '2026-11-15', 1, $id]], $place());
         // back to a permanent type: no contract
         $this->posted($this->pcn('Free', ['after_type' => 'PMN'], 'E1', '2026-11-16'));
         $this->assertSame([null, null], [$this->facts('E1')['contract_start'], $this->facts('E1')['contract_end']]);

@@ -151,7 +151,7 @@ class RecruitmentBridgeTest extends HrisTestCase
         $this->master('/bpjs_tk', 'EST', 'Estate');
         $this->master('/bpjs_kesehatan', 'KESA', 'Kes A');
         $this->master('/bpjs_kesehatan', 'KESB', 'Kes B');
-        $this->master('/pph_template', 'UMUM', 'UMUM', ['is_default' => 'Yes']);
+        $this->master('/pph_template', 'UMUM', 'UMUM', ['is_default' => 'Yes', 'companies' => 'O01']);
         $this->master('/pph_template', 'EXPAT', 'EXPAT');
         $this->master('/npp_bpjs_tk', 'NT1', 'NPP TK');
         $this->master('/family_relation', '301', 'Father');

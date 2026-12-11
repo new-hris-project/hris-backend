@@ -2259,6 +2259,11 @@
      "type": "bool",
      "required": false
     },
+    "companies": {
+     "type": "refs",
+     "ref": "/perusahaan",
+     "required": false
+    },
     "pph_items": {
      "type": "area",
      "required": false
@@ -6747,7 +6752,7 @@
       "KPP",
       "NPP BPJS TK",
       "NPP BPJS Kesehatan",
-      "PPh Template",
+      "PPh 21 Template",
       "BPJS TK Template"
      ]
     },

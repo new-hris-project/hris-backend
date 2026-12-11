@@ -149,6 +149,15 @@ class MovementModule extends EmployeeModule
             }
         }
 
+        // the PPh 21 template follows the new company (members of PPh 21 Template, the user, 11-12-2026)
+        if ($data['after_company'] !== '' && ! isset($out['after_company'])) {
+            try {
+                Membership::pphTemplate((string) $data['after_company']);
+            } catch (\App\Http\Controllers\Hris\HrisStop $x) {
+                $out['after_company'] = $x->getMessage();
+            }
+        }
+
         $out += $this->followProblems($data, $employee);
         if ($why = $this->kppClosed($data, $employee)) {
             $out['tanggal_efektif'] = $why;
@@ -285,12 +294,13 @@ class MovementModule extends EmployeeModule
     /** [old KPP, new KPP] when this PCN changes the KPP of the employee, else null. */
     private function kppChange(array $data, object $employee): ?array
     {
-        if (($data['after_company'] ?? '') === '' && ($data['after_location'] ?? '') === '' && ($data['after_level'] ?? '') === '') {
+        if (($data['after_company'] ?? '') === '' && ($data['after_location'] ?? '') === '' && ($data['after_payroll_location'] ?? '') === '' && ($data['after_level'] ?? '') === '') {
             return null;
         }
         $v = fn (string $f, string $col) => ($data[$f] ?? '') !== '' ? (string) $data[$f] : (string) $employee->{$col};
         try {
-            $new = Membership::resolve(['company' => $v('after_company', 'company_code'), 'location' => $v('after_location', 'physical_location_code'), 'level' => $v('after_level', 'job_level_code')])['KPP'] ?? null;
+            $new = Membership::resolve(['company' => $v('after_company', 'company_code'), 'location' => $v('after_location', 'physical_location_code'),
+                'payroll_location' => $v('after_payroll_location', 'payroll_location_code'), 'level' => $v('after_level', 'job_level_code')], ['KPP'])['KPP'] ?? null;
         } catch (\App\Http\Controllers\Hris\HrisStop) {
             return null;
         }
@@ -337,9 +347,10 @@ class MovementModule extends EmployeeModule
         $out = ['memberships' => [], 'criteria' => [], 'schedule' => ['add' => [], 'close' => [], 'cancel' => []], 'warnings' => []];
 
         // KPP and BU BPJS
-        if (($data['after_company'] ?? '') !== '' || ($data['after_location'] ?? '') !== '' || ($data['after_level'] ?? '') !== '') {
+        if (($data['after_company'] ?? '') !== '' || ($data['after_location'] ?? '') !== '' || ($data['after_payroll_location'] ?? '') !== '' || ($data['after_level'] ?? '') !== '') {
             try {
-                $codes = Membership::resolve(['company' => $v('after_company', 'company_code'), 'location' => $v('after_location', 'physical_location_code'), 'level' => $v('after_level', 'job_level_code')]);
+                $codes = Membership::resolve(['company' => $v('after_company', 'company_code'), 'location' => $v('after_location', 'physical_location_code'),
+                    'payroll_location' => $v('after_payroll_location', 'payroll_location_code'), 'level' => $v('after_level', 'job_level_code')]);
             } catch (\App\Http\Controllers\Hris\HrisStop $e) {
                 $codes = [];
                 $out['warnings'][] = $e->getMessage();
@@ -360,8 +371,21 @@ class MovementModule extends EmployeeModule
                 }
             }
         }
-        // the templates are not changed by a PCN: a new BU BPJS keeps the template of the employee
-        foreach ([['PPH_TEMPLATE', '/pph_template', 'PPh 21 template'], ['BPJS_EMPLOYMENT', '/bpjs_tk', 'BPJS TK template'], ['BPJS_HEALTH', '/bpjs_kesehatan', 'BPJS Kesehatan template']] as [$kind, $c, $label]) {
+        // the PPh 21 template follows a new company (members of PPh 21 Template, the user, 11-12-2026)
+        $pph = null;
+        if (($data['after_company'] ?? '') !== '') {
+            try {
+                $pph = Membership::pphTemplate((string) $data['after_company']);
+            } catch (\App\Http\Controllers\Hris\HrisStop $e) {
+                $out['warnings'][] = $e->getMessage();
+            }
+            $old = (string) $assigned('PPH_TEMPLATE', 'code');
+            if ($pph !== null && $pph !== $old) {
+                $out['memberships'][] = ['label' => 'PPh 21 template', 'from' => $name('/pph_template', $old), 'to' => $name('/pph_template', $pph), 'date' => $date];
+            }
+        }
+        // the BPJS templates are not changed by a PCN: a new BU BPJS keeps the template of the employee
+        foreach (array_filter([$pph === null ? ['PPH_TEMPLATE', '/pph_template', 'PPh 21 template'] : null, ['BPJS_EMPLOYMENT', '/bpjs_tk', 'BPJS TK template'], ['BPJS_HEALTH', '/bpjs_kesehatan', 'BPJS Kesehatan template']]) as [$kind, $c, $label]) {
             $code = (string) $assigned($kind, 'code');
             if ($code !== '') {
                 $out['memberships'][] = ['label' => $label, 'from' => $name($c, $code), 'to' => '', 'date' => '', 'note' => 'stays'];
@@ -449,14 +473,20 @@ class MovementModule extends EmployeeModule
             $this->location($row, $employee, $user, ['code' => $data['after_location'], 'effective_from' => $data['tanggal_awal_lokasi_fisik'], 'is_active' => true]);
         }
         // the KPP and the BPJS registrations follow the combination settings when the company, the location or the job level changes (the user, 05-12-2026)
-        if ($data['after_company'] !== '' || $data['after_location'] !== '' || $data['after_level'] !== '') {
+        if ($data['after_company'] !== '' || $data['after_location'] !== '' || ($data['after_payroll_location'] ?? '') !== '' || $data['after_level'] !== '') {
             $codes = Membership::resolve(['company' => (string) ($values['company_code'] ?? $employee->company_code),
-                'location' => (string) ($values['physical_location_code'] ?? $employee->physical_location_code), 'level' => (string) ($values['job_level_code'] ?? $employee->job_level_code)]);
+                'location' => (string) ($values['physical_location_code'] ?? $employee->physical_location_code),
+                'payroll_location' => (string) ($values['payroll_location_code'] ?? $employee->payroll_location_code), 'level' => (string) ($values['job_level_code'] ?? $employee->job_level_code)]);
             $undo['records'] = [];
             foreach ($codes as $kind => $code) {
                 $at = in_array($kind, ['KPP', 'BPJS_EMPLOYMENT'], true) ? $this->membershipDate((int) $employee->id, $kind, $data['tanggal_efektif']) : $data['tanggal_efektif'];
                 array_push($undo['records'], ...Membership::apply($employee->id, [$kind => $code], $at, $row->id, $user));
             }
+        }
+        // the PPh 21 template of the new company (members of PPh 21 Template, the user, 11-12-2026); none: the posting is refused
+        if ($data['after_company'] !== '') {
+            $undo['records'] ??= [];
+            array_push($undo['records'], ...Membership::apply($employee->id, ['PPH_TEMPLATE' => Membership::pphTemplate((string) $data['after_company'])], $data['tanggal_efektif'], $row->id, $user));
         }
         // Salary by Criteria paid by Salary by Schedule follows the new job and place (STT, communication allowance; UAT 09-12-2026)
         $moved = array_intersect_key($values, array_flip(array_column(self::FIELDS, 0)));

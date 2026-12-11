@@ -20,6 +20,9 @@ class CnbOverride
         'KPP' => ['KPP', 'code', '/kpp'],
         'NPP BPJS TK' => ['BPJS_EMPLOYMENT', 'registration_code', '/npp_bpjs_tk'],
         'NPP BPJS Kesehatan' => ['BPJS_HEALTH', 'registration_code', '/npp_bpjs_kes'],
+        // an employee who does not use the PPh 21 template of the company (members of PPh 21 Template, the user, 11-12-2026)
+        'PPh 21 Template' => ['PPH_TEMPLATE', 'code', '/pph_template'],
+        // the name before 11-12-2026: exceptions already saved keep working
         'PPh Template' => ['PPH_TEMPLATE', 'code', '/pph_template'],
         'BPJS TK Template' => ['BPJS_EMPLOYMENT', 'code', '/bpjs_tk'],
     ];
