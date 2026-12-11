@@ -236,7 +236,9 @@ _Diisi di langkah 4_ (Core HR, Payroll, System, SO: alur, file dan fungsi utama,
 | Log | `api_call_logs` (hanya tambah): aplikasi, method, pola route (tanpa NIK), status, lama proses. |
 | Karyawan | `GET employees/{no}`, `POST employees/batch`, `GET employees` (q, filter, status, updated_since, paging), `status`, `superiors`, `subordinates?level=1\|2`, `family`, `education`, `work-experience`, `id-cards`. Nomor NPWP dan kartu tersamar. Atasan dari `employees.manager_employee_id` (1 = manager, 2 = manager dari manager). |
 | Master | `GET masters`, `masters/{name}`, `masters/{name}/{code}`; nama ke koleksi di `ApiMasters::NAMES`. ETag dan `Cache-Control: max-age=300`. Field yang namanya berisi nominal/amount/upah/gaji/nilai tidak dikirim. |
-| Belum | `position_code` (HRIS belum menyimpan slot posisi per karyawan, dikirim `null`); `history` dan `emergency-contacts` (HRIS belum punya datanya); `districts`, `payroll-cutoffs`; nomor lengkap untuk api-ess/portal; `org/*`, endpoint tulis, webhook, slip; data atasan masih kosong (`manager_employee_id` 0 dari 4.184, juga kosong di backup production). |
+| SO | `GET org/structure` (pohon, `company_code` = perusahaan pemegang slot), `org/slots` (filter kode, `vacant`, `under`, `allow_request_ptk`), `org/report-to?employee_no=` (pemegang slot terdekat di atas yang terisi), `org/role-holders?key=` (sama dengan `hris-ess/role-holders`). Slot = `mst_struktur_organisasi_detail`; `id_trn_posisi` = id master HRIS `/trn_posisi` (aturan LegacySync); pemegang = `trn_struktur_organisasi` yang berlaku hari ini. |
+| Tulis | `GET/POST personal-data-changes`: controller yang sama dengan `hris-ess/personal-data-changes` (aturan, jawaban dan kode error sama; HR Approve dan Post). `new-employees` tetap di `hris-bridge/new_employee_form` (butuh token user HR, hak HR berlaku); offboarding tetap di `hris-ess/offboarding/*` (token karyawan). Service key tidak boleh bertindak atas nama user. |
+| Belum | `org/ptk-approvers` (aturan approver PTK perlu disepakati dengan Evan); `position_code` (HRIS belum menyimpan slot posisi per karyawan, dikirim `null`); `history` dan `emergency-contacts` (HRIS belum punya datanya); `districts`, `payroll-cutoffs`; nomor lengkap untuk api-ess/portal; `org/*`, endpoint tulis, webhook, slip; data atasan masih kosong (`manager_employee_id` 0 dari 4.184, juga kosong di backup production). |
 
 ---
 
@@ -307,7 +309,7 @@ _Detail perintah dilengkapi di langkah 2–4._
 Test backend memakai database uji sendiri `hris_test` di 3308 (akun `hris_test_owner`/`hris_test_app`, `.env.hristest` dibuat script dengan key uji sendiri), tidak memakai database 3300 atau 3200.
 
 - Perintah: `../tools/php/php.exe vendor/bin/phpunit -c phpunit.hris.xml`.
-- 11-12-2026, sebelum API v1: 276 test, 54 gagal (9 error, 45 failure). Sesudah API v1: 283 test, 54 gagal yang sama; 7 test baru `ApiVersionOneTest` lolos.
+- 11-12-2026, sebelum API v1: 276 test, 54 gagal (9 error, 45 failure). Sesudah API v1 (karyawan, master, SO, PDC): 285 test, 54 gagal yang sama persis; 9 test `ApiVersionOneTest` lolos.
 - 54 yang gagal sudah ada di kode awal branch (bukan karena full-api): 422 saat simpan (New Employee, Salary, Employee), 502 (modul yang meneruskan ke aplikasi lain, mis. Business Trip, Development), `SalaryStore does not know daily_wage_results.rate_encrypted` (5). Perlu dicek apakah sama di `main`; perbaikan lewat `main`, lalu merge.
 
 ---
@@ -320,4 +322,5 @@ Test backend memakai database uji sendiri `hris_test` di 3308 (akun `hris_test_o
 - `mst_struktur_organisasi_detail.id_trn_posisi` menyimpan id `hr_transaksi_2026.trn_posisi`. Di langkah 3, id ini dicocokkan dengan master posisi HRIS.
 - Kontrak API menunggu persetujuan Evan dan inventaris field per aplikasi.
 - `employee.created` belum dijawab Evan.
+- **SO lokal tidak sesuai dengan master (temuan 11-12-2026):** SO di `hris_api` (693 slot) berasal dari UAT 3200 (`id_trn_posisi` = id master `hris_local`), sedangkan master posisi dari 3300. Hanya 5 slot yang cocok dengan departemen + posisi di master 3300. SO production di backup 02-12 kosong. Saat go-live, SO dan HRIS harus diambil dari sumber dan waktu yang sama; kalau tidak, id posisi harus dipetakan ulang.
 - Risiko: selisih diam-diam saat pindah ke PostgreSQL (bagian 8.1); `nomor_npwp` dan kolom lain yang hanya ada di tabel salinan harus mendapat tempat di `hris_api` dulu.

@@ -15,9 +15,12 @@ class ApiVersionOneTest extends HrisTestCase
     {
         parent::setUp();
         $db = DB::connection('hris_owner');
-        foreach (['api_call_logs', 'api_clients', 'employee_details'] as $t) {
+        foreach (['api_call_logs', 'api_clients', 'employee_details', 'trn_struktur_organisasi'] as $t) {
             $db->table($t)->delete();
         }
+        $db->table('mst_struktur_organisasi_detail')->update(['id_so_detail' => null]);
+        $db->table('mst_struktur_organisasi_detail')->delete();
+        $db->table('mst_struktur_organisasi')->delete();
         $db->table('employees')->where('employee_no', 'like', '99000000%')->update(['manager_employee_id' => null]);
         $db->table('employees')->where('employee_no', 'like', '99000000%')->delete();
         $db->table('master_records')->where('record_key', 'like', 'ZZ%')->delete();
@@ -50,6 +53,10 @@ class ApiVersionOneTest extends HrisTestCase
     {
         // the base test deletes every employee, so the managers of the sample rows are taken away first
         DB::connection('hris_owner')->table('employees')->whereNotNull('manager_employee_id')->update(['manager_employee_id' => null]);
+        DB::connection('hris_owner')->table('trn_struktur_organisasi')->whereIn('id_so_detail', [9911, 9912, 9913])->delete();
+        DB::connection('hris_owner')->table('mst_struktur_organisasi_detail')->whereIn('id', [9911, 9912, 9913])->update(['id_so_detail' => null]);
+        DB::connection('hris_owner')->table('mst_struktur_organisasi_detail')->whereIn('id', [9911, 9912, 9913])->delete();
+        DB::connection('hris_owner')->table('mst_struktur_organisasi')->where('id', 9901)->delete();
         parent::tearDown();
     }
 
@@ -123,6 +130,44 @@ class ApiVersionOneTest extends HrisTestCase
         $this->assertNotContains('ZZN', array_column($this->v1('api-ess', 'GET', 'masters/countries?active=1')->json('data'), 'code'));
         $this->v1('api-ess', 'GET', 'masters/companies/zzc1')->assertOk()->assertJsonPath('data.attributes.kode_grup_bisnis', 'ZZG');
         $this->v1('api-ess', 'GET', 'masters/unknown-list')->assertStatus(404)->assertJsonPath('error.code', 'master_not_found');
+    }
+
+    private function structure(): void
+    {
+        $db = DB::connection('hris_owner');
+        $now = now()->format('Y-m-d H:i:s');
+        $pos = $db->table('master_records')->insertGetId(['collection' => '/trn_posisi', 'record_key' => 'ZZD|ZZLOC|ZZJ', 'name' => null, 'status' => 'Active',
+            'data' => json_encode(['kode_department' => 'ZZD', 'kode_lokasi' => 'ZZLOC', 'kode_posisi' => 'ZZJ']), 'created_at' => $now, 'updated_at' => $now]);
+        $db->table('mst_struktur_organisasi')->insert(['id' => 9901, 'nama' => 'SAMPLE SO']);
+        foreach ([[9911, null], [9912, 9911], [9913, 9912]] as [$id, $parent]) {
+            $db->table('mst_struktur_organisasi_detail')->insert(['id' => $id, 'id_so' => 9901, 'id_so_detail' => $parent, 'id_trn_posisi' => $pos,
+                'kode_group_tingkat_jabatan' => 'E', 'allow_request_ptk' => $id === 9912 ? 1 : 0, 'start_date' => '2020-01-01']);
+        }
+        $db->table('trn_struktur_organisasi')->insert([['id_so_detail' => 9911, 'nik' => '9900000003', 'start_date' => '2020-01-01'],
+            ['id_so_detail' => 9913, 'nik' => '9900000001', 'start_date' => '2020-01-01']]);
+    }
+
+    public function test_organization_structure_slots_and_report_to(): void
+    {
+        $this->structure();
+        $tree = $this->v1('api-ess', 'GET', 'org/structure')->assertOk()->json('data');
+        $this->assertSame([9911, 9912, 9913], [$tree[0]['so_detail_id'], $tree[0]['children'][0]['so_detail_id'], $tree[0]['children'][0]['children'][0]['so_detail_id']]);
+        $this->assertSame('ZZC1', $tree[0]['company_code']);
+        $vacant = $this->v1('api-ess', 'GET', 'org/slots?vacant=1&department_code=zzd')->assertOk()->json('data');
+        $this->assertSame([[9912, 'ZZJ', true]], array_map(fn ($s) => [$s['so_detail_id'], $s['job_title_code'], $s['allow_request_ptk']], $vacant));
+        $this->assertSame([9912, 9913], array_column($this->v1('api-ess', 'GET', 'org/slots?under=9911')->json('data'), 'so_detail_id'));
+        // the slot above is vacant, so the employee reports to the holder of the slot above that
+        $this->v1('api-ess', 'GET', 'org/report-to?employee_no=9900000001')->assertOk()->assertJsonPath('data.0.report_to_employee_no', ['9900000003']);
+        $this->v1('api-ess', 'GET', 'org/report-to?employee_no=9900000002')->assertStatus(404);
+        $this->v1('api-users-new', 'GET', 'org/slots')->assertStatus(403);
+    }
+
+    public function test_personal_data_change_from_ess_waits_for_hr(): void
+    {
+        $this->v1('api-ess', 'POST', 'personal-data-changes', ['employee_no' => '9900000001', 'requested_by' => '9900000002',
+            'changes' => [['section' => 'personal', 'action' => 'edit', 'field' => 'phone_2', 'new_value' => '081200000009']]])->assertStatus(403);
+        $this->v1('api-users-new', 'POST', 'personal-data-changes', [])->assertStatus(403)->assertJsonPath('error.code', 'forbidden');
+        $this->v1('api-ess', 'GET', 'personal-data-changes?employee_no=9900000001')->assertOk()->assertJsonCount(0, 'data');
     }
 
     public function test_limit_per_minute_and_the_call_log(): void

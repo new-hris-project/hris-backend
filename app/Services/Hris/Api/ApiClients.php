@@ -10,7 +10,7 @@ use RuntimeException;
 /**
  * The applications that call API v1, one key each (docs/KONTRAK-API-FULL-API.md part 9). The key is kept only as an HMAC.
  * Scopes: employees.read, employees.batch, employees.search, employees.status, employees.superiors, employees.subordinates,
- * employees.details, masters.read or masters.read:<name>|<name>, fields.personal (birth date, addresses, phones, personal email).
+ * employees.details, masters.read or masters.read:<name>|<name>, org.read, pdc.read, pdc.write, fields.personal (birth date, addresses, phones, personal email).
  */
 class ApiClients
 {
@@ -18,8 +18,8 @@ class ApiClients
     public const PRESETS = [
         'api-users-new' => [['employees.status', 'employees.read', 'employees.batch', 'employees.superiors'], 6000],
         'api-ess' => [['employees.read', 'employees.batch', 'employees.search', 'employees.status', 'employees.superiors', 'employees.subordinates',
-            'employees.details', 'masters.read', 'fields.personal'], 6000],
-        'portal' => [['employees.search', 'masters.read'], 1200],
+            'employees.details', 'masters.read', 'fields.personal', 'org.read', 'pdc.read', 'pdc.write'], 6000],
+        'portal' => [['employees.search', 'masters.read', 'org.read'], 1200],
         'psikotes' => [['employees.read', 'masters.read:companies|locations'], 600],
         'web-career' => [['masters.read:companies|locations|countries|provinces|cities|religions|schools|majors'], 1200],
     ];
