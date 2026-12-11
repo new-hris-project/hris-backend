@@ -195,10 +195,22 @@ database/full-api/check-orphans.ps1 -Client <mariadb.exe> -Cnf <cnf> -Port 3308
 
 Perbedaan yang disengaja: `hris_api.settings` memakai 2 baris lama (bukan baris awal `hris:migrate`); tabel `migrations` `hris_api` berisi migration build sendiri (27 baris).
 
-Belum dikerjakan di langkah 3 (lanjutan):
-- master kecil `hr_master_2026` → koleksi `master_records`;
-- slip 2018–2025 dari `payroll_2026` → payroll HRIS (hanya baca);
-- tempat untuk kolom yang hanya ada di tabel salinan (bagian 12).
+### 5.1 Pemeriksaan lanjutan langkah 3 (11-12-2026)
+
+**Master kecil `hr_master_2026`.** Ke-15 tabel (`mst_kop_surat`, `mst_tipe_ptkp`, `mst_terminasi`, `mst_pelanggaran`, `mst_tingkat_peringatan*`, `mst_penomoran`, `mst_unit_bisnis`, `mst_*_bpjs_map`, `mst_kecamatan`, `mst_logo_perusahaan`, `mst_tipe_akun_bank`) **kosong** di snapshot lokal. HRIS sudah punya koleksinya sendiri di `master_records` (misalnya `/pelanggaran` 68, `/tingkat_peringatan` 6, `/unit_bisnis` 7, `/ptkp` 3, `/__terminasi` 22). Tidak ada yang dipindah. Runbook production: cek isi tabel ini di production dulu; isi yang belum ada di koleksi HRIS dilaporkan, tidak dibuang.
+
+**Isi `hr_master_2026` / `hr_transaksi_2026` yang tidak dipindah.** Semua tabel berisi lainnya adalah salinan LegacySync (sumbernya HRIS sendiri), kecuali `bak_20261205_mst_kota_is_kota_besar` (cadangan lama, tetap di arsip).
+
+**Kolom yang hanya ada di tabel salinan**, diperiksa di backup production 02-12 (hanya jumlah, tanpa nilai):
+
+| Kolom lama | Isi di production | Di HRIS | Usul |
+|---|---:|---|---|
+| `mst_biodata.nomor_npwp` | 11.733 | `employees.tax_number_*` (terisi 3.730 dari 4.184 karyawan) | sudah ada |
+| `mst_biodata.alamat_npwp` | 12.320 | **belum ada tempat**; laporan PDC (`PdcReportCatalog` `npwp_address`) masih membaca tabel salinan | tambah kolom alamat NPWP di `employees` dan isi dari data lama (menunggu keputusan user) |
+| `trn_keluarga.nik_karyawan` | 59 | belum ada; detail keluarga HRIS tidak menyimpan id lama, jadi pencocokan otomatis tidak pasti | dilaporkan ke HR (menunggu keputusan user) |
+| `trn_keluarga.tanggal_nikah`, `student_until`; `trn_pendidikan.nama_fakultas`; `trn_kartu_tanda_pengenal.file_path` | 0 | (`tgl_nikah`, `fakultas` sudah ada di form New Employee) | tidak ada data untuk dipindah |
+
+**Slip 2018–2025.** Sumbernya `payroll_2026.trn_gaji_final` / `_detail` di production (backup 02-12: sekitar 280 ribu slip dan 466 ribu baris detail). `hris_full` berisi payroll 2026 hasil `hris:full-import`. Cara impor riwayat menunggu keputusan user (bagian 12).
 
 ---
 
