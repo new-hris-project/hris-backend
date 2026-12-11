@@ -169,12 +169,14 @@ final class Tax
     }
 
     /** The allowance of the whole year. $gross is without the allowance; $own is the income of which the employee pays the tax. */
-    public function grossUpYear(mixed $gross, mixed $own, mixed $pension, mixed $ownPension, int $count, string $status, string $reason): array
+    public function grossUpYear(mixed $gross, mixed $own, mixed $pension, mixed $ownPension, int $count, string $status, string $reason, mixed $previousNet = 0, mixed $previousTax = 0): array
     {
-        $year = function (mixed $g, mixed $pension) use ($count, $status, $reason): array {
+        $year = function (mixed $g, mixed $pension) use ($count, $status, $reason, $previousNet): array {
             $cost = $this->jobCost($g, $count);
             $net = Q::sub($g, $cost, $pension);
-            $forTax = $reason === 'Death' ? Q::mul(Q::div($net, $count), 12) : $net;
+            // the neto of the previous employer (Last SPT) counts for the year, as in yearly()
+            $withPrevious = Q::add($net, $previousNet);
+            $forTax = $reason === 'Death' ? Q::mul(Q::div($withPrevious, $count), 12) : $withPrevious;
             $taxable = Q::max(0, Q::mul(Q::floor(Q::div(Q::sub($forTax, $this->free($status)), 1000)), 1000));
             $p = $this->progressive($taxable);
 
@@ -185,7 +187,8 @@ final class Tax
         $x = Q::max(0, $this->settle(fn (BigRational $x) => Q::sub($year(Q::add($gross, $x), $pension)['tax'], $ownTax)));
         $final = $year(Q::add($gross, $x), $pension);
 
-        return ['X' => Q::round($x), 'tC' => Q::round($ownTax), 'F' => $final, 'tax' => Q::round($final['tax'])];
+        // the PPh 21 of the previous employer (Last SPT) was paid there
+        return ['X' => Q::round($x), 'tC' => Q::round($ownTax), 'F' => $final, 'tax' => Q::round(Q::sub($final['tax'], $previousTax))];
     }
 
     /** Repeats until the result does not change any more (less than 0.5). */

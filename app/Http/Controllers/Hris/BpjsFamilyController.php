@@ -61,6 +61,8 @@ class BpjsFamilyController extends HrisController
         return $this->ok($this->atomic(function () use ($request, $id, $v, $me) {
             $e = $this->employee($request, (int) $id, true);
             $cols = $this->columns($e, $v['data'], null);
+            // a processed or posted payroll keeps the data it used (findings 11-12-2026)
+            app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, null, $cols, 'add this member');
             $new = $this->db()->table(self::TABLE)->insertGetId($cols + ['employee_id' => $e->id, 'is_active' => true, 'created_at' => HrisTime::now(), 'created_by' => $me->id]);
             $view = $this->view($this->db()->table(self::TABLE)->where('id', $new)->first());
             $this->log($me, 'Add', $e->employee_no, null, $view);
@@ -83,7 +85,9 @@ class BpjsFamilyController extends HrisController
             if (! $v['is_active'] && $v['data']) {
                 throw new HrisStop(422, 'DATA', 'Do not change the data of a member that you remove.');
             }
-            $this->saveVersion(self::TABLE, $old->id, $v['version'], $v['is_active'] ? $this->columns($e, $v['data'], $old) : ['is_active' => false], $me);
+            $save = $v['is_active'] ? $this->columns($e, $v['data'], $old) : ['is_active' => false];
+            app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, (array) $old, $save, $v['is_active'] ? 'change this member' : 'remove this member');
+            $this->saveVersion(self::TABLE, $old->id, $v['version'], $save, $me);
             $after = $this->view($this->db()->table(self::TABLE)->where('id', $old->id)->first());
             $this->log($me, $v['is_active'] ? 'Edit' : 'Delete', $e->employee_no, $this->view($old), $after);
 

@@ -66,7 +66,7 @@ class PayrollController extends HrisController
             } catch (\Throwable) {
                 $tpRate = $ikRate = $warn = null;
             }
-            $out[] = ['employee_no' => $r->employee_no, 'full_name' => $r->full_name, 'join_date' => $r->e_join, 'resign_date' => $r->e_resign, 'status' => $r->status,
+            $out[] = ['employee_no' => $r->employee_no, 'full_name' => $r->full_name, 'join_date' => $r->join_date ?? ($run->is_historical ? $r->e_join : null), 'resign_date' => $r->resign_date ?? ($run->is_historical ? $r->e_resign : null), 'status' => $r->status,
                 'share' => Q::text(Q::n($pr['now'] ?? 1)), 'carry' => Q::text(Q::n($pr['carry'] ?? 0)), 'deferred' => (bool) ($pr['deferred'] ?? false),
                 'tp_rate' => $tpRate, 'ik_rate' => $ikRate, 'warning' => $warn,
                 'tp' => Q::text($paid[$rules->tp] ?? 0), 'ik' => Q::text($paid[$rules->ik] ?? 0), 'bpc' => Q::text($paid[$rules->policy['bpc_code'] ?? 'I15'] ?? 0)];
@@ -93,16 +93,22 @@ class PayrollController extends HrisController
         // the job before the change (end of the month before) and from the effective date: a posted PCN counts by its
         // effective date, a PCN still In Progress or Approved up to that date gives the new job too (the user, 03-12-2026:
         // the current salary must read the old golongan and the new salary the new one)
-        $old = $this->criteriaAt($id, $before, null, (string) ($v['template'] ?? ''));
+        $old = $this->criteriaAt($id, $before, null, (string) ($v['template'] ?? ''), $v['date'], $sk);
         $pending = $this->db()->table('transactions')->where('employee_id', $id)->where('type', '/employee_movement')->whereIn('status', ['Open', 'Approved'])
             ->where('effective_date', '<=', $v['date'])->orderByDesc('effective_date')->orderByDesc('id')->value('data');
-        $new = $this->criteriaAt($id, $p, $pending ? json_decode((string) $pending, true) : null, (string) ($v['template'] ?? ''));
+        $new = $this->criteriaAt($id, $p, $pending ? json_decode((string) $pending, true) : null, (string) ($v['template'] ?? ''), null, $sk);
 
-        return $this->ok(['items' => (object) $old, 'new' => (object) $new]);
+        // sk: the items by criteria paid from the salary decision; the form saves their new amount in the salary decision
+        return $this->ok(['items' => (object) $old, 'new' => (object) $new, 'sk' => $sk]);
     }
 
-    /** The items by criteria of the job of employee $id at the end of month $p, with the proposed job of a PCN not posted yet. */
-    private function criteriaAt(int $id, string $p, ?array $pcn, string $template): array
+    /**
+     * The items by criteria of the job of employee $id at the end of month $p, with the proposed job of a PCN not posted yet.
+     * An item paid from the salary decision (Paid from Salary Decision = Yes) has as current amount ($current = the effective
+     * date) the amount of the salary decision in force the day before, and as new amount ($current = null) what Salary by
+     * Criteria maps to the job (UAT 11-12-2026: I08 showed 0 although the current salary has it).
+     */
+    private function criteriaAt(int $id, string $p, ?array $pcn, string $template, ?string $current, ?array &$sk = null): array
     {
         $data = app(\App\Services\Hris\Payroll\PayrollData::class)->load([$id], substr($p, 0, 4));
         $e = $data->employee($id, $p);
@@ -114,8 +120,26 @@ class PayrollController extends HrisController
         }
         $items = array_values(array_filter(array_map('trim', explode(',', (string) ($data->master('/template_gaji', $template)['tpl_items'] ?? '')))));
         $out = [];
-        foreach ((new \App\Services\Hris\Payroll\Engine($data))->criteriaOfJob(array_map(fn ($x) => (string) $x, $job), $items, $p) as $code => $amount) {
+        $engine = new \App\Services\Hris\Payroll\Engine($data);
+        foreach ($engine->criteriaOfJob(array_map(fn ($x) => (string) $x, $job), $items, $p) as $code => $amount) {
             $out[$code] = Q::text($amount);
+        }
+        $codes = array_values(array_unique(array_column(array_filter($data->criteria($p), fn (array $h) => $h['sk'] && $h['by']), 'code')));
+        $sk = array_values(array_unique(array_merge($sk ?? [], $codes)));
+        if ($current !== null) {
+            $now = app(\App\Services\Hris\SalaryService::class)->at($id, date('Y-m-d', strtotime($current.' -1 day')))['items'];
+            foreach ($codes as $code) {
+                if (is_numeric($now[$code] ?? null) && (float) $now[$code] != 0) {
+                    $out[$code] = (string) $now[$code];
+                }
+            }
+        } elseif ($codes) {
+            $mapped = $engine->criteriaMapped(array_map(fn ($x) => (string) $x, $job + ['poh' => (string) ($e['poh'] ?? '')]), $p);
+            foreach ($codes as $code) {
+                if (isset($mapped[$code])) {
+                    $out[$code] = Q::text($mapped[$code]);
+                }
+            }
         }
 
         return $out;
@@ -292,7 +316,7 @@ class PayrollController extends HrisController
             $banks = $this->db()->table('master_records')->where('collection', '/bank')->pluck('name', 'record_key');
             $rows = $this->db()->table('payroll_payments as p')->join('payroll_results as r', 'r.id', '=', 'p.result_id')->join('employees as e', 'e.id', '=', 'r.employee_id')
                 ->where('p.run_id', $run->id)->where('p.status', 'Paid')->whereIn('p.part', $part === 'Non Upah' ? ['Non Upah'] : ['Upah', 'All'])->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'))
-                ->orderBy('e.employee_no')->get(['p.*', 'r.employee_id', 'e.employee_no', 'e.full_name', 'e.join_date', 'r.company_code', 'r.department_code', 'r.job_title_code',
+                ->orderBy('e.employee_no')->get(['p.*', 'r.employee_id', 'e.employee_no', 'e.full_name', 'e.join_date', 'r.join_date as r_join', 'r.company_code', 'r.department_code', 'r.job_title_code',
                     'r.job_level_code', 'r.physical_location_code', 'r.payroll_location_code', 'e.company_code as e_company', 'e.department_code as e_department', 'e.job_title_code as e_title',
                     'e.job_level_code as e_level', 'e.physical_location_code as e_location']);
             // for the Salary Payment report: the account type, the salary decision in force and who confirmed the payment
@@ -301,7 +325,16 @@ class PayrollController extends HrisController
             $types = $this->db()->table('employee_bank_accounts')->whereIn('employee_id', $ids)->whereNotNull('account_hash')->get(['employee_id', 'account_hash', 'account_type'])
                 ->mapWithKeys(fn ($a) => [$a->employee_id.'|'.$a->account_hash => $a->account_type]);
             $decisions = $this->db()->table('transactions')->whereIn('type', ['/trn_personal_salary', config('hris_new_employee.type')])->where('status', 'Posted')
-                ->whereIn('employee_id', $ids)->where('effective_date', '<=', $end)->orderBy('effective_date')->orderBy('id')->get(['employee_id', 'number', 'effective_date', 'effective_to'])->keyBy('employee_id');
+                ->whereIn('employee_id', $ids)->where('effective_date', '<=', $end)->orderBy('effective_date')->orderBy('id')->get(['employee_id', 'number', 'effective_date', 'effective_to', 'id'])->keyBy('employee_id');
+            // a Mass Salary Changes SK counts as the salary decision of each of its employees (the user, 11-12-2026)
+            foreach ($this->db()->table('transactions as t')->join('transaction_employees as m', 'm.transaction_id', '=', 't.id')->where('t.type', \App\Services\Hris\SalaryService::MASS)
+                ->where('t.status', 'Posted')->whereIn('m.employee_id', $ids)->where('t.effective_date', '<=', $end)
+                ->get(['m.employee_id', 't.number', 't.effective_date', 't.effective_to', 't.id']) as $m) {
+                $d = $decisions[$m->employee_id] ?? null;
+                if ($d === null || [(string) $m->effective_date, (int) $m->id] > [(string) $d->effective_date, (int) $d->id]) {
+                    $decisions[$m->employee_id] = $m;
+                }
+            }
             $template = $this->db()->table('employee_assignments')->where('type', 'SALARY_TEMPLATE')->where('is_active', true)->whereIn('employee_id', $ids)
                 ->where(fn ($q) => $q->whereNull('effective_from')->orWhere('effective_from', '<=', $end))->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $end))
                 ->orderBy('effective_from')->orderBy('id')->pluck('code', 'employee_id');
@@ -312,7 +345,7 @@ class PayrollController extends HrisController
                 'part' => $p->part, 'payment_date' => $p->payment_date, 'account_type' => $p->method === 'Cash' ? 'CASH' : ($types[$p->employee_id.'|'.$p->account_hash] ?? null),
                 // a result of before HRIS may not have the job; then the job of the employee is shown
                 'company_code' => $p->company_code ?: $p->e_company, 'department_code' => $p->department_code ?: $p->e_department, 'job_title_code' => $p->job_title_code ?: $p->e_title,
-                'job_level_code' => $p->job_level_code ?: $p->e_level, 'location_code' => $p->physical_location_code ?: $p->e_location, 'join_date' => $p->join_date, 'template' => $template[$p->employee_id] ?? null,
+                'job_level_code' => $p->job_level_code ?: $p->e_level, 'location_code' => $p->physical_location_code ?: $p->e_location, 'join_date' => $p->r_join ?: $p->join_date, 'template' => $template[$p->employee_id] ?? null,
                 'decision_no' => $decisions[$p->employee_id]->number ?? null, 'decision_date' => $decisions[$p->employee_id]->effective_date ?? null,
                 'decision_end' => $decisions[$p->employee_id]->effective_to ?? null, 'updated_at' => $p->updated_at ?? $p->created_at, 'updated_by' => $users[$p->updated_by ?? 0] ?? null]);
             $this->log($me, 'Export', $run, 'Bank file'.($part === 'All' ? '' : ' '.$part).', '.count($rows).' row(s)');
@@ -441,12 +474,15 @@ class PayrollController extends HrisController
     {
         $t = $this->payroll->totals($r);
         $thr = $run->type === 'THR';
+        // the job of the result; a result of before HRIS has none, then the job of the employee (user, 03-12-2026). A result made
+        // by HRIS keeps what it recorded when processed: a termination posted later does not give it a termination date
+        // (findings 11-12-2026)
+        $old = fn (string $col, string $now) => ($r->$col ?? null) ?: ($run->is_historical ? ($r->$now ?? null) : null);
 
         return ['id' => $r->id, 'employee_id' => $r->employee_id, 'employee_no' => $r->employee_no, 'full_name' => $r->full_name, 'status' => $r->status, 'revision' => $r->revision,
-            'company_code' => $r->company_code, 'department_code' => $r->department_code ?: ($r->e_department ?? null),
-            // the job of the result; a result of before HRIS has none, then the job of the employee (user, 03-12-2026)
-            'join_date' => $r->join_date ?? ($r->e_join ?? null), 'resign_date' => $r->resign_date ?? ($r->e_resign ?? null), 'job_title_code' => $r->job_title_code ?: ($r->e_title ?? null), 'job_level_code' => $r->job_level_code ?: ($r->e_level ?? null),
-            'location_code' => $r->physical_location_code ?: ($r->e_location ?? null), 'gross' => $thr ? $t['total'] : $t['gross'], 'tax' => ($t['dt'] ?? false) ? '0' : $t['pph'],
+            'company_code' => $r->company_code, 'department_code' => $old('department_code', 'e_department'),
+            'join_date' => $old('join_date', 'e_join'), 'resign_date' => $old('resign_date', 'e_resign'), 'job_title_code' => $old('job_title_code', 'e_title'), 'job_level_code' => $old('job_level_code', 'e_level'),
+            'location_code' => $old('physical_location_code', 'e_location'), 'payroll_location_code' => $r->payroll_location_code, 'employee_type_code' => $r->employee_type_code, 'gross' => $thr ? $t['total'] : $t['gross'], 'tax' => ($t['dt'] ?? false) ? '0' : $t['pph'],
             'net' => $thr ? Q::text(Q::sub($t['total'], $t['pph'])) : $t['thp']];
     }
 

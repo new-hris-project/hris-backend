@@ -86,7 +86,7 @@ class ModuleController extends HrisController
     public function index(Request $request)
     {
         $v = $request->validate(['collection' => ['required', 'string', 'max:100'], 'status' => ['nullable', 'string', 'max:50'], 'employee_no' => ['nullable', 'string', 'max:30'], 'search' => ['nullable', 'string', 'max:100'],
-            'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,200'],
+            'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,250'],
             'where' => ['nullable', 'array', 'max:3'], 'where.*' => ['nullable', 'string', 'max:200']]);
         $m = $this->known($request, $v['collection']);
         // a module without an employee (e.g. the contract letter of a candidate): the search looks inside the opened fields
@@ -147,6 +147,7 @@ class ModuleController extends HrisController
             $this->checkSetup($v['collection'], $data);
             $e = $m['employee'] ? $this->employee($me, (string) ($v['employee_no'] ?? '')) : null;
             DevelopmentRecords::check($v['collection'], $data, fn (string $y) => $this->appraisalTaken($e?->id, $y, null), $this->planStatus(...));
+            \App\Services\Hris\Payroll\LastSptCheck::check($v['collection'], $e?->id, $data);
             // a code of its own, or the number of the request: the same click never adds two records
             $key = ($data['kode'] ?? '') !== '' ? $data['kode'] : Str::lower($v['request_id']);
             $old = $this->store->query($v['collection'])->where('record_key', $key)->lockForUpdate()->first();
@@ -156,6 +157,10 @@ class ModuleController extends HrisController
                 }
 
                 return [$this->view($this->row($request, $old->id)), 200];
+            }
+            // a processed or posted payroll keeps the data it used (findings 11-12-2026)
+            if (! ($m['process'] || $this->approval($m) || ($m['draft'] ?? false))) {
+                app(\App\Services\Hris\PayrollMonthLock::class)->refuseModule($v['collection'], $e === null ? null : (int) $e->id, null, $data, 'add this record');
             }
             $id = $this->db()->table('module_records')->insertGetId($this->columns($v['collection'], $key, $data, $e) + [
                 'collection' => $v['collection'], 'record_key' => $key, 'status' => $m['process'] || $this->approval($m) || ($m['draft'] ?? false) ? 'Open' : 'Active', 'created_at' => HrisTime::now(), 'created_by' => $me->id]);
@@ -189,8 +194,12 @@ class ModuleController extends HrisController
             $data = $this->rules->check($m['fields'], $v['data'], $old);
             $this->checkSetup($name, $data + $old);
             DevelopmentRecords::check($name, $data + $old, fn (string $y) => $this->appraisalTaken($row->employee_id, $y, (int) $row->id), $this->planStatus(...));
+            \App\Services\Hris\Payroll\LastSptCheck::check($name, $row->employee_id === null ? null : (int) $row->employee_id, $data + $old);
             if (array_key_exists('kode', $data) && $data['kode'] !== ($old['kode'] ?? '')) {
                 throw new HrisStop(422, 'CODE', 'The code cannot be changed.');
+            }
+            if ($row->status === 'Active') {
+                app(\App\Services\Hris\PayrollMonthLock::class)->refuseModule($name, $row->employee_id === null ? null : (int) $row->employee_id, $old, $data + $old, 'change this record');
             }
             $this->saveVersion('module_records', $row->id, $v['version'], $this->store->columns($name, $row->record_key, [], $data + $old), $me);
             $view = $this->view($this->row($request, $row->id, true));
@@ -216,6 +225,12 @@ class ModuleController extends HrisController
             }
             if (in_array($v['status'], ['Rejected', 'Canceled'], true) && trim((string) ($v['reason'] ?? '')) === '') {
                 throw new HrisStop(422, 'REASON', 'Fill the reason.');
+            }
+            // Last SPT: also Approve, Unapprove and Cancel wait while its months are processed (the user, 11-12-2026)
+            \App\Services\Hris\Payroll\LastSptCheck::check($name, $row->employee_id === null ? null : (int) $row->employee_id, $this->store->fields($row));
+            if ($row->status === 'Active' || $v['status'] === 'Active') {
+                $f = $this->store->fields($row);
+                app(\App\Services\Hris\PayrollMonthLock::class)->refuseModule($name, $row->employee_id === null ? null : (int) $row->employee_id, $f + ['__status' => $row->status], $f + ['__status' => $v['status']], 'change its status');
             }
             $this->saveVersion('module_records', $row->id, $v['version'], ['status' => $v['status']], $me);
             $view = $this->view($this->row($request, $row->id, true));
@@ -307,6 +322,29 @@ class ModuleController extends HrisController
             ClearanceSetup::check($data, fn (string $c, string $code) => $code !== '' && ($c === ''
                 ? $this->db()->table('employees')->where('employee_no', $code)->exists()
                 : $this->db()->table('master_records')->where('collection', $c)->where('record_key', $code)->where('status', 'Active')->exists()));
+
+            return;
+        }
+        if ($collection === '/cnb_exception') {
+            // KPP, NPP, PPh Template, BPJS TK Template: a value of its master for some months (the user, 11-12-2026)
+            $over = \App\Services\Hris\Payroll\CnbOverride::TYPES[(string) ($data['type'] ?? '')] ?? null;
+            if ($over !== null) {
+                $value = trim((string) ($data['value'] ?? ''));
+                if ($value === '' || ! $this->db()->table('master_records')->where('collection', $over[2])->where('record_key', $value)->where('status', 'Active')->exists()) {
+                    throw new HrisStop(422, 'VALUE', 'Value: choose an active '.$data['type'].' of its master.');
+                }
+                if (($data['to'] ?? '') !== '' && substr((string) $data['to'], 0, 7) < substr((string) $data['from'], 0, 7)) {
+                    throw new HrisStop(422, 'TO', 'End month: not before the start month.');
+                }
+
+                return;
+            }
+            // C&B Diary: only salary items by criteria or by schedule (UAT 11-12-2026)
+            $item = json_decode((string) $this->db()->table('master_records')->where('collection', '/komponen_gaji')->where('record_key', (string) ($data['code'] ?? ''))
+                ->where('status', 'Active')->value('data'), true) ?: [];
+            if (! in_array($item['metode'] ?? '', ['Items by Criteria', 'Items by Schedule'], true)) {
+                throw new HrisStop(422, 'CODE', 'Code: choose a salary item with method Items by Criteria or Items by Schedule.');
+            }
 
             return;
         }

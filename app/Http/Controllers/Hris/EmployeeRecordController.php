@@ -78,7 +78,7 @@ class EmployeeRecordController extends HrisController
     public function history(Request $request)
     {
         $v = $request->validate(['kind' => ['required', 'string', 'max:50'], 'search' => ['nullable', 'string', 'max:100'],
-            'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,200']]);
+            'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,250']]);
         if ($v['kind'] === self::BANK) {
             throw new HrisStop(422, 'KIND', 'Bank accounts are read per employee.');
         }
@@ -140,6 +140,8 @@ class EmployeeRecordController extends HrisController
         return $this->ok($this->atomic(function () use ($request, $id, $kind, $v, $me) {
             $e = $this->employee($request, (int) $id, true);
             $cols = $this->columns($e, $kind, $v['data'], null);
+            // a processed or posted payroll keeps the data it used (findings 11-12-2026)
+            app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, null, $cols, 'add this record');
             $new = $this->db()->table($this->table($kind))->insertGetId($cols + ['employee_id' => $e->id, 'is_active' => true, 'created_at' => HrisTime::now(), 'created_by' => $me->id]
                 + ($kind === self::BANK ? [] : ['type' => $kind]));
             $view = $this->view($kind, $this->records($e->id, $kind)->where('id', $new)->first());
@@ -163,6 +165,7 @@ class EmployeeRecordController extends HrisController
                 throw new HrisStop(422, 'DATA', 'Do not change the data of a record that you remove.');
             }
             $save = $v['is_active'] ? $this->columns($e, $kind, $v['data'], $old) + ['is_active' => true] : ['is_active' => false];
+            app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, (array) $old, $save, $v['is_active'] ? 'change this record' : 'remove this record');
             $this->saveVersion($this->table($kind), $old->id, $v['version'], $save, $me);
             $new = $this->record($e->id, $kind, $old->id);
             $before = $this->view($kind, $old);
@@ -172,6 +175,38 @@ class EmployeeRecordController extends HrisController
                 property_exists($old, $secret) && $old->{$secret} !== $new->{$secret} ? 'The number was changed' : null);
 
             return $after;
+        }));
+    }
+
+    /**
+     * Deletes a bank account that was entered by mistake (UAT 11-12-2026: Delete in Employee Bank Account). The row is marked
+     * deleted and inactive (the application account may not remove rows of this table) and no list shows it any more. The
+     * payments keep their own copy of the account, so a paid salary does not change; a transfer that is prepared and not paid
+     * yet with this account stops the delete. Only bank accounts: the other records stay in the history (Remove).
+     */
+    public function destroy(Request $request, string $id, string $kind, string $record)
+    {
+        $v = $request->validate(['version' => ['required', 'integer', 'min:1']]);
+        if ($kind !== self::BANK) {
+            throw new HrisStop(409, 'READ_ONLY', 'Only a bank account can be deleted. Remove the record instead: it stays in the history.');
+        }
+        $this->may($request, $kind, 'Delete');
+        $me = $this->user($request);
+
+        return $this->ok($this->atomic(function () use ($request, $id, $kind, $record, $v, $me) {
+            $e = $this->employee($request, (int) $id, true);
+            $old = $this->record($e->id, $kind, (int) $record);
+            $prepared = $old->account_hash !== null && $this->db()->table('payroll_payments as p')->join('payroll_results as r', 'r.id', '=', 'p.result_id')
+                ->where('r.employee_id', $e->id)->where('p.status', 'Prepared')->where('p.account_hash', $old->account_hash)->exists();
+            if ($prepared) {
+                throw new HrisStop(409, 'IN_USE', 'A prepared transfer uses this account. Confirm or cancel that transfer first, or make the account inactive.');
+            }
+            app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, (array) $old, ['is_active' => false], 'delete this record');
+            $before = $this->view($kind, $old);
+            $this->saveVersion($this->table($kind), $old->id, $v['version'], ['is_active' => false, 'deleted_at' => HrisTime::now(), 'deleted_by' => $me->id], $me);
+            $this->log($me, 'Delete', $kind, $e->employee_no, $before, null, 'Deleted');
+
+            return ['deleted' => true];
         }));
     }
 
@@ -311,7 +346,7 @@ class EmployeeRecordController extends HrisController
 
     private function records(int $employee, string $kind)
     {
-        return $this->db()->table($this->table($kind))->where('employee_id', $employee)->when($kind !== self::BANK, fn ($q) => $q->where('type', $kind));
+        return $this->db()->table($this->table($kind))->where('employee_id', $employee)->when($kind !== self::BANK, fn ($q) => $q->where('type', $kind), fn ($q) => $q->whereNull('deleted_at'));
     }
 
     private function record(int $employee, string $kind, int $id): object

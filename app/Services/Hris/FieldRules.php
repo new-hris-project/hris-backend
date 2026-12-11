@@ -127,13 +127,15 @@ class FieldRules
         }
     }
 
-    /** The extra limits of a field: max, pattern, past. */
+    /** The extra limits of a field: max, pattern, past, future. */
     private function limits(array $f, string $v): ?string
     {
         return match (true) {
             isset($f['max']) && mb_strlen($v) > $f['max'] => 'Use at most '.$f['max'].' characters.',
             isset($f['pattern']) && preg_match($f['pattern'], $v) !== 1 => $f['message'],
             ! empty($f['past']) && $v > now(config('app.display_timezone', 'Asia/Jakarta'))->format('Y-m-d') => 'This date is in the future.',
+            // a card that is still valid (UAT New Employee, 11-12-2026): Valid Until is later than today
+            ! empty($f['future']) && $v <= now(config('app.display_timezone', 'Asia/Jakarta'))->format('Y-m-d') => 'Use a date later than today.',
             default => null,
         };
     }

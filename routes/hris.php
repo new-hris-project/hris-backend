@@ -138,11 +138,14 @@ Route::middleware('hris.session')->group(function () {
             Route::put('employees/{id}', [EmployeeController::class, 'update']);
             Route::post('employees/{id}/reveal', [EmployeeController::class, 'reveal']);
             Route::post('employees/{id}/details', [EmployeeController::class, 'addDetail']);
+            Route::post('employees/{id}/check-card', [EmployeeController::class, 'checkCard']);
             Route::put('employees/{id}/details/{detail}', [EmployeeController::class, 'updateDetail']);
             Route::post('employees/{id}/details/{detail}/reveal', [EmployeeController::class, 'reveal']);
         });
 
         Route::get('reports/payroll', [ReportController::class, 'payroll']);
+        // the same read with a long list of employees in the body
+        Route::post('reports/payroll', [ReportController::class, 'payroll']);
         Route::get('reports/data', [ReportController::class, 'data']);
 
         // the rights are those of the employee or the transaction
@@ -175,6 +178,13 @@ Route::middleware('hris.session')->group(function () {
         Route::get('payroll/loans', [PayrollSetupController::class, 'loans']);
         // End Schedule of Salary by Schedule (the user, 11-12-2026)
         Route::post('payroll/schedules/{id}/end', [\App\Http\Controllers\Hris\ScheduleEndController::class, 'end'])->whereNumber('id');
+        Route::post('payroll/schedules/{id}/extend', [\App\Http\Controllers\Hris\ScheduleEndController::class, 'extend'])->whereNumber('id');
+        // Mass Salary Changes: one SK for many employees (the user, 11-12-2026); rights and policies of Individual Salary Changes
+        Route::get('payroll/mass-salary', [\App\Http\Controllers\Hris\MassSalaryController::class, 'index']);
+        Route::get('payroll/mass-salary/{id}', [\App\Http\Controllers\Hris\MassSalaryController::class, 'show'])->whereNumber('id');
+        Route::post('payroll/mass-salary', [\App\Http\Controllers\Hris\MassSalaryController::class, 'store']);
+        Route::put('payroll/mass-salary/{id}', [\App\Http\Controllers\Hris\MassSalaryController::class, 'update'])->whereNumber('id');
+        Route::post('payroll/mass-salary/{id}/{action}', [\App\Http\Controllers\Hris\MassSalaryController::class, 'action'])->whereNumber('id')->whereIn('action', ['approve', 'unapprove', 'post', 'unpost', 'cancel']);
         Route::post('payroll/loans/{id}/eliminate', [PayrollSetupController::class, 'eliminate'])->whereNumber('id');
         Route::post('payroll/loans/{id}/undo', [PayrollSetupController::class, 'undoElimination'])->whereNumber('id');
         Route::get('payroll/statutory', [PayrollSetupController::class, 'statutory']);
@@ -186,6 +196,17 @@ Route::middleware('hris.session')->group(function () {
         Route::get('attendance/taps', [TimeController::class, 'taps']);
         Route::post('attendance/taps', [TimeController::class, 'upload']);
         Route::get('attendance/days', [TimeController::class, 'days']);
+        // Time Management (11-12-2026): menu, button and data scope are checked in TimeManagementController
+        Route::get('time/attendance', [\App\Http\Controllers\Hris\TimeManagementController::class, 'attendance']);
+        Route::get('time/daily-setup', [\App\Http\Controllers\Hris\TimeManagementController::class, 'setup']);
+        Route::post('time/daily-setup/item', [\App\Http\Controllers\Hris\TimeManagementController::class, 'saveItem']);
+        Route::post('time/daily-setup/cutoff', [\App\Http\Controllers\Hris\TimeManagementController::class, 'saveCutoff']);
+        Route::get('time/daily-wages/employees', [\App\Http\Controllers\Hris\TimeManagementController::class, 'calcEmployees']);
+        Route::post('time/daily-wages/calculate', [\App\Http\Controllers\Hris\TimeManagementController::class, 'calculate']);
+        Route::get('time/daily-wages', [\App\Http\Controllers\Hris\TimeManagementController::class, 'wagesReport']);
+        Route::get('time/daily-wages/{no}', [\App\Http\Controllers\Hris\TimeManagementController::class, 'wagesDetail'])->where('no', '[A-Za-z0-9._-]+');
+        Route::get('time/schedule', [\App\Http\Controllers\Hris\TimeManagementController::class, 'schedule']);
+        Route::post('time/schedule', [\App\Http\Controllers\Hris\TimeManagementController::class, 'changeShift']);
 
         // menu, button, data scope and status are checked in ModuleController
         Route::get('modules', [ModuleController::class, 'types']);
@@ -234,6 +255,17 @@ Route::middleware('hris.session')->group(function () {
         Route::get('payroll/runs', [PayrollController::class, 'index']);
         Route::get('payroll/candidates', [PayrollController::class, 'candidates']);
         Route::get('payroll/tax-year', [PayrollController::class, 'taxYear']);
+        // PPh 21 by the PPh items of the 1721-A1 (UAT 11-12-2026)
+        Route::get('pph/detail', [\App\Http\Controllers\Hris\PphController::class, 'detail']);
+        Route::get('pph/items', [\App\Http\Controllers\Hris\PphController::class, 'items']);
+        Route::post('pph/info', [\App\Http\Controllers\Hris\PphController::class, 'info']);
+        Route::get('pph/template/{code}', [\App\Http\Controllers\Hris\PphController::class, 'template']);
+        // PPh-21 Income Master per employee, year and month (UAT 11-12-2026)
+        Route::get('pph/income', [\App\Http\Controllers\Hris\PphIncomeController::class, 'index']);
+        Route::get('pph/income/months', [\App\Http\Controllers\Hris\PphIncomeController::class, 'approved']);
+        Route::get('pph/income/one', [\App\Http\Controllers\Hris\PphIncomeController::class, 'show']);
+        Route::post('pph/income', [\App\Http\Controllers\Hris\PphIncomeController::class, 'save']);
+        Route::post('pph/income/{id}/{action}', [\App\Http\Controllers\Hris\PphIncomeController::class, 'act'])->whereNumber('id')->where('action', 'approve|unapprove|cancel');
         Route::get('payroll/criteria', [PayrollController::class, 'criteria']);
         Route::get('payroll/rule-check', [PayrollController::class, 'ruleCheck']);
         Route::post('payroll/generate', [PayrollController::class, 'generate']);
@@ -259,6 +291,7 @@ Route::middleware('hris.session')->group(function () {
             Route::post('employees/{id}/records/{kind}', [EmployeeRecordController::class, 'store']);
             Route::put('employees/{id}/records/{kind}/{record}', [EmployeeRecordController::class, 'update']);
             Route::post('employees/{id}/records/{kind}/{record}/reveal', [EmployeeRecordController::class, 'reveal']);
+            Route::post('employees/{id}/records/{kind}/{record}/delete', [EmployeeRecordController::class, 'destroy']);
         });
 
         // menu, button, data scope and status are checked in NewEmployeeController

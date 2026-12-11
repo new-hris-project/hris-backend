@@ -38,7 +38,7 @@ class BankAccountController extends HrisController
         $this->allow($request, $menu, $this->schema->menus($menu)['open']);
         $today = HrisTime::today();
         $active = fn ($q) => $q->where('is_active', true)->where('effective_from', '<=', $today)->where(fn ($w) => $w->whereNull('effective_to')->orWhere('effective_to', '>=', $today));
-        $now = $this->db()->table('employee_bank_accounts')->select('employee_id')->where($active);
+        $now = $this->db()->table('employee_bank_accounts')->select('employee_id')->whereNull('deleted_at')->where($active);
         $q = $this->scope->employees($this->user($request))->where('employees.employment_status', 'Active')
             ->when($v['has'] === 'yes', fn ($w) => $w->whereIn('employees.id', $now), fn ($w) => $w->whereNotIn('employees.id', $now))
             ->when(trim((string) ($v['q'] ?? '')) !== '', fn ($w) => $w->where(fn ($x) => $x->where('employees.employee_no', 'like', '%'.trim($v['q']).'%')
@@ -47,7 +47,7 @@ class BankAccountController extends HrisController
         $total = (clone $q)->count();
         $emps = $q->orderBy('employees.employee_no')->offset(((int) ($v['page'] ?? 1) - 1) * $limit)->limit($limit)
             ->get(['employees.id', 'employees.employee_no', 'employees.full_name', 'employees.company_code', 'employees.department_code', 'employees.physical_location_code']);
-        $acc = $this->db()->table('employee_bank_accounts')->whereIn('employee_id', $emps->pluck('id'))->orderBy('effective_from')->orderBy('id')->get()->groupBy('employee_id');
+        $acc = $this->db()->table('employee_bank_accounts')->whereIn('employee_id', $emps->pluck('id'))->whereNull('deleted_at')->orderBy('effective_from')->orderBy('id')->get()->groupBy('employee_id');
         $names = fn (string $c) => $this->db()->table('master_records')->where('collection', $c)->pluck('name', 'record_key');
         [$banks, $cos, $deps, $locs] = [$names('/bank'), $names('/perusahaan'), $names('/department'), $names('/lokasi')];
 

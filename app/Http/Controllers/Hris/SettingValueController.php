@@ -22,10 +22,12 @@ class SettingValueController extends HrisController
         // the logo and the name of the company on the screens (the user, 05-12-2026)
         'brand' => ['/brand_setting', false],
         // the saved report templates of the Report Builder of Payroll, Medical and Recruitment (the user, 05-12-2026)
-        'rptPay' => ['/salary_analysis', true], 'rptMed' => ['/ess_medical_claims', true], 'rptRec' => ['/recruitment_candidate_database', true]];
+        'rptPay' => ['/salary_analysis', true], 'rptMed' => ['/ess_medical_claims', true], 'rptRec' => ['/recruitment_candidate_database', true],
+        // PPh-21 Analysis, the report builder of PPh 21 (UAT 11-12-2026)
+        'rptPph' => ['/payroll_process', true]];
 
     /** report templates: whoever may open the report may save a template, as in the old system */
-    private const OPEN_SAVE = ['rptPay', 'rptMed', 'rptRec'];
+    private const OPEN_SAVE = ['rptPay', 'rptMed', 'rptRec', 'rptPph'];
 
     /** setting => other menus that may read it */
     private const READ = ['sevTab' => ['/severance']];

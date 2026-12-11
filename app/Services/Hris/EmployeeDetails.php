@@ -23,17 +23,21 @@ class EmployeeDetails
         $get = fn (string $k) => isset($s[$k]) && ($data[$s[$k]] ?? '') !== '' ? $data[$s[$k]] : null;
         $from = $get('from');
         $to = $get('to');
+        if ($section === 'id_card') {
+            $this->card($data, $old);
+        }
         if ($from !== null && $to !== null && $to < $from) {
             throw ValidationException::withMessages([$s['to'] => ['The end date is before the start date.']]);
         }
         $cols = [];
         if (isset($s['number'])) {
-            $cols = array_key_exists($s['number'], $data) ? $this->sealed('number', 'employee:'.$section, $data[$s['number']]) : ($keep ?? []);
+            $sent = array_key_exists($s['number'], $data);
+            $cols = $sent ? $this->sealed('number', 'employee:'.$section, $data[$s['number']]) : ($keep ?? []);
             // the number itself is never kept in the data column
             unset($data[$s['number']], $old[$s['number']]);
             $hash = $cols['number_hash'] ?? null;
             if ($section === 'id_card' && $hash !== null && ! preg_match(config('hris_employee.shared_card'), $data['tipe'])) {
-                $this->onlyOwner($employee, $data['tipe'], $hash);
+                $this->onlyOwner($employee, $data['tipe'], $hash, $sent);
             }
         }
         if ($employee > 0 && isset($s['single']) && ($data[$s['single'][0]] ?? '') === $s['single'][1]) {
@@ -42,6 +46,41 @@ class EmployeeDetails
 
         return $cols + ['name' => $get('name'), 'type_code' => $get('type'), 'date_from' => $from, 'date_to' => $to,
             'data' => json_encode(array_merge($old, $data), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)];
+    }
+
+    /**
+     * Why a card number does not fit its type, or null (UAT New Employee, 11-12-2026). The number of digits comes from the
+     * master Identity Card Type (0 = free); without it a KTP has 16 digits. No spaces and no symbols in any number.
+     */
+    public function cardProblem(string $type, string $no): ?string
+    {
+        $m = DB::connection('hris')->table('master_records')->where('collection', '/id_card_type')->where(fn ($q) => $q->where('name', $type)->orWhere('record_key', $type))->value('data');
+        $set = json_decode((string) $m, true) ?: [];
+        $digits = array_key_exists('digits', $set) ? (int) $set['digits'] : (preg_match('/^KTP/i', $type) ? 16 : 0);
+        if ($digits > 0) {
+            return preg_match('/^\d{'.$digits.'}$/', $no) ? null : "$type: use exactly $digits digits, without spaces or symbols.";
+        }
+
+        return preg_match('/^[A-Za-z0-9]{1,50}$/', $no) ? null : "$type: use letters and digits only, without spaces or symbols.";
+    }
+
+    /** The number of a card fits its type; Valid Until is after the Issue Date. Only what was sent or changed is checked. */
+    private function card(array $data, array $old): void
+    {
+        $errors = [];
+        $no = trim((string) ($data['no'] ?? ''));
+        if (array_key_exists('no', $data) && $no !== '' && ($why = $this->cardProblem((string) ($data['tipe'] ?? ''), $no)) !== null) {
+            $errors['no'] = [$why];
+        }
+        $from = (string) ($data['terbit'] ?? '');
+        $to = (string) ($data['exp'] ?? '');
+        $changed = ($old['terbit'] ?? '') !== $from || ($old['exp'] ?? '') !== $to;
+        if ($from !== '' && $to !== '' && $to <= $from && $changed) {
+            $errors['exp'] = ['Valid Until must be after the Issue Date.'];
+        }
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
     }
 
     public function sealed(string $column, string $purpose, ?string $value): array
@@ -54,8 +93,10 @@ class EmployeeDetails
     /**
      * The cards of an upload that are already active cards of an employee, as the keys of $cards. The same rule as
      * onlyOwner, read before saving so the upload check can show it. It does not say who has the number.
+     * "active": an active employee has it, or a former employee with another birth date than "birth" (refused, UAT 11-12-2026);
+     * "taken": only a former employee with the same birth date has it (allowed: a rehire outside the rehire module).
      *
-     * @param  array<array{tipe?:string, no?:string}>  $cards
+     * @param  array<array{tipe?:string, no?:string, birth?:string}>  $cards
      */
     public function takenCards(array $cards): array
     {
@@ -73,17 +114,18 @@ class EmployeeDetails
         }
         $have = [];
         foreach (DB::connection('hris')->table('employee_details as d')->join('employees as e', 'e.id', '=', 'd.employee_id')->where('d.section', 'id_card')->where('d.is_active', true)
-            ->whereIn('d.number_hash', array_values(array_unique(array_column($want, 0))))->get(['d.number_hash', 'd.type_code', 'e.employment_status']) as $x) {
-            $k = $x->number_hash.'|'.mb_strtolower((string) $x->type_code);
-            $have[$k] = ($have[$k] ?? false) || $x->employment_status === 'Active';
+            ->whereIn('d.number_hash', array_values(array_unique(array_column($want, 0))))->get(['d.number_hash', 'd.type_code', 'e.employment_status', 'e.birth_date']) as $x) {
+            $have[$x->number_hash.'|'.mb_strtolower((string) $x->type_code)][] = $x;
         }
         $black = $this->blacklist();
         foreach ($want as $i => $w) {
             if (in_array($w[0], $black, true)) {
                 $out['blocked'][] = $i;
             }
+            $birth = trim((string) ($cards[$i]['birth'] ?? ''));
             if (isset($have[$w[0].'|'.$w[1]])) {
-                $out[$have[$w[0].'|'.$w[1]] ? 'active' : 'taken'][] = $i;
+                $refused = collect($have[$w[0].'|'.$w[1]])->contains(fn ($x) => $x->employment_status === 'Active' || ($birth !== '' && (string) $x->birth_date !== $birth));
+                $out[$refused ? 'active' : 'taken'][] = $i;
             }
         }
 
@@ -91,14 +133,47 @@ class EmployeeDetails
     }
 
     /**
-     * A card number of a blacklisted candidate stops the save. A number of another employee does not: the user decided on
-     * 02-12-2026 that it is only a warning (rehire, a commissioner in another company), shown by the upload check.
+     * A card number of a blacklisted candidate stops the save. A new number of an employee (Personal Data Center) is also
+     * refused when another employee has it (the user, 11-12-2026; this replaces the warning of 02-12-2026); see otherOwner.
+     * A New Employee (employee 0) is checked by NewEmployeeService, which knows the birth date.
      */
-    private function onlyOwner(int $employee, string $type, string $hash): void
+    private function onlyOwner(int $employee, string $type, string $hash, bool $sent = true): void
     {
         if (in_array($hash, $this->blacklist(), true)) {
             throw ValidationException::withMessages(['no' => ['This number belongs to a blacklisted candidate.']]);
         }
+        if ($employee > 0 && $sent && ($why = $this->otherOwner($employee, $type, $hash)) !== null) {
+            throw ValidationException::withMessages(['no' => [$why]]);
+        }
+    }
+
+    /**
+     * Why another employee's card stops this number, or null (the user, 11-12-2026, the same rule as New Employee): an active
+     * employee with the same type and number is refused; a former employee only when the birth date is not the same (the
+     * same birth date can be a rehire done outside the rehire module). The employee's own cards never count. It does not
+     * say who has the number. A family card is shared and never counts.
+     */
+    public function otherOwner(int $employee, string $type, string $hash): ?string
+    {
+        if (preg_match(config('hris_employee.shared_card'), $type)) {
+            return null;
+        }
+        $birth = (string) DB::connection('hris')->table('employees')->where('id', $employee)->value('birth_date');
+        foreach (DB::connection('hris')->table('employee_details as d')->join('employees as e', 'e.id', '=', 'd.employee_id')->where('d.section', 'id_card')->where('d.is_active', true)
+            ->where('d.number_hash', $hash)->where('d.employee_id', '<>', $employee)->get(['d.type_code', 'd.data', 'e.employment_status', 'e.birth_date']) as $x) {
+            $t = (string) ($x->type_code ?? (json_decode((string) $x->data, true)['tipe'] ?? ''));
+            if (mb_strtolower($t) !== mb_strtolower($type)) {
+                continue;
+            }
+            if ($x->employment_status === 'Active') {
+                return "$type: this number is used by another active employee.";
+            }
+            if ($birth === '' || (string) $x->birth_date !== $birth) {
+                return "$type: this number is used by a former employee with another birth date.";
+            }
+        }
+
+        return null;
     }
 
     /** @return string[] hashes of the identity numbers of blacklisted candidates */

@@ -325,7 +325,7 @@ class ImportService
         $seal = fn (string $v) => $this->vault->seal(SalaryVault::purpose('transaction_lines.amount', $employee), $v);
         $n = 0;
         foreach ($items ?? [] as $code => $amount) {
-            $this->db()->table('transaction_lines')->insert(['transaction_id' => $id, 'line_no' => ++$n, 'item_code' => (string) $code, 'amount_encrypted' => $seal($amount), 'effective_from' => $data['tanggal_efektif']]);
+            $this->db()->table('transaction_lines')->insert(['transaction_id' => $id, 'line_no' => ++$n, 'item_code' => (string) $code, 'amount_encrypted' => $seal($amount)]);
         }
         if (isset($t['line'])) {
             $get = fn (string $k) => isset($t['line'][$k]) && ($data[$t['line'][$k]] ?? '') !== '' ? $data[$t['line'][$k]] : null;

@@ -43,7 +43,14 @@ class MovementModule extends EmployeeModule
             $data['after_type'] = $to;
         }
         // acting (a Promotion to the employment type Acting, the user, 03-12-2026): it starts on the effective date and lasts the
-        // months that are given; the end is worked out
+        // months that are given; the end is worked out. Without months the Months of the Employment Type master are taken
+        // (findings 11-12-2026: ACTING has 6 months in the master)
+        if ($this->acting($data) && $this->months((string) ($data['acting_bulan'] ?? '')) < 1) {
+            $master = $this->typeMonths((string) $data['after_type']);
+            if ($master > 0) {
+                $data['acting_bulan'] = (string) $master;
+            }
+        }
         $data['acting_selesai'] = $this->acting($data) && $this->months($data['acting_bulan'] ?? '') > 0 ? $this->end($data['tanggal_efektif'], $this->months($data['acting_bulan'])) : '';
         // contract extension (the user, 03-12-2026): the start is always the Effective Date;
         // the user gives the months, the end date, or both. Without months they come from the end date.
@@ -126,6 +133,9 @@ class MovementModule extends EmployeeModule
         }
 
         $out += $this->followProblems($data, $employee);
+        if ($why = $this->kppClosed($data, $employee)) {
+            $out['tanggal_efektif'] = $why;
+        }
 
         $level = $this->levelProblem($type, $data, $employee);
         if ($level !== null) {
@@ -201,19 +211,17 @@ class MovementModule extends EmployeeModule
     }
 
     /**
-     * The date from which the KPP or the BPJS TK registration of this PCN counts. When the payroll of the PCN month is already
-     * processed for the employee, the Policy PCN says: the PCN effective date (the user then runs the PPh 21 final process) or
-     * the first day of the next month (the user, 09-12-2026).
+     * The date from which the KPP or the BPJS TK registration of this PCN counts. The KPP always starts on the PCN effective date:
+     * a PCN that changes it is refused once the payroll before it is processed (kppClosed, the user 11-12-2026; this replaces
+     * the KPP settings of 09-12-2026). The BPJS TK follows the Policy PCN: the effective date, or the next month when the payroll
+     * of the PCN month is already processed.
      */
     private function membershipDate(int $employee, string $kind, string $date): string
     {
-        // a new KPP starts N months after the month of the PCN, so the PPh 21 of the old KPP can be finalized first
-        // (Policy PCN "KPP change starts … months after the PCN month", default 2; 0 = the setting below; UAT 09-12-2026)
-        $months = $this->kppMonths();
-        if ($kind === 'KPP' && $months > 0) {
-            return (new DateTimeImmutable(substr($date, 0, 7).'-01'))->modify("+$months months")->format('Y-m-d');
+        if ($kind === 'KPP') {
+            return $date;
         }
-        $setting = $kind === 'KPP' ? ($this->policy('pcn_kpp') ?: 'Postponed 1 month') : ($this->policy('pcn_bpjstk') ?: 'Same as PCN effective date');
+        $setting = $this->policy('pcn_bpjstk') ?: 'Same as PCN effective date';
         if ($setting !== 'Postponed 1 month') {
             return $date;
         }
@@ -223,11 +231,54 @@ class MovementModule extends EmployeeModule
         return $processed ? (new DateTimeImmutable(substr($date, 0, 7).'-01'))->modify('+1 month')->format('Y-m-d') : $date;
     }
 
-    private function kppMonths(): int
+    /**
+     * Policy PCN "KPP change: payroll months before the effective month that must still be open" (default 1; 0 = no check).
+     * The user, 11-12-2026: "PCN perubahan KPP hrs diinputkan sblm proses payroll" - a KPP change on 01-12-2026 needs the payroll
+     * of November still open, so the PPh 21 of the old KPP is closed in November; entered after it, 01-01-2027 at the earliest.
+     */
+    private function kppClose(): int
     {
-        $v = $this->policy('pcn_kpp_months');
+        $v = $this->policy('pcn_kpp_close');
 
-        return $v === '' ? 2 : max(0, min(12, (int) $v));
+        return $v === '' ? 1 : max(0, min(12, (int) $v));
+    }
+
+    /** [old KPP, new KPP] when this PCN changes the KPP of the employee, else null. */
+    private function kppChange(array $data, object $employee): ?array
+    {
+        if (($data['after_company'] ?? '') === '' && ($data['after_location'] ?? '') === '' && ($data['after_level'] ?? '') === '') {
+            return null;
+        }
+        $v = fn (string $f, string $col) => ($data[$f] ?? '') !== '' ? (string) $data[$f] : (string) $employee->{$col};
+        try {
+            $new = Membership::resolve(['company' => $v('after_company', 'company_code'), 'location' => $v('after_location', 'physical_location_code'), 'level' => $v('after_level', 'job_level_code')])['KPP'] ?? null;
+        } catch (\App\Http\Controllers\Hris\HrisStop) {
+            return null;
+        }
+        $date = ($data['tanggal_efektif'] ?? '') !== '' ? $data['tanggal_efektif'] : HrisTime::today();
+        $old = (string) DB::connection('hris')->table('employee_assignments')->where('employee_id', $employee->id)->where('type', 'KPP')->where('is_active', true)
+            ->where('effective_from', '<=', $date)->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $date))->orderByDesc('effective_from')->value('code');
+
+        return $new === null || $new === $old ? null : [$old, $new];
+    }
+
+    /** Why this PCN cannot change the KPP on its effective date: a payroll month before it that must stay open is processed. */
+    private function kppClosed(array $data, object $employee): ?string
+    {
+        $n = $this->kppClose();
+        $date = (string) ($data['tanggal_efektif'] ?? '');
+        if ($n < 1 || $date === '' || ! ($kpp = $this->kppChange($data, $employee))) {
+            return null;
+        }
+        $first = (new DateTimeImmutable(substr($date, 0, 7).'-01'))->modify("-$n months")->format('Y-m');
+        $months = array_keys(app(\App\Services\Hris\PayrollMonthLock::class)->employee((int) $employee->id, $first));
+        if (! $months) {
+            return null;
+        }
+        $earliest = (new DateTimeImmutable(end($months).'-01'))->modify('+'.($n + 1).' months')->format('d-m-Y');
+
+        return 'This PCN changes the KPP'.($kpp[0] !== '' ? ' from '.$kpp[0] : '').' to '.$kpp[1].'. The payroll of '.implode(', ', $months).' is already processed, so the PPh 21 of the old KPP'
+            .' cannot be closed before the change. Enter a KPP change before the payroll of the month before it is processed. This PCN can be effective from '.$earliest.' at the earliest.';
     }
 
     /**
@@ -266,10 +317,7 @@ class MovementModule extends EmployeeModule
                 $at = in_array($kind, ['KPP', 'BPJS_EMPLOYMENT'], true) ? $this->membershipDate((int) $employee->id, $kind, $date) : $date;
                 $out['memberships'][] = ['label' => $label, 'from' => $name($c, $old), 'to' => $name($c, $new), 'date' => $at];
                 if ($kind === 'KPP') {
-                    $months = $this->kppMonths();
-                    $out['warnings'][] = $months > 0
-                        ? "The KPP changes from $at ($months month(s) after the PCN month). Until then the PPh 21 stays with ".$name($c, $old).': finalize its PPh 21 before the change.'
-                        : "The KPP changes from $at. Finalize the PPh 21 of ".$name($c, $old).' first (Personnel Policy › KPP change starts … months after the PCN month is 0).';
+                    $out['warnings'][] = "The KPP changes from $at. The PPh 21 of ".$name($c, $old).' is closed in the payroll of the month before: post this PCN before that payroll is processed.';
                 }
             }
         }
@@ -555,6 +603,14 @@ class MovementModule extends EmployeeModule
     private function end(string $start, int $months): string
     {
         return (new DateTimeImmutable($start))->modify("+$months months")->modify('-1 day')->format('Y-m-d');
+    }
+
+    /** The Months of an Employment Type in its master (0 when not set). */
+    private function typeMonths(string $type): int
+    {
+        $data = DB::connection('hris')->table('master_records')->where('collection', '/tipe_karyawan')->where('record_key', $type)->value('data');
+
+        return $this->months((string) ((json_decode((string) $data, true) ?: [])['bulan'] ?? ''));
     }
 
     private function months(string $value): int

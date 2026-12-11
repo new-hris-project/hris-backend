@@ -2,7 +2,8 @@
 
 // Fields of an employee that are changed directly. Company, organization, job, level, type, location, salary, contract and
 // resignation only change through a transaction (PCN, SK, termination …), so they are not in this list.
-$phone = ['type' => 'text', 'max' => 30, 'pattern' => '/^\+?[0-9][0-9 ().-]{4,28}$/', 'message' => 'Use digits only, with an optional + at the start.'];
+// UAT New Employee (11-12-2026): a phone number has at least 10 digits
+$phone = ['type' => 'text', 'max' => 30, 'pattern' => '/^\+?(?:[ ().-]*[0-9]){10,15}[ ().-]*$/', 'message' => 'Use 10 to 15 digits, with an optional + at the start.'];
 $year = ['type' => 'text', 'pattern' => '/^(19|20)\d\d$/', 'message' => 'Use a year of 4 digits.'];
 $yesNo = ['type' => 'bool'];
 $relation = ['type' => 'sel', 'options_from' => '/family_relation'];
@@ -13,7 +14,9 @@ return [
     'salary_menu' => '/current_salary',
 
     'fields' => [
-        'full_name' => ['type' => 'text', 'required' => true],
+        // UAT New Employee (11-12-2026): letters; one symbol (. , ' -) may follow a letter: "Muh. Andi. Budiman", not "Muh… Andi"
+        'full_name' => ['type' => 'text', 'required' => true, 'pattern' => "/^\\p{L}+(?:(?:[.,'’-]\\s*|\\s+)\\p{L}+)*[.,'’-]?$/u",
+            'message' => "Use letters only. One symbol (. , ' -) may follow a letter, e.g. Muh. Andi. Budiman."],
         'gender' => ['type' => 'sel', 'options' => ['Male', 'Female'], 'required' => true],
         'birth_date' => ['type' => 'date', 'required' => true, 'past' => true],
         'birth_place' => ['type' => 'text'],
@@ -80,10 +83,11 @@ return [
         'id_card' => ['type' => 'tipe', 'from' => 'terbit', 'to' => 'exp', 'number' => 'no', 'fields' => [
             'tipe' => ['type' => 'sel', 'options_from' => '/id_card_type', 'required' => true],
             'no' => ['type' => 'text', 'max' => 50, 'secret' => true, 'required' => true],
-            'penerbit' => ['type' => 'text'],
+            // UAT New Employee (11-12-2026): Issued By is letters; Valid Until is later than today and after the Issue Date
+            'penerbit' => ['type' => 'text', 'max' => 100, 'pattern' => "/^\\p{L}+(?:[\\s.,'’()\\/-]+\\p{L}+)*[.)]?$/u", 'message' => 'Use letters only.'],
             'terbit' => ['type' => 'date', 'past' => true],
             'seumur' => $yesNo,
-            'exp' => ['type' => 'date'],
+            'exp' => ['type' => 'date', 'future' => true],
             // the scan: "name · size · #attachment id", stored first by POST attachments (QA, 08-12-2026: it was refused)
             'file' => ['type' => 'text', 'max' => 255],
         ]],

@@ -420,6 +420,25 @@ class LetterTemplateController extends HrisController
         return $this->scope->transactions($this->user($request))->where('transactions.id', $id)->first(['transactions.*', 'employees.employee_no']) ?? throw $missing;
     }
 
+    /**
+     * Mass Salary Changes (the user, 11-12-2026): one letter per employee of the SK, with the formats of Salary Change. The
+     * employee must be in the SK and in the data scope; New basic salary is the basic salary of that employee in the SK.
+     */
+    private function massLetter(Request $request, int $id, string $no): object
+    {
+        $this->allow($request, SalaryService::MASS, $this->schema->transaction(SalaryService::TYPE)['menus']['open']);
+        $missing = new HrisStop(404, 'NOT_FOUND', 'This employee is not in this Mass Salary Changes.');
+        $t = $this->db()->table('transactions')->where('id', $id)->first() ?? throw $missing;
+        $e = $this->scope->employees($this->user($request))->join('transaction_employees as m', 'm.employee_id', '=', 'employees.id')->where('m.transaction_id', $id)
+            ->where('employees.employee_no', $no)->first(['employees.id', 'employees.employee_no']) ?? throw $missing;
+        $line = $this->db()->table('transaction_lines')->where('transaction_id', $id)->where('employee_id', $e->id)->where('item_code', config('hris.basic_items')[0])->first();
+        $basic = $line ? $this->vault->open(SalaryVault::purpose('transaction_lines.amount', (int) $e->id), $line->amount_encrypted) : null;
+
+        return (object) ['type' => SalaryService::TYPE, 'id' => $t->id, 'employee_id' => $e->id, 'employee_no' => $e->employee_no, 'number' => $t->number,
+            'data' => json_encode(['upah_baru' => $basic, 'deskripsi' => $t->description]), 'snapshot' => null, 'effective_date' => $t->effective_date,
+            'transaction_date' => $t->transaction_date, 'description' => $t->description];
+    }
+
     /** a transaction, or an employee for the letters of Employee Data (Surat Keterangan Kerja and the like) */
     private function from(): array
     {
@@ -428,6 +447,9 @@ class LetterTemplateController extends HrisController
 
     private function source(Request $request, array $v): object
     {
+        if (! empty($v['transaction_id']) && $this->db()->table('transactions')->where('id', (int) $v['transaction_id'])->value('type') === SalaryService::MASS) {
+            return $this->massLetter($request, (int) $v['transaction_id'], (string) ($v['employee_no'] ?? ''));
+        }
         if (! empty($v['transaction_id'])) {
             return $this->transaction($request, (int) $v['transaction_id']);
         }

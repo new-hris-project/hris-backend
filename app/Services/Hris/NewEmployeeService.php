@@ -381,28 +381,47 @@ class NewEmployeeService
         $kind = fn (string $t) => preg_match('/^KTP/i', $t) ? 'KTP' : (preg_match('/pas+por|kitas|kitap|visa|^SIM/i', $t) ? 'Limited' : 'Other');
         $seen = [];
         $mine = [];
-        foreach ($cards as $c) {
+        foreach ($cards as $i => $c) {
             $x = $c['data'];
             $t = $x['tipe'];
             if ($kind($t) === 'KTP' && $d['profile']['id_card_address'] === '') {
                 $this->error('profile.id_card_address', 'Fill the address of the KTP.');
             }
             if ($x['exp'] === '' && ($kind($t) === 'Limited' || $x['seumur'] === 'No')) {
-                $this->error('lists.id_card', "$t: fill the date until which it is valid.");
+                $this->error("lists.id_card.$i.exp", "$t: fill the date until which it is valid.");
             }
             if (isset($seen[$t.$c['number']['hash']])) {
-                $this->error('lists.id_card', "$t: the same number is entered twice.");
+                $this->error("lists.id_card.$i.no", "$t: the same number is entered twice.");
             }
             $seen[$t.$c['number']['hash']] = true;
-            if (! preg_match(config('hris_employee.shared_card'), $t)) {
-                $mine[mb_strtolower($t).'|'.$c['number']['hash']] = $t;
+            if (! preg_match(config('hris_employee.shared_card'), $t) && ! empty($c['number']['hash'])) {
+                $mine[mb_strtolower($t).'|'.$c['number']['hash']] = [$t, $i];
             }
         }
         foreach ($this->candidates($id) as $other) {
             foreach ($other['lists']['id_card'] as $c) {
-                $t = $mine[mb_strtolower($c['data']['tipe']).'|'.$c['number']['hash']] ?? null;
+                [$t, $i] = $mine[mb_strtolower($c['data']['tipe']).'|'.($c['number']['hash'] ?? '')] ?? [null, null];
                 if ($t !== null) {
-                    $this->error('lists.id_card', "$t: this number is already used by another new employee.");
+                    $this->error("lists.id_card.$i.no", "$t: this number is already used by another new employee.");
+                }
+            }
+        }
+        // UAT New Employee (11-12-2026): a number of an active employee is refused. A former employee with the same number and
+        // the same birth date is allowed (a rehire done outside the rehire module); with another birth date it is refused.
+        // The answer does not say who has the number.
+        if ($mine) {
+            $hashes = array_values(array_unique(array_map(fn ($k) => explode('|', $k, 2)[1], array_keys($mine))));
+            foreach ($this->db()->table('employee_details as d')->join('employees as e', 'e.id', '=', 'd.employee_id')->where('d.section', 'id_card')->where('d.is_active', true)
+                ->whereIn('d.number_hash', $hashes)->get(['d.number_hash', 'd.type_code', 'd.data', 'e.employment_status', 'e.birth_date']) as $x) {
+                $type = (string) ($x->type_code ?? (json_decode((string) $x->data, true)['tipe'] ?? ''));
+                [$t, $i] = $mine[mb_strtolower($type).'|'.$x->number_hash] ?? [null, null];
+                if ($t === null) {
+                    continue;
+                }
+                if ($x->employment_status === 'Active') {
+                    $this->error("lists.id_card.$i.no", "$t: this number is used by an active employee.");
+                } elseif ((string) $x->birth_date !== $d['profile']['birth_date']) {
+                    $this->error("lists.id_card.$i.no", "$t: this number is used by a former employee with another birth date.");
                 }
             }
         }
@@ -514,6 +533,12 @@ class NewEmployeeService
                 }
                 $no = $s['number'] ?? null;
                 $data = $this->fields("lists.$list.$i", $s['fields'], $row, ($was['data'] ?? []) + ($no && ! empty($was['number']) ? [$no => 'kept'] : []));
+                // the card number fits its type of the master (UAT New Employee, 11-12-2026)
+                // (read from what was sent, so it is also shown when another field of the card is wrong)
+                if ($list === 'id_card' && is_scalar($row['no'] ?? null) && trim((string) $row['no']) !== '' && is_scalar($row['tipe'] ?? null)
+                    && ($why = $this->details->cardProblem(trim((string) $row['tipe']), trim((string) $row['no']))) !== null) {
+                    $this->error("lists.$list.$i.no", $why);
+                }
                 $item = ['key' => $key, 'data' => $data];
                 if ($no) {
                     $item['number'] = array_key_exists($no, $data) ? $this->sealed('employee:'.$list, $data[$no]) : ($was['number'] ?? null);

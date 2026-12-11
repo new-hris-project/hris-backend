@@ -2,6 +2,7 @@
 
 namespace App\Services\Hris;
 
+use App\Services\Hris\Payroll\CnbOverride;
 use App\Services\Hris\Payroll\Q;
 use Illuminate\Support\Facades\DB;
 
@@ -50,8 +51,24 @@ class ReportData
     {
         $out = [];
         foreach (array_chunk(array_keys($no), 1000) as $ids) {
+            $by = [];
             foreach ($this->db()->table('employee_assignments')->where('type', $type)->where('is_active', true)->whereIn('employee_id', $ids)->orderBy('employee_id')->orderBy('effective_from')->orderBy('id')->get() as $r) {
-                $out[] = ['id' => $r->id, 'nik' => $no[$r->employee_id]] + array_map(fn ($v) => $v ?? '', $map($r));
+                $by[$r->employee_id][] = $r;
+            }
+            // the C&B Diary exceptions (KPP, NPP, templates) in their months, as the payroll uses them (the user, 11-12-2026)
+            foreach (CnbOverride::load(array_keys($by)) as $id => $types) {
+                if (isset($types[$type])) {
+                    $rows = CnbOverride::apply(array_map(fn ($r) => (array) $r, $by[$id]), $types[$type], 'effective_from', ['code' => 'code', 'registration_code' => 'registration_code']);
+                    $by[$id] = array_map(fn ($r) => (object) $r, $rows);
+                }
+            }
+            foreach ($by as $id => $list) {
+                $seen = [];
+                foreach ($list as $r) {
+                    // a record cut by an exception is listed once per part, each with an id of its own
+                    $n = $seen[$r->id] = ($seen[$r->id] ?? 0) + 1;
+                    $out[] = ['id' => $n > 1 ? $r->id.'.'.$n : $r->id, 'nik' => $no[$id]] + array_map(fn ($v) => $v ?? '', $map($r));
+                }
             }
         }
 
@@ -61,7 +78,7 @@ class ReportData
     private function member(object $r): array
     {
         return ['member_no' => $r->member_no_encrypted === null ? '' : $this->sensitive->open('employee:'.$r->type, $r->member_no_encrypted),
-            'membership' => $r->is_member === null || $r->is_member ? 'Active' : 'Inactive', 'membership_date' => $r->effective_from, 'start_date' => $r->effective_from, 'end_of_membership' => $r->effective_to];
+            'membership' => $r->is_member === null || $r->is_member ? 'Active' : 'Inactive', 'membership_date' => $r->_start ?? $r->effective_from, 'start_date' => $r->effective_from, 'end_of_membership' => $r->effective_to];
     }
 
     private function loans(array $no): array

@@ -1,0 +1,333 @@
+<?php
+
+namespace App\Http\Controllers\Hris;
+
+use App\Services\Hris\AccessService;
+use App\Services\Hris\AuditService;
+use App\Services\Hris\EmployeeScope;
+use App\Services\Hris\ModuleStore;
+use App\Services\Hris\Payroll\Engine;
+use App\Services\Hris\Payroll\IncomeMaster;
+use App\Services\Hris\Payroll\PayrollData;
+use App\Services\Hris\Payroll\Q;
+use App\Services\Hris\SchemaService;
+use App\Services\Hris\SessionService;
+use Illuminate\Http\Request;
+
+/**
+ * PPh-21 Income Master (UAT 11-12-2026, as Pro-Int): per employee and year, the income of each month by PPh item of the
+ * 1721-A1 and by method (Netto, Gross Up), for months that are not paid by the payroll of HRIS (before go-live, outside
+ * payroll). One record per employee and year that is not canceled: Open (can be changed) -> Approved. The amounts are only
+ * kept in the sealed part; the audit says which record was changed. Item 02 (Tunjangan PPh) is calculated, never entered.
+ */
+class PphIncomeController extends HrisController
+{
+    private const COLLECTION = IncomeMaster::COLLECTION;
+
+    private const MENU = '/pph_income_master';
+
+    /** the PPh items that are entered; their names come from the PPh Item master */
+    private const INPUT = IncomeMaster::INPUT;
+
+    private const CALCULATED = IncomeMaster::CALCULATED;
+
+    private const METHODS = ['netto' => 'Netto', 'gross' => 'Gross Up'];
+
+    public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private EmployeeScope $scope,
+        private SchemaService $schema, private ModuleStore $store)
+    {
+        parent::__construct($sessions, $audit, $access);
+    }
+
+    /** The records of a year (or every year) of the employees in the data scope, without amounts. */
+    public function index(Request $request)
+    {
+        $v = $request->validate(['year' => ['nullable', 'regex:/^(19|20)\d{2}$/']]);
+        $this->allow($request, self::MENU, $this->menus());
+        $rows = $this->store->query(self::COLLECTION)->join('employees as e', 'e.id', '=', 'module_records.employee_id')
+            ->whereIn('module_records.employee_id', $this->scope->employees($this->user($request))->select('employees.id'))
+            ->when($v['year'] ?? null, fn ($q, $y) => $q->where('module_records.record_date', $y.'-01-01'))
+            ->orderByDesc('module_records.record_date')->orderBy('e.employee_no')
+            ->get(['module_records.id', 'module_records.status', 'module_records.version', 'module_records.data', 'module_records.updated_at', 'e.employee_no', 'e.full_name']);
+
+        return $this->ok($rows->map(function ($r) {
+            $d = json_decode((string) $r->data, true) ?: [];
+
+            return ['id' => (int) $r->id, 'employee_no' => $r->employee_no, 'full_name' => $r->full_name, 'year' => (string) ($d['year'] ?? ''), 'months' => $d['months'] ?? [],
+                'reason' => (string) ($d['reason'] ?? ''), 'status' => $r->status, 'version' => (int) $r->version, 'updated_at' => $r->updated_at];
+        })->values()->all());
+    }
+
+    /**
+     * The Approved months of a year of the employees in the data scope, per PPh item with the calculated Tunjangan PPh (02)
+     * and the PPh 21: the 1721-A1 counts them like payroll months. Months paid by the payroll are left out.
+     */
+    public function approved(Request $request)
+    {
+        $v = $request->validate(['year' => ['required', 'regex:/^(19|20)\d{2}$/']]);
+        $this->allow($request, '/bupot_a1', array_values(array_unique(array_merge($this->menus(), $this->schema->menus('/bupot_a1')['open']))));
+        $recs = $this->store->query(self::COLLECTION)->where('status', 'Approved')->where('record_date', $v['year'].'-01-01')
+            ->whereIn('employee_id', $this->scope->employees($this->user($request))->select('employees.id'))->get();
+        if ($recs->isEmpty()) {
+            return $this->ok([]);
+        }
+        $ids = $recs->pluck('employee_id')->map(fn ($x) => (int) $x)->all();
+        $no = $this->db()->table('employees')->whereIn('id', $ids)->pluck('employee_no', 'id');
+        $engine = new Engine(app(PayrollData::class)->load($ids, $v['year']));
+        $out = [];
+        foreach ($recs as $r) {
+            $by = IncomeMaster::byMonth($this->store->fields($r), $v['year']);
+            foreach ($engine->incomeTax((int) $r->employee_id, $v['year']) as $p => $t) {
+                $items = [];
+                foreach ($by[$p] ?? ['netto' => [], 'gross' => []] as $part) {
+                    foreach ($part as $code => $amount) {
+                        $items[$code] = ($items[$code] ?? 0) + $amount;
+                    }
+                }
+                $items['02'] = (int) Q::text($t['allow']);
+                $out[] = ['no' => $no[$r->employee_id] ?? null, 'period' => $p, 'items' => $items, 'pph' => Q::text(Q::round($t['pph'])), 'final' => $t['final']];
+            }
+        }
+
+        return $this->ok($out);
+    }
+
+    /** One employee and year: the employee, the PPh items, the months paid by payroll and the record that is not canceled. */
+    public function show(Request $request)
+    {
+        $v = $request->validate(['employee' => ['required', 'string', 'max:30'], 'year' => ['required', 'regex:/^(19|20)\d{2}$/']]);
+        $this->allow($request, self::MENU, $this->menus());
+        $e = $this->employee($this->user($request), $v['employee'], false);
+        $r = $this->current((int) $e->id, $v['year'], false);
+        $f = $r ? $this->store->fields($r) : [];
+
+        return $this->ok(['employee' => ['no' => $e->employee_no, 'name' => $e->full_name, 'job_title' => $e->job_title_code, 'job_title_name' => $this->name('/posisi', $e->job_title_code),
+            'organization' => $e->department_code, 'organization_name' => $this->name('/department', $e->department_code), 'company' => $e->company_code],
+            'items' => $this->items(), 'calculated' => self::CALCULATED, 'methods' => self::METHODS, 'paid' => $this->paid((int) $e->id, $v['year']),
+            'tax' => $r ? $this->tax((int) $e->id, $v['year'], $f) : (object) [],
+            'record' => $r ? ['id' => (int) $r->id, 'status' => $r->status, 'version' => (int) $r->version, 'reason' => (string) ($f['reason'] ?? ''),
+                'netto' => $f['netto'] ?? (object) [], 'gross' => $f['gross'] ?? (object) []] : null]);
+    }
+
+    /** Saves the months of one employee and year (a new record or the Open one). */
+    public function save(Request $request)
+    {
+        $v = $request->validate(['employee' => ['required', 'string', 'max:30'], 'year' => ['required', 'regex:/^(19|20)\d{2}$/'], 'version' => ['nullable', 'integer'],
+            'reason' => ['nullable', 'string', 'max:300'], 'netto' => ['present', 'array'], 'gross' => ['present', 'array']]);
+        $me = $this->user($request);
+
+        return $this->ok($this->atomic(function () use ($request, $v, $me) {
+            $e = $this->employee($me, $v['employee'], true);
+            $r = $this->current((int) $e->id, $v['year'], true);
+            $this->allow($request, self::MENU, $this->menus(), $r ? 'Edit' : 'Add');
+            if ($r && $r->status !== 'Open') {
+                throw new HrisStop(409, 'STATUS', 'Only an Open record can be changed. Unapprove it first.');
+            }
+            if ($r && (int) $r->version !== (int) ($v['version'] ?? -1)) {
+                throw new HrisStop(409, 'CHANGED', 'Someone else changed this record. Reload it and try again.');
+            }
+            $amounts = ['netto' => $this->amounts($v['netto'], 'Netto'), 'gross' => $this->amounts($v['gross'], 'Gross Up')];
+            $months = $this->months($amounts);
+            if (! $months) {
+                throw new HrisStop(422, 'EMPTY', 'Fill in at least one amount.');
+            }
+            $this->notPaid((int) $e->id, $v['year'], $months);
+            $this->taxClosed((int) $e->id, $v['year'], array_merge($months, $r ? ($this->store->fields($r)['months'] ?? []) : []), 'save this record');
+            $data = ['year' => $v['year'], 'months' => $months, 'reason' => trim((string) ($v['reason'] ?? ''))];
+            $key = $e->employee_no.'|'.$v['year'];
+            $cols = $this->store->columns(self::COLLECTION, $key, $data, $amounts) + ['employee_id' => $e->id, 'company_code' => $e->company_code,
+                'location_code' => $e->physical_location_code, 'department_code' => $e->department_code, 'job_level_code' => $e->job_level_code];
+            $now = \App\Services\Hris\HrisTime::now();
+            if ($r) {
+                $this->saveVersion('module_records', (int) $r->id, (int) $r->version, $cols, $me);
+                $id = (int) $r->id;
+            } else {
+                $id = (int) $this->db()->table('module_records')->insertGetId($cols + ['collection' => self::COLLECTION, 'record_key' => $key, 'record_date' => $v['year'].'-01-01',
+                    'status' => 'Open', 'version' => 1, 'created_at' => $now, 'created_by' => $me->id, 'updated_at' => $now, 'updated_by' => $me->id]);
+            }
+            $this->audit->add(['action' => $r ? 'Edit' : 'Add', 'route' => self::MENU, 'record' => '#'.$id.' '.$e->employee_no.' '.$v['year'],
+                'detail' => 'months '.implode(',', $months)], $me);
+
+            return ['id' => $id];
+        }));
+    }
+
+    /** Approve, Unapprove or Cancel one record. */
+    public function act(Request $request, int $id, string $action)
+    {
+        $v = $request->validate(['version' => ['required', 'integer'], 'reason' => ['nullable', 'string', 'max:300']]);
+        $button = ['approve' => 'Approve', 'unapprove' => 'Unapprove', 'cancel' => 'Cancel'][$action] ?? throw new HrisStop(404, 'NOT_FOUND', 'This action is not found.');
+        $this->allow($request, self::MENU, $this->menus(), $button);
+        $me = $this->user($request);
+
+        return $this->ok($this->atomic(function () use ($v, $id, $button, $me) {
+            $r = $this->store->query(self::COLLECTION)->where('id', $id)->whereIn('employee_id', $this->scope->employees($me)->select('employees.id'))->lockForUpdate()->first()
+                ?? throw new HrisStop(404, 'NOT_FOUND', 'This record is not found.');
+            if ((int) $r->version !== (int) $v['version']) {
+                throw new HrisStop(409, 'CHANGED', 'Someone else changed this record. Reload it and try again.');
+            }
+            $need = ['Approve' => 'Open', 'Unapprove' => 'Approved', 'Cancel' => 'Open'][$button];
+            if ($r->status !== $need) {
+                throw new HrisStop(409, 'STATUS', "Only an $need record can be ".strtolower($button === 'Unapprove' ? 'unapproved' : $button.'ed').'.');
+            }
+            $f = $this->store->fields($r);
+            $this->taxClosed((int) $r->employee_id, (string) $f['year'], $f['months'] ?? [], strtolower($button).' this record');
+            if ($button === 'Approve') {
+                // the payroll may have paid one of these months since it was saved
+                $this->notPaid((int) $r->employee_id, (string) $f['year'], $f['months'] ?? []);
+            }
+            $reason = trim((string) ($v['reason'] ?? ''));
+            if ($button === 'Cancel' && $reason === '') {
+                throw new HrisStop(422, 'REASON', 'Fill in the reason.');
+            }
+            $set = ['status' => ['Approve' => 'Approved', 'Unapprove' => 'Open', 'Cancel' => 'Canceled'][$button]];
+            if ($button === 'Cancel') {
+                // the key is freed for a new record of the same employee and year; the sealed part is bound to the key
+                $key = mb_substr($r->record_key, 0, 160).'~canceled'.$r->id;
+                $data = array_diff_key($f, ['netto' => 1, 'gross' => 1]);
+                $set += $this->store->columns(self::COLLECTION, $key, ['reason' => $reason] + $data, ['netto' => $f['netto'] ?? [], 'gross' => $f['gross'] ?? []]) + ['record_key' => $key];
+            }
+            $this->saveVersion('module_records', (int) $r->id, (int) $r->version, $set, $me);
+            $no = $this->db()->table('employees')->where('id', $r->employee_id)->value('employee_no');
+            $this->audit->add(['action' => $button, 'route' => self::MENU, 'record' => '#'.$r->id.' '.$no.' '.($f['year'] ?? ''), 'detail' => $reason ?: null], $me);
+
+            return ['id' => (int) $r->id, 'status' => $set['status']];
+        }));
+    }
+
+    /**
+     * The PPh 21 of each month of the record as the payroll calculates it (TER, Gross Up, the yearly tax in December or the
+     * termination month); an Open record is shown as if it were approved. @return array<string, array> month (01..12) => tax
+     */
+    private function tax(int $employeeId, string $year, array $fields): array
+    {
+        $data = app(PayrollData::class)->load([$employeeId], $year);
+        $data->useIncome($employeeId, IncomeMaster::byMonth($fields, $year));
+        $out = [];
+        foreach ((new Engine($data))->incomeTax($employeeId, $year) as $p => $row) {
+            $out[substr($p, 5, 2)] = Q::plain(['bruto' => Q::round($row['bruto']), 'allow' => Q::round($row['allow']), 'iur' => Q::round($row['iur']), 'pph' => Q::round($row['pph']),
+                'rate' => $row['rate'], 'final' => $row['final'], 'reason' => $row['reason'] ?? null, 'year' => $row['year'] ?? null]);
+        }
+
+        return $out;
+    }
+
+    private function menus(): array
+    {
+        return $this->schema->menus(self::MENU)['open'];
+    }
+
+    private function employee(object $me, string $no, bool $lock): object
+    {
+        $q = $this->scope->employees($me)->where('employees.employee_no', $no);
+
+        return ($lock ? $q->lockForUpdate() : $q)->first(['employees.*']) ?? throw new HrisStop(422, 'EMPLOYEE', 'This employee is not found.');
+    }
+
+    private function current(int $employeeId, string $year, bool $lock): ?object
+    {
+        $q = $this->store->query(self::COLLECTION)->where('employee_id', $employeeId)->where('record_date', $year.'-01-01')->where('status', '<>', 'Canceled');
+
+        return ($lock ? $q->lockForUpdate() : $q)->first();
+    }
+
+    /** @return array<int, string> the months (01..12) of the year with a Salary result of the payroll */
+    private function paid(int $employeeId, string $year): array
+    {
+        return $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('p.type', 'Salary')->where('r.employee_id', $employeeId)
+            ->where('r.status', '<>', 'Replaced')->where('p.period', 'like', $year.'-%')->distinct()->orderBy('p.period')->pluck('p.period')->map(fn ($p) => substr((string) $p, 5, 2))->values()->all();
+    }
+
+    /**
+     * The user, 11-12-2026: no change that makes a processed or posted payroll inconsistent. The income of a month counts in the
+     * cumulative and final PPh 21 of the later months of the year, so a payroll month of the year from the first month of the
+     * record on that is processed or posted refuses Save, Approve, Unapprove and Cancel.
+     */
+    private function taxClosed(int $employeeId, string $year, array $months, string $what): void
+    {
+        $months = array_filter(array_map(fn ($m) => sprintf('%02d', (int) $m), $months), fn ($m) => $m >= '01' && $m <= '12');
+        if (! $months) {
+            return;
+        }
+        $lock = app(\App\Services\Hris\PayrollMonthLock::class);
+        if ($why = $lock->message($lock->employee($employeeId, $year.'-'.min($months), $year.'-12'), $what)) {
+            throw new HrisStop(409, 'PAYROLL_PROCESSED', $why);
+        }
+    }
+
+    private function notPaid(int $employeeId, string $year, array $months): void
+    {
+        $both = array_values(array_intersect($months, $this->paid($employeeId, $year)));
+        if ($both) {
+            throw new HrisStop(422, 'PAID', 'The payroll already paid month '.implode(', ', $both).' of '.$year.' for this employee. Enter only months that the payroll did not pay.');
+        }
+    }
+
+    /** @return array<string, array<int, int|null>> per PPh item the 12 months; a calculated item or an unknown item is refused */
+    private function amounts(array $in, string $label): array
+    {
+        $out = [];
+        foreach ($in as $code => $months) {
+            $code = (string) $code;
+            if (! in_array($code, self::INPUT, true) || in_array($code, self::CALCULATED, true)) {
+                throw new HrisStop(422, 'ITEM', "PPh item $code cannot be entered ($label).");
+            }
+            if (! is_array($months) || count($months) > 12) {
+                throw new HrisStop(422, 'MONTHS', "PPh item $code ($label) needs 12 months.");
+            }
+            $row = array_fill(0, 12, null);
+            foreach (array_values($months) as $i => $x) {
+                if ($x === null || $x === '') {
+                    continue;
+                }
+                if (filter_var($x, FILTER_VALIDATE_INT) === false || (int) $x < 0 || (int) $x > 999999999999) {
+                    throw new HrisStop(422, 'AMOUNT', "Use a whole amount of 0 or more in PPh item $code ($label), month ".($i + 1).'.');
+                }
+                $row[$i] = (int) $x;
+            }
+            if (array_filter($row, fn ($x) => $x !== null)) {
+                $out[$code] = $row;
+            }
+        }
+        ksort($out);
+
+        return $out;
+    }
+
+    /** @return array<int, string> the months (01..12) with an amount */
+    private function months(array $amounts): array
+    {
+        $m = [];
+        foreach ($amounts as $items) {
+            foreach ($items as $row) {
+                foreach ($row as $i => $x) {
+                    if ($x !== null) {
+                        $m[$i] = sprintf('%02d', $i + 1);
+                    }
+                }
+            }
+        }
+        ksort($m);
+
+        return array_values($m);
+    }
+
+    /** @return array<int, array{code: string, name: string}> */
+    private function items(): array
+    {
+        $names = $this->db()->table('master_records')->where('collection', '/komponen_pph')->where('status', '<>', 'Deleted')->whereIn('record_key', self::INPUT)
+            ->get(['record_key', 'data'])->mapWithKeys(fn ($r) => [$r->record_key => (string) (json_decode((string) $r->data, true)['nama'] ?? '')])->all();
+
+        return array_values(array_map(fn ($c) => ['code' => $c, 'name' => $names[$c] ?? ''], array_values(array_filter(self::INPUT, fn ($c) => isset($names[$c])))));
+    }
+
+    private function name(string $collection, ?string $code): string
+    {
+        if ($code === null || $code === '') {
+            return '';
+        }
+        $d = json_decode((string) $this->db()->table('master_records')->where('collection', $collection)->where('record_key', $code)->value('data'), true) ?: [];
+
+        return (string) ($d['nama'] ?? $d['name'] ?? $d['nama_posisi'] ?? $d['nama_department'] ?? '');
+    }
+}

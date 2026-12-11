@@ -52,7 +52,7 @@ class NewEmployeeController extends HrisController
             'counts' => ['nullable', 'in:1'],
             'with_data' => ['nullable', 'boolean'],
             'page' => ['nullable', 'integer', 'between:1,100000'],
-            'limit' => ['nullable', 'integer', 'between:1,200'],
+            'limit' => ['nullable', 'integer', 'between:1,250'],
         ]);
         $this->may($request);
         $limit = (int) ($v['limit'] ?? 50);
@@ -119,7 +119,7 @@ class NewEmployeeController extends HrisController
     /** The upload check: which identity cards are already used by an employee. The answer does not say by whom. */
     public function checkCards(Request $request, EmployeeDetails $details)
     {
-        $v = $request->validate(['cards' => ['present', 'array', 'max:20000'], 'cards.*.tipe' => ['nullable', 'string', 'max:100'], 'cards.*.no' => ['nullable', 'string', 'max:100']]);
+        $v = $request->validate(['cards' => ['present', 'array', 'max:20000'], 'cards.*.tipe' => ['nullable', 'string', 'max:100'], 'cards.*.no' => ['nullable', 'string', 'max:100'], 'cards.*.birth' => ['nullable', 'date_format:Y-m-d']]);
         $this->may($request, 'Add');
 
         return $this->ok($details->takenCards($v['cards']));

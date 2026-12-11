@@ -50,7 +50,7 @@ class SalaryStore
             match ($table) {
                 'employees' => $q->selectRaw('employees.id AS owner'),
                 'transactions', 'employee_assignments', 'employee_loans', 'medical_balances' => $q->addSelect("$table.employee_id AS owner"),
-                'transaction_lines' => $q->join('transactions', 'transactions.id', '=', 'transaction_lines.transaction_id')->addSelect('transactions.employee_id AS owner'),
+                'transaction_lines' => $q->join('transactions', 'transactions.id', '=', 'transaction_lines.transaction_id')->selectRaw('COALESCE(transaction_lines.employee_id, transactions.employee_id) AS owner'),
                 'employee_loan_changes' => $q->join('employee_loans', 'employee_loans.id', '=', 'employee_loan_changes.loan_id')->addSelect('employee_loans.employee_id AS owner'),
                 'master_records' => $q->whereIn('collection', array_keys(config('hris.salary_masters')))->selectRaw("CONCAT(collection, '|', record_key) AS owner"),
                 'payroll_runs' => $q->selectRaw("CONCAT(type, '|', code, '|', period) AS owner"),

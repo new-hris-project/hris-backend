@@ -13,6 +13,9 @@ class SalaryService
 {
     public const TYPE = '/trn_personal_salary';
 
+    /** Mass Salary Changes: the header has no employee, every line has its employee */
+    public const MASS = '/mass_salary_change';
+
     /** transactions with salary rows; the rows of a new employee count from the join date */
     private const TYPES = [self::TYPE, '/new_employee'];
 
@@ -42,7 +45,14 @@ class SalaryService
             $lines = $db->table('transaction_lines as l')->join('transactions as t', 't.id', '=', 'l.transaction_id')
                 ->whereIn('t.type', self::TYPES)->where('t.status', 'Posted')->whereIn('t.employee_id', $ids)->where('t.effective_date', '<=', $date)
                 ->when($except, fn ($q) => $q->where('t.id', '<>', $except))
-                ->orderBy('t.effective_date')->orderBy('t.id')->orderBy('l.line_no')->get(['t.employee_id', 'l.item_code', 'l.amount_encrypted']);
+                ->get(['t.employee_id', 't.effective_date', 't.id', 'l.line_no', 'l.item_code', 'l.amount_encrypted'])->all();
+            // Mass Salary Changes: one SK of many employees, the employee is on the line (the user, 11-12-2026)
+            $mass = $db->table('transaction_lines as l')->join('transactions as t', 't.id', '=', 'l.transaction_id')
+                ->where('t.type', self::MASS)->where('t.status', 'Posted')->whereIn('l.employee_id', $ids)->where('t.effective_date', '<=', $date)
+                ->when($except, fn ($q) => $q->where('t.id', '<>', $except))
+                ->get(['l.employee_id', 't.effective_date', 't.id', 'l.line_no', 'l.item_code', 'l.amount_encrypted'])->all();
+            $lines = array_merge($lines, $mass);
+            usort($lines, fn ($a, $b) => [(string) $a->effective_date, (int) $a->id, (int) $a->line_no] <=> [(string) $b->effective_date, (int) $b->id, (int) $b->line_no]);
             foreach ($lines as $l) {
                 $amount = $this->vault->open(SalaryVault::purpose('transaction_lines.amount', $l->employee_id), $l->amount_encrypted);
                 if (in_array($l->item_code, config('hris.basic_items'), true)) {

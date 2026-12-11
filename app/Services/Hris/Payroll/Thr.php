@@ -218,9 +218,15 @@ final class Thr
         $base = Q::n(0);
         $taxable = Q::n(0);
         $ratios = [];
+        $overridden = [];
         foreach (ThrSetup::items((string) ($t['items'] ?? '')) as $it) {
             if ($it['type'] === 'E') {
                 $amount = Q::round($other[$it['code']] ?? 0);
+            } elseif (array_key_exists($it['code'], $other)) {
+                // override (the user, 11-12-2026): an amount in Other Income & Deduction of the THR month for a Formula/Average item replaces
+                // the formula for that employee only, as the final amount (not prorated); the others keep the formula
+                $amount = Q::round($other[$it['code']]);
+                $overridden[] = $it['code'];
             } else {
                 if ($it['type'] === 'A') {
                     if (substr($it['start'], 0, 4) !== substr($period, 0, 4)) {
@@ -282,7 +288,7 @@ final class Thr
             throw new \App\Http\Controllers\Hris\HrisStop(422, 'THR_PAYMENT', 'Left before '.$period.', so there is no monthly salary to pay this THR with. Generate this employee with Payment Cash.');
         }
         $info = ['mos' => $months, 'days' => $days, 'base' => $base, 'factor' => $ratios ? reset($ratios) : Q::n(1), 'ratios' => $ratios, 'name' => $t['nama'] ?? '', 'by' => $byDate ? 'Date' : 'Month',
-            'pay' => $monthly ? 'Monthly' : 'Cash', 'pct' => empty($opt['lalu']) ? $pct : 100, 'lalu' => ! empty($opt['lalu']), 'full' => $full];
+            'pay' => $monthly ? 'Monthly' : 'Cash', 'pct' => empty($opt['lalu']) ? $pct : 100, 'lalu' => ! empty($opt['lalu']), 'full' => $full, 'override' => $overridden];
         if ($monthly) {
             // paid with the salary of the month: the monthly payroll takes the tax of the salary and the THR together
             $out = ['total' => $total, 'parts' => $parts, 'taxable' => $taxable, 'pph' => Q::n(0), 'rate' => Q::n(0)] + $info + ['ptkp' => $st = $this->data->taxStatus($employeeId, $period), 'cat' => Tax::category($st)];

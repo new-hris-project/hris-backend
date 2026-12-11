@@ -11,9 +11,11 @@ use App\Services\Hris\Transactions;
 //   positive  = amounts and numbers above 0; whole = numbers without decimals
 //   module    = the rules and the posting of this type; without it the transaction cannot be posted
 //   resigned  = also for an employee who is not active any more
+//   payroll   = [from field, to field]: the payroll months that use it; a processed or posted month refuses Post and Unpost
+//               (findings 11-12-2026). The warning deduction works its months out itself (ViolationModule).
 return [
     '/employee_movement' => [
-        'module' => Transactions\MovementModule::class,
+        'module' => Transactions\MovementModule::class, 'payroll' => ['tanggal_efektif'],
         // one employee cannot have it twice (the user, 04-12-2026)
         'unique' => ['same' => ['tanggal_efektif'], 'label' => ['effective date']],
         'date' => 'tanggal_efektif', 'effective' => 'tanggal_efektif', 'reason' => 'tipe_pcn', 'description' => 'deskripsi',
@@ -21,7 +23,7 @@ return [
         'order' => [['kontrak_mulai', 'kontrak_selesai']], 'positive' => ['kontrak_bulan'], 'whole' => ['kontrak_bulan'],
     ],
     '/employee_termination' => [
-        'module' => Transactions\TerminationModule::class,
+        'module' => Transactions\TerminationModule::class, 'payroll' => ['tanggal_efektif'],
         // one employee cannot have it twice (the user, 04-12-2026)
         'unique' => ['one' => true, 'field' => 'tanggal_efektif'],
         'date' => 'tanggal_efektif', 'effective' => 'tanggal_efektif', 'reason' => 'kode_terminasi', 'description' => 'deskripsi',
@@ -47,7 +49,7 @@ return [
         'number' => ['emp', 'awd'], 'posting' => ['emp', 'post_va'],
     ],
     '/ScreenSalaryAdjustment' => [
-        'module' => Transactions\OtherIncomeModule::class,
+        'module' => Transactions\OtherIncomeModule::class, 'payroll' => ['periode', 'periode'],
         // one employee cannot have it twice (the user, 04-12-2026)
         // the same item can come more than once a month (only the performance allowance is once), so only an exact copy is refused
         'unique' => ['same' => ['kode_komponen_gaji', 'periode', 'upah', 'deskripsi'], 'label' => ['salary item', 'month', 'amount', 'description']],
@@ -58,7 +60,7 @@ return [
     '/salary_by_schedule' => [
         // a record of a date on or before the resign date may still be added for an employee who left
         'until_resign' => true,
-        'module' => Transactions\ScheduleModule::class,
+        'module' => Transactions\ScheduleModule::class, 'payroll' => ['tanggal_awal', 'tanggal_akhir'],
         // one employee cannot have it twice (the user, 04-12-2026)
         'unique' => ['same' => ['kode_komponen_gaji'], 'overlap' => ['tanggal_awal', 'tanggal_akhir'], 'field' => 'tanggal_awal'],
         'date' => 'tanggal_awal', 'effective' => 'tanggal_awal', 'to' => 'tanggal_akhir',
@@ -67,14 +69,14 @@ return [
         'line' => ['item' => 'kode_komponen_gaji', 'amount' => 'upah_per_periode', 'quantity' => 'interval_per_periode', 'from' => 'tanggal_awal', 'to' => 'tanggal_akhir'],
     ],
     '/trn_personal_salary' => [
-        'module' => Transactions\SalaryDecisionModule::class,
+        'module' => Transactions\SalaryDecisionModule::class, 'payroll' => ['tanggal_efektif'],
         // one employee cannot have it twice (the user, 04-12-2026)
         'unique' => ['same' => ['tanggal_efektif'], 'label' => ['effective date']],
         'date' => 'tanggal_efektif', 'effective' => 'tanggal_efektif', 'description' => 'deskripsi',
         'number' => ['pay', 'sk'], 'posting' => ['pay', 'post_sk'], 'positive' => ['upah_baru'],
     ],
     '/employee_loan' => [
-        'module' => Transactions\LoanModule::class,
+        'module' => Transactions\LoanModule::class, 'payroll' => ['effective_date'],
         // one employee cannot have it twice (the user, 04-12-2026)
         // more loans follow the Loan Policy, so only an exact copy is refused
         'unique' => ['same' => ['loan_type', 'effective_date', 'total'], 'label' => ['loan type', 'effective date', 'total']],
@@ -84,7 +86,7 @@ return [
     ],
     '/loan_sparepart' => [
         // SPH Returned or Extend of the spare part of a posted loan (the user, 10-12-2026); loan_id = the loan transaction
-        'module' => Transactions\LoanSparepartModule::class,
+        'module' => Transactions\LoanSparepartModule::class, 'payroll' => ['tanggal'],
         'date' => 'tanggal', 'effective' => 'tanggal', 'reason' => 'loan_id', 'description' => 'keterangan',
         'posting' => ['loan', 'post_loan'],
     ],
@@ -107,7 +109,7 @@ return [
     ],
     '/ptkp_change' => [
         // PTKP Changes as in Blue (PH 003): a Start Year, once a year, posted after the December payroll of the year before (the user, 04-12-2026)
-        'module' => Transactions\PtkpChangeModule::class,
+        'module' => Transactions\PtkpChangeModule::class, 'payroll' => ['tanggal'],
         'unique' => ['same' => ['tahun'], 'label' => ['start year']],
         'date' => 'tanggal', 'effective' => 'tanggal', 'reason' => 'kode_ptkp', 'description' => 'alasan',
         'number' => ['emp', 'ptkp'], 'posting' => ['emp', 'post_ptkp'],

@@ -13,7 +13,7 @@ class HrisMigrate extends Command
 
     /** tables where rows are replaced when they are saved */
     // gl_accounts, cost_centers and access_groups: only a record never used is deleted (the user, 05-12-2026)
-    private const CAN_DELETE = ['access_group_companies', 'access_group_menus', 'transaction_lines', 'form_drafts', 'gl_accounts', 'cost_centers', 'access_groups', 'password_history'];
+    private const CAN_DELETE = ['access_group_companies', 'access_group_menus', 'transaction_lines', 'transaction_employees', 'form_drafts', 'gl_accounts', 'cost_centers', 'access_groups', 'password_history'];
 
     /** rows are only added */
     private const ADD_ONLY = ['audit_logs', 'employee_loan_changes', 'payroll_result_lines', 'leave_entries', 'attendance_logs'];

@@ -41,6 +41,10 @@ class ReportController extends HrisController
             // 1 = only the months that have posted results, without the rows: the screens read the rows of a month when they show it
             'index' => ['nullable', 'in:1'],
             // only these fields of each row (a.b = field b of a), for a screen that adds up a year, e.g. Salary Analysis
+            // only the rows of these employees (Employee IDs), for a screen of some employees: 1721-A1 cases, Tax Simulation;
+            // a long list comes in the body of a POST
+            'employees' => ['nullable', 'array', 'max:10000'],
+            'employees.*' => ['string', 'max:30'],
             'fields' => ['nullable', 'string', 'max:1000', 'regex:/^[A-Za-z_]+(\.[A-Za-z_]+)?(,[A-Za-z_]+(\.[A-Za-z_]+)?)*$/'],
         ]);
         if (! array_key_exists($v['menu'], config('hris_reports'))) {
@@ -64,7 +68,7 @@ class ReportController extends HrisController
             $this->audit->add(['action' => 'Report', 'route' => $v['menu'], 'record' => $v['from'].' - '.$v['to']], $me);
             $runs = $this->db()->table('payroll_runs')->whereIn('type', ['Salary', 'THR'])->whereBetween('period', [$v['from'], $v['to']])->orderBy('period')->orderBy('code')->get()->keyBy('id');
             $rows = $this->db()->table('payroll_results as r')->join('employees as e', 'e.id', '=', 'r.employee_id')->whereIn('r.run_id', $runs->keys())->whereIn('r.status', isset($v['compare']) ? ['Posted', 'Processed'] : ['Posted'])
-                ->whereIn('e.id', $this->scope->employees($me)->select('employees.id'))->orderBy('r.id')->get(['r.*', 'e.employee_no', 'e.full_name']);
+                ->whereIn('e.id', $this->scope->employees($me)->select('employees.id'))->when(isset($v['employees']), fn ($q) => $q->whereIn('e.employee_no', $v['employees']))->orderBy('r.id')->get(['r.*', 'e.employee_no', 'e.full_name']);
             $names = [];
             foreach (array_unique(self::NAMES) as $collection) {
                 $names[$collection] = $this->db()->table('master_records')->where('collection', $collection)->pluck('name', 'record_key')->all();
@@ -187,7 +191,9 @@ class ReportController extends HrisController
             'kode_lokasi_payroll' => (string) $r->payroll_location_code, 'nama_lokasi_payroll' => $name('payroll_location_code'), 'kode_posisi' => (string) $r->job_title_code,
             'nama_posisi' => $name('job_title_code'), 'nama_department' => $name('department_code'), 'nama_lokasi_fisik' => $name('physical_location_code'),
             'tingkat_jabatan' => $name('job_level_code'), 'tipe_karyawan' => $name('employee_type_code'), 'kode_tingkat_jabatan' => (string) $r->job_level_code,
-            'kode_tipe_karyawan' => (string) $r->employee_type_code] + ['nik' => $r->employee_no, 'nama' => $r->full_name, 'is_posted' => 'Yes'];
+            'kode_tipe_karyawan' => (string) $r->employee_type_code, 'kode_department' => (string) $r->department_code, 'kode_lokasi_fisik' => (string) $r->physical_location_code,
+            // the job of the month as the payroll saved it (the user, 11-12-2026): a later PCN does not change the report of this month
+            'kode_cost_center' => (string) $r->cost_center_code] + ['nik' => $r->employee_no, 'nama' => $r->full_name, 'is_posted' => 'Yes'];
     }
 
     private function salary(object $run, object $r, array $names, array $items, bool $slip = false): array
@@ -215,7 +221,8 @@ class ReportController extends HrisController
     /** Amounts as numbers for the screens. Codes and IDs stay text. */
     private function numbers(array $v): array
     {
-        $text = ['nik', 'nama', 'cat', 'ptkp', 'thr_kode', 'code', 'kode_perusahaan', 'kode_lokasi_payroll', 'kode_posisi', 'kode_tingkat_jabatan', 'kode_tipe_karyawan', 'hist', 'cnb'];
+        $text = ['nik', 'nama', 'cat', 'ptkp', 'thr_kode', 'code', 'kode_perusahaan', 'kode_lokasi_payroll', 'kode_posisi', 'kode_tingkat_jabatan', 'kode_tipe_karyawan', 'hist', 'cnb',
+            'kode_department', 'kode_lokasi_fisik', 'kode_cost_center'];
         foreach ($v as $k => $x) {
             if (is_array($x)) {
                 // an item row: only the amount is a number

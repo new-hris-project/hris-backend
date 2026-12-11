@@ -24,7 +24,7 @@ class SalaryDecisionModule extends Module
         }
         $bad = [];
         foreach (array_keys($items) as $code) {
-            $problem = $this->itemProblem((string) $code);
+            $problem = $this->itemProblem((string) $code, $data['tanggal_efektif']);
             if ($problem !== null) {
                 $bad[] = "$code $problem";
             }
@@ -77,8 +77,8 @@ class SalaryDecisionModule extends Module
         $before = app(SalaryService::class)->at($employeeId, $data['tanggal_efektif'], $id);
         $seal = fn (string $column, ?string $v) => $vault->seal(SalaryVault::purpose('transaction_lines.'.$column, $employeeId), $v);
         $rows = [];
-        $add = function (string $code, string $amount, ?string $old) use (&$rows, $seal, $data) {
-            $rows[] = ['item_code' => $code, 'amount_encrypted' => $seal('amount', $amount), 'previous_amount_encrypted' => $seal('previous_amount', $old), 'effective_from' => $data['tanggal_efektif']];
+        $add = function (string $code, string $amount, ?string $old) use (&$rows, $seal) {
+            $rows[] = ['item_code' => $code, 'amount_encrypted' => $seal('amount', $amount), 'previous_amount_encrypted' => $seal('previous_amount', $old)];
         };
         if ($data['upah_baru'] !== '') {
             $add(config('hris.basic_items')[0], $data['upah_baru'], $before['basic']);
@@ -96,7 +96,23 @@ class SalaryDecisionModule extends Module
         return $data['sk_items'] === '' ? [] : json_decode($data['sk_items'], true, 4, JSON_THROW_ON_ERROR);
     }
 
-    private function itemProblem(string $code): ?string
+    /** Salary by Criteria of $code in force on $date says Paid from Salary Decision = Yes. */
+    private function criteriaFromDecision(string $code, string $date): bool
+    {
+        foreach (app(\App\Services\Hris\Payroll\PayrollData::class)->load([], substr($date, 0, 4))->criteria(substr($date, 0, 7)) as $h) {
+            if ($h['code'] === $code && $h['sk']) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Individual items, the performance allowance items of Payroll Policy and the items by criteria paid from the salary
+     * decision (Salary by Criteria: Paid from Salary Decision = Yes, not by schedule) can be changed here (UAT 11-12-2026).
+     */
+    public function itemProblem(string $code, string $date): ?string
     {
         $master = DB::connection('hris')->table('master_records')->where('collection', '/komponen_gaji')->where('record_key', $code)->first(['record_key', 'status', 'data']);
         if (! $master || $master->status !== 'Active' || $master->record_key !== $code) {
@@ -107,8 +123,9 @@ class SalaryDecisionModule extends Module
         }
         $allowance = in_array($code, [$this->policies->value('pay', 'tp_code'), $this->policies->value('pay', 'ik_code')], true);
         $item = json_decode($master->data, true) ?: [];
-        if (! $allowance && (strcasecmp((string) ($item['metode'] ?? ''), 'Individual') !== 0 || ($item['sistem'] ?? '') !== '')) {
-            return 'is not an Individual item';
+        if (! $allowance && (strcasecmp((string) ($item['metode'] ?? ''), 'Individual') !== 0 || ($item['sistem'] ?? '') !== '')
+            && ! $this->criteriaFromDecision($code, $date)) {
+            return 'is not an Individual item or an item by criteria paid from the salary decision';
         }
 
         return null;

@@ -24,7 +24,7 @@ class AuditController extends HrisController
             'action' => ['nullable', 'string', 'max:50'],
             'record' => ['nullable', 'string', 'max:255'],
             'routes' => ['nullable', 'string', 'max:500'],
-            'limit' => ['nullable', 'integer', 'between:1,200'],
+            'limit' => ['nullable', 'integer', 'between:1,250'],
             // one page of a screen (C&B Diary, 09-12-2026): page, actions that start with one of a comma list, a search
             'page' => ['nullable', 'integer', 'min:1'],
             'actions' => ['nullable', 'string', 'max:300'],

@@ -121,6 +121,37 @@ abstract class Module
         return $periods ? 'Payroll '.implode(', ', $periods).' is already posted. Unpost that payroll first.' : null;
     }
 
+    /**
+     * The payroll months that use this transaction: [first YYYY-MM, last YYYY-MM or null = every month after], or null when it
+     * does not feed the payroll. The fields are the "payroll" setting of the type (config/hris_transactions.php).
+     */
+    public function payrollMonths(array $data, array $t): ?array
+    {
+        [$from, $to] = ($t['payroll'] ?? []) + [null, null];
+        $first = $from === null ? '' : substr((string) ($data[$from] ?? ''), 0, 7);
+        if (! preg_match('/^\d{4}-\d\d$/', $first)) {
+            return null;
+        }
+        $last = $to === null ? '' : substr((string) ($data[$to] ?? ''), 0, 7);
+
+        return [$first, preg_match('/^\d{4}-\d\d$/', $last) ? max($first, $last) : null];
+    }
+
+    /**
+     * Findings 11-12-2026: once the salary of a month is processed or posted for the employee, no transaction may change the
+     * data that payroll used. "The payroll of 2026-11 is already processed …" or null. $what = post / unpost.
+     */
+    public function payrollLocked(int $employee, array $data, array $t, string $name, string $what): ?string
+    {
+        $range = $this->payrollMonths($data, $t);
+        if ($range === null) {
+            return null;
+        }
+        $lock = app(\App\Services\Hris\PayrollMonthLock::class);
+
+        return $lock->message($lock->employee($employee, $range[0], $range[1]), "$what this $name");
+    }
+
     /** The amount rows of a transaction with more than one amount, or null when the settings describe the only row. */
     public function lines(int $id, array $data, int $employeeId): ?array
     {

@@ -99,7 +99,7 @@ abstract class HrisController
         if ($s !== '') {
             $rows = $rows->filter(fn ($r) => str_contains(mb_strtolower(((array) $r)['employee_no'].' '.((array) $r)['full_name']), $s));
         }
-        $limit = max(1, min(200, (int) $request->query('limit', 50)));
+        $limit = max(1, min(250, (int) $request->query('limit', 50)));
         $page = max(1, (int) $request->query('page'));
 
         return ['total' => $rows->count(), 'rows' => $rows->slice(($page - 1) * $limit, $limit)->map($map)->values()->all()];

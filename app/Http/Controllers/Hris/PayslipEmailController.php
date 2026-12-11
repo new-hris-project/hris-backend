@@ -54,7 +54,7 @@ class PayslipEmailController extends HrisController
     public function index(Request $request): JsonResponse
     {
         $v = $request->validate(['period' => ['nullable', 'date_format:Y-m'], 'status' => ['nullable', 'in:Sent,Failed'], 'search' => ['nullable', 'string', 'max:100'],
-            'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,200']]);
+            'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,250']]);
         $this->allow($request, self::MENU, $this->schema->menus(self::MENU)['open']);
         $ids = $this->scope->employees($this->user($request))->select('employees.id');
         $q = $this->modules->query(PayslipEmail::LOG)->join('employees as e', 'e.id', '=', 'module_records.employee_id')->whereIn('module_records.employee_id', $ids)

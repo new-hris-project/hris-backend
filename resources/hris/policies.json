@@ -51,6 +51,9 @@
    "pcn_kpp_months": {
     "type": "num"
    },
+   "pcn_kpp_close": {
+    "type": "num"
+   },
    "pcn_bpjstk": {
     "type": "sel",
     "options": [

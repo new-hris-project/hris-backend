@@ -29,6 +29,9 @@ class TransactionController extends HrisController
         'transactions.description', 'transactions.status', 'transactions.is_historical', 'transactions.version', 'transactions.created_at', 'transactions.approved_at', 'transactions.posted_at',
         'transactions.canceled_at', 'employees.employee_no', 'employees.full_name'];
 
+    /** the transactions that the Personal Data Center shows for one employee */
+    private const PDC_TABS = ['/award_entry', '/trn_pelanggaran', '/employee_termination'];
+
     /** the names of the users who made, approved and posted a record (joined as creator, approver and poster) */
     private const NAMES = ['creator.name as created_by_name', 'approver.name as approved_by_name', 'poster.name as posted_by_name'];
 
@@ -83,11 +86,14 @@ class TransactionController extends HrisController
             'with_data' => ['nullable', 'in:1'],
             'sort' => ['nullable', 'string', 'max:300'],
             'page' => ['nullable', 'integer', 'between:1,100000'],
-            'limit' => ['nullable', 'integer', 'between:1,200'],
+            'limit' => ['nullable', 'integer', 'between:1,250'],
             'counts' => ['nullable', 'in:1'],
         ]);
         [$s] = $this->known($v['type']);
-        $this->allow($request, $v['type'], $s['menus']['open']);
+        // the Award, Violation and Termination tabs of the Personal Data Center read the records of one employee with the
+        // access of that menu (findings 11-12-2026: violations did not show there)
+        $one = ($v['employee_no'] ?? '') !== '' && ! str_contains($v['employee_no'], ',') && in_array($v['type'], self::PDC_TABS, true);
+        $this->allow($request, $v['type'], [...$s['menus']['open'], ...($one ? ['/personal_data_center'] : [])]);
         $limit = (int) ($v['limit'] ?? 50);
         $q = $this->scope->transactions($this->user($request))->where('transactions.type', $v['type'])
             ->when($v['period'] ?? null, fn ($q, $x) => $q->where('transactions.period', $x))
@@ -121,13 +127,33 @@ class TransactionController extends HrisController
             ->offset(((int) ($v['page'] ?? 1) - 1) * $limit)->limit($limit)
             ->get(isset($v['with_data']) ? [...self::LIST, 'transactions.employee_id', 'transactions.data', 'transactions.cancel_reason', ...self::NAMES] : [...self::LIST, ...self::NAMES]);
         if (isset($v['with_data'])) {
-            $rows->each(function ($r) use ($s) {
+            $rows->each(function ($r) use ($s, $one, $v) {
                 $r->data = (object) array_intersect_key($this->opened($r, 'data'), $s['fields']);
+                // Termination Detail of the Personal Data Center: the BPJS memberships as the BPJS modules have them now (a posted
+                // termination ends them on its effective date; the user, 11-12-2026)
+                if ($one && $v['type'] === '/employee_termination') {
+                    $r->bpjs = $this->bpjsEnd((int) $r->employee_id);
+                }
                 unset($r->employee_id);
             });
         }
 
         return $this->ok(['total' => $total, 'rows' => $rows] + ($counts ? ['counts' => $counts] : []));
+    }
+
+    /** The latest BPJS Kesehatan, BPJS Ketenagakerjaan, PTKP, KPP and PPh template record of an employee: ended (it has an end date) and the end date. */
+    private function bpjsEnd(int $employee): array
+    {
+        $out = [];
+        foreach (['health' => 'BPJS_HEALTH', 'employment' => 'BPJS_EMPLOYMENT', 'ptkp' => 'PTKP', 'kpp' => 'KPP', 'pph_template' => 'PPH_TEMPLATE'] as $k => $kind) {
+            $a = $this->db()->table('employee_assignments')->where('employee_id', $employee)->where('type', $kind)->where('is_active', true)
+                ->orderByDesc('effective_from')->orderByDesc('id')->first(['effective_to']);
+            // an end date far ahead (2999-01-01 of the old HRIS) is an open membership
+            $ended = $a !== null && $a->effective_to !== null && $a->effective_to < '2900-01-01';
+            $out[$k] = $a ? ['ended' => $ended, 'end' => $ended ? $a->effective_to : null] : null;
+        }
+
+        return $out;
     }
 
     /**
@@ -415,6 +441,10 @@ class TransactionController extends HrisController
                 $employee = $this->employeeOf($row);
                 $data = $this->checked($s, $t, array_intersect_key($saved, $s['fields']), [], $employee, $row->id);
                 if ($alsoPost || $action === 'post') {
+                    // a processed or posted payroll keeps its data: unpost and ungenerate it first (findings 11-12-2026)
+                    if ($why = $module->payrollLocked((int) $row->employee_id, $data, $t, $s['title'], 'post')) {
+                        throw new HrisStop(409, 'PAYROLL_PROCESSED', $why);
+                    }
                     $posting = ['posted_at' => $now, 'posted_by' => $me->id, 'snapshot' => $this->sealed($row->employee_id, 'snapshot', $this->snapshot($s, $data, $employee)),
                         'undo_data' => $this->sealed($row->employee_id, 'undo_data', $module->post($row, $data, $employee, $me))];
                 }
@@ -422,7 +452,7 @@ class TransactionController extends HrisController
                 $posting += $this->columns($row->employee_id, $t, $data, $saved);
                 $this->saveLine($row->id, $row->employee_id, $t, $data);
             } elseif ($action === 'unpost') {
-                $why = $module->blocked($row, $saved);
+                $why = $module->blocked($row, $saved) ?? $module->payrollLocked((int) $row->employee_id, $saved, $t, $s['title'], 'unpost');
                 if ($why !== null) {
                     throw new HrisStop(409, 'BLOCKED', $why);
                 }

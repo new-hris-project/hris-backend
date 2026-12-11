@@ -54,6 +54,9 @@ class TerminationModule extends EmployeeModule
         app(Offboarding::class)->open($row, $data, $employee, $user);
         // PPh-21 Employee Define: the PTKP, PPh template and KPP of the employee end on the effective date (UAT 09-12-2026)
         $undo['tax'] = $this->endTax((int) $employee->id, $data['tanggal_efektif'], $user);
+        // BPJS Kesehatan and BPJS Ketenagakerjaan membership end on the effective date too; the payroll follows the membership
+        // and the Personal Data Center shows it (the user, 11-12-2026: not an input of the termination, the result of the posting)
+        $undo['bpjs'] = $this->endTax((int) $employee->id, $data['tanggal_efektif'], $user, ['BPJS_HEALTH', 'BPJS_EMPLOYMENT']);
 
         return $undo;
     }
@@ -63,6 +66,7 @@ class TerminationModule extends EmployeeModule
         parent::unpost($row, $data, $undo, $user);
         app(Offboarding::class)->cancel($row, $user);
         $this->reopenTax($undo['tax'] ?? [], $user);
+        $this->reopenTax($undo['bpjs'] ?? [], $user);
     }
 
     public function blocked(object $row, array $data): ?string
@@ -96,11 +100,11 @@ class TerminationModule extends EmployeeModule
     }
 
     /** @return array<int, array{id:int, to:?string, end:string}> the records that were ended, for unpost */
-    private function endTax(int $employee, string $date, object $user): array
+    private function endTax(int $employee, string $date, object $user, array $kinds = ['PTKP', 'PPH_TEMPLATE', 'KPP']): array
     {
         $db = DB::connection('hris');
         $out = [];
-        foreach (['PTKP', 'PPH_TEMPLATE', 'KPP'] as $kind) {
+        foreach ($kinds as $kind) {
             $r = $db->table('employee_assignments')->where('employee_id', $employee)->where('type', $kind)->where('is_active', true)
                 ->where('effective_from', '<=', $date)->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>', $date))
                 ->orderByDesc('effective_from')->orderByDesc('id')->lockForUpdate()->first();

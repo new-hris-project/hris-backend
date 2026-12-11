@@ -28,6 +28,9 @@ class UsageService
         '/bank' => ['employee_bank_accounts.bank_code', 'payroll_payments.bank_code'],
     ];
 
+    /** settings whose key is the start date; payroll reads them by month */
+    private const BY_START = ['/jp_wage_cap' => true];
+
     /** tables whose JSON data may hold any code (the employee data and its lists) */
     private const ANY = ['employees', 'employee_details', 'employee_assignments', 'transaction_lines', 'statutory_payments'];
 
@@ -39,6 +42,19 @@ class UsageService
     public function master(string $collection, string $code, int $id): ?string
     {
         $db = DB::connection('hris');
+        // a setting keyed by its start date (JP wage cap): the date is in almost every employee record, so searching for it
+        // found a use that was not there. It is used when a payroll ran in the months it was in force: from its start to
+        // the day before the next start of the same setting.
+        if (isset(self::BY_START[$collection]) && preg_match('/^\d{4}-\d\d-\d\d$/', $code)) {
+            $next = $db->table('master_records')->where('collection', $collection)->where('id', '!=', $id)->where('status', '!=', 'Deleted')
+                ->where('record_key', '>', $code)->orderBy('record_key')->value('record_key');
+            $runs = $db->table('payroll_runs')->where('period', '>=', substr($code, 0, 7));
+            if ($next) {
+                $runs->where('period', '<', substr($next, 0, 7));
+            }
+
+            return $runs->exists() ? 'a payroll of the months it was in force' : null;
+        }
         foreach (self::COLUMNS[$collection] ?? [] as $at) {
             [$table, $column] = explode('.', $at);
             if ($db->table($table)->where($column, $code)->exists()) {

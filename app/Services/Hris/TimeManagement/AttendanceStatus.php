@@ -1,0 +1,248 @@
+<?php
+
+namespace App\Services\Hris\TimeManagement;
+
+use App\Models\ActivityModel;
+use App\Models\ShiftAssignmentModel;
+use App\Models\ShiftDetailModel;
+use App\Models\ShiftModel;
+use App\Models\TrnActivityModel;
+use App\Models\TrnShiftModel;
+use App\Services\Hris\HrisTime;
+use App\Services\Hris\SchemaService;
+use Illuminate\Support\Facades\DB;
+use Throwable;
+
+/**
+ * The attendance status of employees per day (the user, 11-12-2026): ESS + HRIS, the shift as ESS keeps it.
+ * - Shift of a day: the ESS row of the employee (trn_shift, the latest start that covers the day), otherwise the shift of the
+ *   physical location (mst_shift_assignment); its hours of the weekday (mst_shift_detail, no hours = day off).
+ * - Status, first found: the ESS daily activity (trn_activity: Hadir, Terlambat, Dinas ...), a posted Schedule Leave & Absence
+ *   of HRIS (its type), the HRIS attendance (taps upload, ESS corrections) = the present activity of ESS, a holiday, a day off;
+ *   a work day with nothing = Absent. A day after today has no status yet.
+ * The status codes are the ESS Activity master, the leave types of Schedule Leave & Absence and three of the system.
+ */
+class AttendanceStatus
+{
+    public const ABSENT = 'ABSENT';
+
+    public const OFF = 'OFF';
+
+    public const HOLIDAY = 'HOLIDAY';
+
+    private const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+    private ?array $codes = null;
+
+    private ?array $shifts = null;
+
+    /** the reason the ESS data could not be read (the report still shows the HRIS data) */
+    public ?string $essError = null;
+
+    public function __construct(private SchemaService $schema)
+    {
+    }
+
+    /** @return array<string, array{code:string, name:string, source:string}> every status a day can have */
+    public function codes(): array
+    {
+        if ($this->codes !== null) {
+            return $this->codes;
+        }
+        $out = [];
+        try {
+            foreach (ActivityModel::query()->toBase()->orderBy('kode')->get(['kode', 'nama']) as $a) {
+                $out[(string) $a->kode] = ['code' => (string) $a->kode, 'name' => trim((string) $a->nama), 'source' => 'ESS Activity'];
+            }
+        } catch (Throwable $e) {
+            $this->essError = 'The ESS Activity master could not be read.';
+        }
+        foreach ($this->leaveTypes() as $t) {
+            $out[$t] = ['code' => $t, 'name' => $t, 'source' => 'Schedule Leave & Absence'];
+        }
+        $out[self::ABSENT] = ['code' => self::ABSENT, 'name' => 'Absent (no attendance on a work day)', 'source' => 'System'];
+        $out[self::OFF] = ['code' => self::OFF, 'name' => 'Day Off (no shift hours)', 'source' => 'System'];
+        $out[self::HOLIDAY] = ['code' => self::HOLIDAY, 'name' => 'Holiday', 'source' => 'System'];
+
+        return $this->codes = $out;
+    }
+
+    /** @return string[] */
+    private function leaveTypes(): array
+    {
+        return (array) ($this->schema->transaction('/leave_schedule')['fields']['jenis']['options'] ?? []);
+    }
+
+    /** the activity of ESS that means present (Activity: Present), for the HRIS taps */
+    private function presentCode(): ?string
+    {
+        static $code = false;
+        if ($code === false) {
+            try {
+                $code = ActivityModel::query()->toBase()->where('is_present', 1)->orderBy('kode')->value('kode');
+            } catch (Throwable) {
+                $code = null;
+            }
+        }
+
+        return $code === null ? null : (string) $code;
+    }
+
+    /** @return array<string, array{code:string, name:string, days:array<string, array{0:?string, 1:?string}>}> the ESS shifts with their weekly hours */
+    public function shifts(): array
+    {
+        if ($this->shifts !== null) {
+            return $this->shifts;
+        }
+        $out = [];
+        try {
+            foreach (ShiftModel::query()->toBase()->orderBy('kode')->get(['kode', 'nama']) as $s) {
+                $out[(string) $s->kode] = ['code' => (string) $s->kode, 'name' => (string) $s->nama, 'days' => []];
+            }
+            foreach (ShiftDetailModel::query()->toBase()->get(['kode_shift', 'hari', 'waktu_masuk', 'waktu_keluar']) as $d) {
+                if (isset($out[(string) $d->kode_shift])) {
+                    $out[(string) $d->kode_shift]['days'][(string) $d->hari] = [self::hm($d->waktu_masuk), self::hm($d->waktu_keluar)];
+                }
+            }
+        } catch (Throwable $e) {
+            $this->essError = 'The ESS shifts could not be read.';
+        }
+
+        return $this->shifts = $out;
+    }
+
+    /**
+     * The days of the employees from $from to $to.
+     *
+     * @param  array<int, object>  $employees  id, employee_no, physical_location_code, join_date, resign_date
+     * @return array<int, array<string, array<string, mixed>>> employee id => date => day
+     */
+    public function days(array $employees, string $from, string $to): array
+    {
+        if (! $employees) {
+            return [];
+        }
+        $byNo = [];
+        foreach ($employees as $e) {
+            $byNo[(string) $e->employee_no] = (int) $e->id;
+        }
+        $nos = array_keys($byNo);
+        $ids = array_values($byNo);
+        $shifts = $this->shifts();
+        $codes = $this->codes();
+        $present = $this->presentCode();
+        $today = HrisTime::today();
+
+        $own = [];
+        $byLocation = [];
+        $activity = [];
+        try {
+            foreach (array_chunk($nos, 500) as $part) {
+                foreach (TrnShiftModel::query()->toBase()->whereIn('nik', $part)->orderByDesc('tanggal_awal')->orderByDesc('id')->get(['nik', 'kode_shift', 'tanggal_awal', 'tanggal_akhir']) as $r) {
+                    $own[(string) $r->nik][] = [(string) $r->kode_shift, $r->tanggal_awal ? substr((string) $r->tanggal_awal, 0, 10) : null, $r->tanggal_akhir ? substr((string) $r->tanggal_akhir, 0, 10) : null];
+                }
+                foreach (TrnActivityModel::query()->toBase()->whereIn('nik', $part)->whereBetween('date', [$from, $to])->orderBy('id')->get(['nik', 'kode_activity', 'date', 'time_in', 'time_out']) as $r) {
+                    $activity[(string) $r->nik][substr((string) $r->date, 0, 10)] = $r;
+                }
+            }
+            foreach (ShiftAssignmentModel::query()->toBase()->get(['kode_shift', 'kode_lokasi']) as $a) {
+                $byLocation[(string) $a->kode_lokasi] = (string) $a->kode_shift;
+            }
+        } catch (Throwable $e) {
+            $this->essError = 'The ESS attendance and shifts could not be read.';
+        }
+
+        $db = DB::connection('hris');
+        $holidays = [];
+        foreach ($db->table('master_records')->where('collection', '/trn_hari_libur')->where('status', 'Active')->pluck('data') as $d) {
+            $h = json_decode((string) $d, true) ?: [];
+            if (! empty($h['tanggal'])) {
+                $holidays[substr((string) $h['tanggal'], 0, 10)] = (string) ($h['deskripsi'] ?? 'Holiday');
+            }
+        }
+        $hris = [];
+        $leave = [];
+        foreach (array_chunk($ids, 500) as $part) {
+            foreach ($db->table('attendance_days')->whereIn('employee_id', $part)->whereBetween('work_date', [$from, $to])->get(['employee_id', 'work_date', 'status_code', 'time_in', 'time_out']) as $r) {
+                $hris[(int) $r->employee_id][substr((string) $r->work_date, 0, 10)] = $r;
+            }
+            foreach ($db->table('transactions')->where('type', '/leave_schedule')->where('status', 'Posted')->whereIn('employee_id', $part)->get(['employee_id', 'data']) as $t) {
+                $d = json_decode((string) $t->data, true) ?: [];
+                $a = substr((string) ($d['mulai'] ?? ''), 0, 10);
+                $z = substr((string) ($d['akhir'] ?? $a), 0, 10) ?: $a;
+                if ($a !== '' && $a <= $to && $z >= $from) {
+                    $leave[(int) $t->employee_id][] = [$a, $z, (string) ($d['jenis'] ?? '')];
+                }
+            }
+        }
+
+        $out = [];
+        foreach ($employees as $e) {
+            $id = (int) $e->id;
+            $no = (string) $e->employee_no;
+            $join = $e->join_date ? substr((string) $e->join_date, 0, 10) : null;
+            $resign = $e->resign_date ? substr((string) $e->resign_date, 0, 10) : null;
+            for ($d = $from; $d <= $to; $d = date('Y-m-d', strtotime($d.' +1 day'))) {
+                if (($join && $d < $join) || ($resign && $d > $resign && $resign >= (string) $join)) {
+                    continue;
+                }
+                [$shift, $source] = $this->shiftOn($own[$no] ?? [], $byLocation[(string) $e->physical_location_code] ?? null, $d);
+                $hours = $shift !== null ? ($shifts[$shift]['days'][self::DAYS[(int) date('w', strtotime($d))]] ?? [null, null]) : [null, null];
+                $works = $hours[0] !== null;
+                $day = ['date' => $d, 'shift' => $shift, 'shift_name' => $shift !== null ? ($shifts[$shift]['name'] ?? '') : '', 'shift_source' => $source,
+                    'shift_in' => $hours[0], 'shift_out' => $hours[1], 'holiday' => $holidays[$d] ?? null, 'in' => null, 'out' => null, 'status' => null, 'late' => 0];
+                $ess = $activity[$no][$d] ?? null;
+                $tap = $hris[$id][$d] ?? null;
+                $lv = null;
+                foreach ($leave[$id] ?? [] as [$a, $z, $type]) {
+                    if ($a <= $d && $z >= $d) {
+                        $lv = $type;
+                    }
+                }
+                if ($ess) {
+                    $day['status'] = (string) $ess->kode_activity;
+                    $day['in'] = self::hm($ess->time_in);
+                    $day['out'] = self::hm($ess->time_out);
+                } elseif ($lv !== null && $lv !== '') {
+                    $day['status'] = $lv;
+                } elseif ($tap && ($tap->time_in || $tap->time_out)) {
+                    $day['status'] = $present ?? 'Present';
+                } elseif (isset($holidays[$d])) {
+                    $day['status'] = self::HOLIDAY;
+                } elseif ($shift !== null && ! $works) {
+                    $day['status'] = self::OFF;
+                } elseif ($d <= $today) {
+                    $day['status'] = $shift === null && in_array((int) date('w', strtotime($d)), [0, 6], true) ? self::OFF : self::ABSENT;
+                }
+                if ($tap && $day['in'] === null) {
+                    $day['in'] = $tap->time_in ? substr((string) $tap->time_in, 11, 5) : null;
+                    $day['out'] = $tap->time_out ? substr((string) $tap->time_out, 11, 5) : null;
+                }
+                if ($day['in'] !== null && $hours[0] !== null && $day['in'] > $hours[0]) {
+                    $day['late'] = (int) ((strtotime('2000-01-01 '.$day['in']) - strtotime('2000-01-01 '.$hours[0])) / 60);
+                }
+                $day['status_name'] = $day['status'] === null ? '' : ($codes[$day['status']]['name'] ?? $day['status']);
+                $out[$id][$d] = $day;
+            }
+        }
+
+        return $out;
+    }
+
+    /** @return array{0:?string, 1:string} the shift and where it comes from */
+    private function shiftOn(array $rows, ?string $location, string $d): array
+    {
+        foreach ($rows as [$code, $a, $z]) {
+            if (($a === null || $a <= $d) && ($z === null || $z >= $d)) {
+                return [$code, 'Employee'];
+            }
+        }
+
+        return $location !== null ? [$location, 'Location'] : [null, ''];
+    }
+
+    private static function hm(mixed $t): ?string
+    {
+        return $t === null || $t === '' ? null : substr((string) $t, 0, 5);
+    }
+}

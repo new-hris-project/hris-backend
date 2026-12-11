@@ -43,7 +43,7 @@ class PersonalDataChangeController extends HrisController
     public function index(Request $request)
     {
         $v = $request->validate(['status' => ['nullable', 'in:Open,Approved,Posted,Canceled'], 'search' => ['nullable', 'string', 'max:100'],
-            'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,200']]);
+            'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,250']]);
         $this->may($request);
         $base = $this->db()->table('personal_data_changes as c')->join('employees as e', 'e.id', '=', 'c.employee_id')
             ->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'));
@@ -147,6 +147,12 @@ class PersonalDataChangeController extends HrisController
                 throw ValidationException::withMessages(["$at.to" => [$card === null ? 'This employee has no card of this type.' : 'Fill the new number.']]);
             }
 
+            // the number fits its type and is not another employee's (UAT New Employee, the user, 11-12-2026)
+            $to = preg_replace('/\s+/', '', (string) $c['to']);
+            if (($why = $this->details->cardProblem($type, $to) ?? $this->details->otherOwner($e->id, $type, $this->details->sealed('number', 'employee:id_card', $to)['number_hash'])) !== null) {
+                throw ValidationException::withMessages(["$at.to" => [$why]]);
+            }
+
             return ['field' => '__idcard', 'type' => $type, 'from' => (string) $this->sensitive->open('employee:id_card', $card->number_encrypted), 'to' => preg_replace('/\s+/', '', (string) $c['to'])];
         }
         $column = self::FIELDS[$c['field']] ?? throw ValidationException::withMessages(["$at.field" => ['This field cannot be changed here.']]);
@@ -187,9 +193,9 @@ class PersonalDataChangeController extends HrisController
                 }
                 $sealed = $this->details->sealed('number', 'employee:id_card', $now);
                 // a family card is shared by a family; every other card number belongs to one employee
-                if (! preg_match('/kartu keluarga|family card|^kk$/i', $c['type']) && $this->db()->table('employee_details')->where('section', 'id_card')->where('is_active', true)
-                    ->where('employee_id', '<>', $e->id)->where('number_hash', $sealed['number_hash'])->exists()) {
-                    throw new HrisStop(409, 'DUPLICATE', "This {$c['type']} number belongs to another employee.");
+                // at posting, again: the same rule as New Employee (the user, 11-12-2026)
+                if (($why = $this->details->otherOwner($e->id, $c['type'], $sealed['number_hash'])) !== null) {
+                    throw new HrisStop(409, 'DUPLICATE', $why);
                 }
                 $this->db()->table('employee_details')->where('id', $card->id)->update($sealed + ['updated_at' => HrisTime::now(), 'updated_by' => $me->id]);
 
@@ -204,6 +210,10 @@ class PersonalDataChangeController extends HrisController
         if (array_key_exists('nationality_code', $set)) {
             // Foreign Worker follows the nationality (the user, 10-12-2026)
             $set['is_foreign_worker'] = \App\Services\Hris\Nationality::isForeign($set['nationality_code'], (bool) $e->is_foreign_worker);
+        }
+        // a payroll field (birth date, religion, nationality) waits while a month is processed and not posted (findings 11-12-2026)
+        if (array_intersect(array_keys($set), \App\Services\Hris\PayrollMonthLock::EMPLOYEE_FIELDS)) {
+            app(\App\Services\Hris\PayrollMonthLock::class)->refuseEmployeeUndated((int) $e->id, ($post ? 'post' : 'unpost').' this request');
         }
         if ($set) {
             $this->db()->table('employees')->where('id', $e->id)->update($set + ['version' => $this->db()->raw('version + 1'), 'updated_at' => HrisTime::now(), 'updated_by' => $me->id]);

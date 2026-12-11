@@ -41,6 +41,76 @@ class Engine
         }
     }
 
+    /**
+     * The PPh 21 of the months of the PPh-21 Income Master of a year (the user, 11-12-2026: as the old HRIS): TER in a month,
+     * Netto or Gross Up; in December or the termination month the yearly tax with the payroll months, the other Income Master
+     * months and the Last SPT, less the PPh 21 already paid. A month paid by the payroll is skipped (the payroll counts).
+     *
+     * @return array<string, array{bruto:BigRational, allow:BigRational, iur:BigRational, pph:BigRational, rate:mixed, final:bool}>
+     */
+    public function incomeTax(int $employeeId, string $year): array
+    {
+        $out = [];
+        $leaving = $this->data->termination($employeeId, $year);
+        for ($k = 1; $k <= 12; $k++) {
+            $p = sprintf('%s-%02d', $year, $k);
+            if ($this->data->income($employeeId, $p) === null || $this->data->posted($employeeId, $p) !== null) {
+                continue;
+            }
+            $before = $this->month;
+            $this->month = $p;
+            try {
+                $e = $this->data->employee($employeeId, $p);
+                $c = $this->incomeMonth($e, $p);
+                $resigned = substr((string) ($e['resign'] ?: ($leaving['date'] ?? '')), 0, 7) === $p;
+                $row = ['bruto' => $c['bruto'], 'allow' => IncomeMaster::allowance($c), 'iur' => $c['tkE'], 'pph' => $c['pph'], 'rate' => $c['rate'], 'final' => false];
+                if ($k === 12 || $resigned) {
+                    $row = array_merge($row, $this->incomeFinal($e, $p, $c, $resigned ? (($leaving['death'] ?? false) ? 'Death' : 'Resign') : 'December'));
+                }
+                $out[$p] = $row;
+            } finally {
+                $this->month = $before;
+            }
+        }
+
+        return $out;
+    }
+
+    /** The yearly tax in a month of the Income Master (December or the termination month), as withFinalTax and withGrossUp. */
+    private function incomeFinal(array $e, string $p, array $c, string $reason): array
+    {
+        $year = substr($p, 0, 4);
+        $m = (int) substr($p, 5, 2);
+        $first = $this->taxFirst($e, $p);
+        $status = $this->data->taxStatus($e['id'], $p);
+        $spt = $this->data->lastSpt($e['id']);
+        $rows = [];
+        for ($k = $first; $k < $m; $k++) {
+            $q = sprintf('%s-%02d', $year, $k);
+            $r = $this->data->posted($e['id'], $q) ?? $this->incomeMonth($e, $q) ?? $this->data->lastPosted($e['id'], $q) ?? $this->monthly($e, $q);
+            $gu = $r['gu'] ?? null;
+            $thr = $this->data->thr($e['id'], $q, false);
+            $rows[] = ['b' => Q::add(Q::sub($r['bruto'], $gu['X'] ?? 0), $thr['amount']), 'X' => Q::n($gu['X'] ?? 0), 'C' => Q::add($gu ? $gu['N'] : $r['bruto'], $thr['amount']),
+                'iur' => Q::n($r['tkE']), 'own' => $gu ? Q::n(0) : Q::n($r['tkE']), 'w' => Q::add($r['pph'], $thr['tax'])];
+        }
+        $gu = $c['gu'] ?? null;
+        $rows[] = ['b' => Q::sub($c['bruto'], $gu['X'] ?? 0), 'X' => Q::n(0), 'C' => $gu ? Q::n($gu['N']) : $c['bruto'], 'iur' => Q::n($c['tkE']), 'own' => $gu ? Q::n(0) : Q::n($c['tkE']), 'w' => Q::n(0)];
+        $sum = fn (string $k) => Q::add(0, ...array_column($rows, $k));
+        $count = $this->data->taxMonths($e, (int) $year, $first, $m, array_map(fn ($r) => Q::add($r['b'], $r['X']), $rows));
+        $paid = $sum('w');
+        if (array_filter($rows, fn ($r) => Q::pos($r['X'])) || $gu) {
+            $y = $this->data->tax->grossUpYear($sum('b'), $sum('C'), $sum('iur'), $sum('own'), $count, $status, $reason, $spt['net'], $spt['tax']);
+            $allow = Q::sub($y['X'], $sum('X'));
+
+            return ['bruto' => Q::add($rows[count($rows) - 1]['b'], $allow), 'allow' => $allow, 'pph' => Q::sub($y['tax'], $paid), 'final' => true, 'reason' => $reason,
+                'year' => ['bruto' => Q::add($sum('b'), $y['X']), 'tax' => $y['tax'], 'paid' => $paid, 'prevNeto' => $spt['net'], 'prevTax' => $spt['tax']]];
+        }
+        $months = array_map(fn ($r) => ['bruto' => Q::add($r['b'], $r['X']), 'iur' => $r['iur'], 'ter' => $r['w']], $rows);
+        $f = $this->data->tax->yearly($months, $count, $status, $reason, $spt['net'], $spt['tax']);
+
+        return ['pph' => $f['last'], 'final' => true, 'reason' => $reason, 'year' => ['bruto' => $f['bruto'], 'tax' => $f['taxDue'], 'paid' => $f['terPaid'], 'prevNeto' => $spt['net'], 'prevTax' => $spt['tax']]];
+    }
+
     /** The taxable income of a month without THR, for the THR tax: as posted, otherwise calculated now (the monthly TER base, also in December). */
     public function monthBruto(int $employeeId, string $p): BigRational
     {
@@ -134,6 +204,15 @@ class Engine
         $rules = $this->data->rules;
         $plan = $this->plan($e, $p);
         $comp = $this->items($e, $p, $plan);
+        // a daily item (Attendance Payment) is paid from Daily Wages Calculation: days x rate, never its monthly amount (the user, 11-12-2026)
+        if ($daily = $this->data->dailyCodes()) {
+            $comp = array_values(array_filter($comp, fn ($c) => ! isset($daily[$c[0]])));
+            foreach ($this->data->daily($e['id'], $p) as [$code, $amount]) {
+                if (! Q::zero($amount)) {
+                    $comp[] = [$code, $this->data->isDeduction($code) ? $amount->negated() : $amount];
+                }
+            }
+        }
         $bonus = $this->data->bonusCodes();
         foreach ($this->data->other($e['id'], $p) as [$code, $amount]) {
             // an Editable item of THR Setup (a bonus) is paid by THR & Bonus, not by the monthly payroll (the user, 05-12-2026)
@@ -151,6 +230,10 @@ class Engine
         $x['ptkp'] = $this->data->taxStatus($e['id'], $this->month);
         $x['cat'] = Tax::category($x['ptkp']);
         $x['dt'] = $this->data->borneByCompany($e['id'], $p);
+        // the KPP and the NPP the result used, with the C&B Diary exceptions of the month (the user, 11-12-2026)
+        $x['kpp'] = $this->data->assigned($e['id'], 'KPP', $p);
+        $x['npp_tk'] = $this->data->assigned($e['id'], 'BPJS_EMPLOYMENT', $p, 'npp');
+        $x['npp_kes'] = $this->data->assigned($e['id'], 'BPJS_HEALTH', $p, 'npp');
         $x['loan'] = Q::n(0);
         $x['loans'] = [];
         foreach ($this->data->loans($e['id']) as $l) {
@@ -618,16 +701,16 @@ class Engine
         if ($m !== 12 && ! $resigned && ! $moving) {
             return $x;
         }
-        $first = str_starts_with((string) $e['join'], $year) ? (int) substr($e['join'], 5, 2) : 1;
-        // after a transfer to another company the tax year starts in the month of the transfer
-        $first = max($first, $this->data->companyMonth($e['id'], $p) ?? 1);
+        $first = $this->taxFirst($e, $p);
         $months = [];
         for ($k = $first; $k < $m; $k++) {
             $months[] = $this->paidMonth($e, sprintf('%s-%02d', $year, $k), null);
         }
         $months[] = $this->paidMonth($e, $p, $x);
         $reason = $resigned ? (($leaving['death'] ?? false) ? 'Death' : 'Resign') : ($moving ? 'Transfer' : 'December');
-        $f = $this->data->tax->yearly($months, $this->data->taxMonths($e, (int) $year, $first, $m, array_column($months, 'bruto')), $x['ptkp'], $reason);
+        // the neto and PPh 21 of the previous employer (Last SPT) count for the year (as the old HRIS; the user, 11-12-2026)
+        $spt = $this->data->lastSpt($e['id']);
+        $f = $this->data->tax->yearly($months, $this->data->taxMonths($e, (int) $year, $first, $m, array_column($months, 'bruto')), $x['ptkp'], $reason, $spt['net'], $spt['tax']);
         // the THR of this month already paid its own tax: it is taken off the last tax like the tax of the other months (as Blue; the user, 04-12-2026)
         $thrTax = $this->data->thr($e['id'], $p, false)['tax'];
         if (! Q::zero($thrTax)) {
@@ -644,11 +727,35 @@ class Engine
         return $x;
     }
 
-    /** A month for the yearly tax: as posted; otherwise as the last posted month of the year; otherwise calculated now. */
+    /**
+     * The first month of the tax year at this company: the join month (or January), an earlier month of the PPh-21 Income
+     * Master (the user, 11-12-2026), and after a transfer to another company the month of the transfer.
+     */
+    private function taxFirst(array $e, string $p): int
+    {
+        $year = substr($p, 0, 4);
+        $first = str_starts_with((string) $e['join'], $year) ? (int) substr($e['join'], 5, 2) : 1;
+        $first = min($first, $this->data->incomeFirst($e['id']) ?? 12);
+
+        return max($first, $this->data->companyMonth($e['id'], $p) ?? 1);
+    }
+
+    /** A month of the Approved PPh-21 Income Master, taxed like a payroll month; null when there is none. */
+    public function incomeMonth(array $e, string $p): ?array
+    {
+        $m = $this->data->income($e['id'], $p);
+
+        return $m === null ? null : IncomeMaster::month($this->data->tax, $this->data->taxStatus($e['id'], $p), $m);
+    }
+
+    /**
+     * A month for the yearly tax: as posted; otherwise the PPh-21 Income Master of the month; otherwise as the last posted
+     * month of the year; otherwise calculated now.
+     */
     private function paidMonth(array $e, string $p, ?array $now): array
     {
         $posted = $now === null ? $this->data->posted($e['id'], $p) : null;
-        $c = $now ?? $posted ?? $this->data->lastPosted($e['id'], $p) ?? $this->monthly($e, $p);
+        $c = $now ?? $posted ?? ($now === null ? $this->incomeMonth($e, $p) : null) ?? $this->data->lastPosted($e['id'], $p) ?? $this->monthly($e, $p);
         $thr = $this->data->thr($e['id'], $p, $posted !== null);
 
         return ['bruto' => Q::add($c['bruto'], $thr['amount']), 'iur' => Q::n($c['tkE']), 'ter' => Q::add($c['pph'], $thr['tax'])];
@@ -675,13 +782,12 @@ class Engine
         // the last month: only when a month of this year had a gross-up
         $year = substr($p, 0, 4);
         $m = (int) substr($p, 5, 2);
-        $first = str_starts_with((string) $e['join'], $year) ? (int) substr($e['join'], 5, 2) : 1;
-        $first = max($first, $this->data->companyMonth($e['id'], $p) ?? 1);
+        $first = $this->taxFirst($e, $p);
         $any = $up($method);
         $rows = [];
         for ($k = $first; $k < $m; $k++) {
             $q = sprintf('%s-%02d', $year, $k);
-            $c = $this->data->posted($e['id'], $q) ?? $this->calculate($e['id'], $q);
+            $c = $this->data->posted($e['id'], $q) ?? $this->incomeMonth($e, $q) ?? $this->calculate($e['id'], $q);
             $gu = $c['gu'] ?? null;
             $any = $any || $gu;
             $thr = $this->data->thr($e['id'], $q, false);
@@ -694,13 +800,14 @@ class Engine
         $rows[] = ['b' => $x['bruto'], 'X' => Q::n(0), 'C' => $up($method) ? $this->split($e['id'], $p, $x, $method)[1] : $x['bruto'],
             'iur' => $x['tkE'], 'own' => $up($method) ? Q::n(0) : $x['tkE'], 'w' => $this->data->thr($e['id'], $p, false)['tax']];
         $sum = fn (string $k) => Q::add(0, ...array_column($rows, $k));
-        $y = $this->data->tax->grossUpYear($sum('b'), $sum('C'), $sum('iur'), $sum('own'), $this->data->taxMonths($e, (int) $year, $first, $m, array_map(fn ($r) => Q::add($r['b'], $r['X']), $rows)), $x['ptkp'], $x['final']['reason']);
+        $spt = $this->data->lastSpt($e['id']);
+        $y = $this->data->tax->grossUpYear($sum('b'), $sum('C'), $sum('iur'), $sum('own'), $this->data->taxMonths($e, (int) $year, $first, $m, array_map(fn ($r) => Q::add($r['b'], $r['X']), $rows)), $x['ptkp'], $x['final']['reason'], $spt['net'], $spt['tax']);
         $paid = $sum('w');
         $this->addAllowance($x, Q::sub($y['X'], $sum('X')));
         $x['pph'] = Q::sub($y['tax'], $paid);
         $x['final'] = array_merge($x['final'], ['method' => $method, 'allowYear' => $y['X'], 'allowPaid' => $sum('X'), 'borneEmp' => $y['tC'], 'bruto' => Q::add($sum('b'), $y['X']),
             'bj' => Q::round($y['F']['bj']), 'neto' => Q::round($y['F']['neto']), 'netoTax' => Q::round($y['F']['net']), 'pkp' => $y['F']['pkp'], 'layers' => $y['F']['layers'],
-            'tax' => Q::round($y['F']['tax']), 'taxDue' => $y['tax'], 'terPaid' => $paid, 'last' => $x['pph'], 'refund' => Q::cmp($x['pph'], 0) < 0]);
+            'tax' => Q::round($y['F']['tax']), 'prevNeto' => $spt['net'], 'prevTax' => $spt['tax'], 'taxDue' => $y['tax'], 'terPaid' => $paid, 'last' => $x['pph'], 'refund' => Q::cmp($x['pph'], 0) < 0]);
         $this->pay($x);
 
         return $x;

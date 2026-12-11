@@ -51,7 +51,7 @@ class MasterController extends HrisController
             'parent_key' => ['nullable', 'string', 'max:191'],
             'sort' => ['nullable', 'string', 'max:300'],
             'page' => ['nullable', 'integer', 'between:1,100000'],
-            'limit' => ['nullable', 'integer', 'between:1,200'],
+            'limit' => ['nullable', 'integer', 'between:1,250'],
         ]);
         $c = $this->known($v['collection']);
         $this->allow($request, $v['collection'], $c['menus']['open']);
@@ -125,6 +125,10 @@ class MasterController extends HrisController
             $key = $this->key($c, $data);
             $cols = $this->columns($name, $c, $data, $key);
             $this->noOverlap($name, $data, 0, $v['status'] ?? 'Active');
+            // a processed or posted payroll keeps the data it used (findings 11-12-2026)
+            if (($v['status'] ?? 'Active') === 'Active') {
+                app(\App\Services\Hris\PayrollMonthLock::class)->refuseMaster($name, null, $data, 'add this record');
+            }
             $id = $this->db()->table('master_records')->insertGetId($cols + [
                 'collection' => $name, 'record_key' => $key, 'status' => $v['status'] ?? 'Active',
                 'data' => $this->sealed($name, $key, $this->seal($name, $c, $data, [])), 'created_at' => HrisTime::now(), 'created_by' => $me->id,
@@ -157,6 +161,8 @@ class MasterController extends HrisController
                 $this->ratesKept($data, $old);
             }
             $this->noOverlap($name, $data + $old, (int) $row->id, $v['status']);
+            // a processed or posted payroll keeps the data it used (findings 11-12-2026)
+            app(\App\Services\Hris\PayrollMonthLock::class)->refuseMaster($name, ['__status' => $row->status] + $old, ['__status' => $v['status']] + array_merge($old, $data), 'change this record');
             $cols = $this->columns($name, $c, $data, $row->record_key, $old);
             // fields that only the import knows stay as they are
             $this->saveVersion('master_records', $row->id, $v['version'],
@@ -249,6 +255,11 @@ class MasterController extends HrisController
             $posted = $this->db()->table('payroll_runs')->where('status', 'Posted')->where('period', '>=', substr($start, 0, 7))->orderBy('period')->limit(3)->pluck('period')->all();
             if ($posted) {
                 throw new HrisStop(409, 'PAID', 'Payroll '.implode(', ', $posted).' is already posted. Choose a start after it, or unpost that payroll first.');
+            }
+            // a processed month too (findings 11-12-2026)
+            $lock = app(\App\Services\Hris\PayrollMonthLock::class);
+            if ($why = $lock->message($lock->everyone($start), 'save these rates', true)) {
+                throw new HrisStop(409, 'PAYROLL_PROCESSED', $why);
             }
             $hist = json_decode((string) ($old['rate_hist'] ?? ''), true);
             $hist = is_array($hist) ? $hist : [];

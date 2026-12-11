@@ -88,7 +88,7 @@ class EmployeeController extends HrisController
             'status' => ['nullable', 'string', 'max:200'],
             'sort' => ['nullable', 'string', 'max:300'],
             'page' => ['nullable', 'integer', 'between:1,100000'],
-            'limit' => ['nullable', 'integer', 'between:1,200'],
+            'limit' => ['nullable', 'integer', 'between:1,250'],
         ] + array_fill_keys(self::FILTERS, ['nullable', 'string', 'max:4000']));
         $this->mayOpen($request);
         $limit = (int) ($v['limit'] ?? 50);
@@ -168,7 +168,11 @@ class EmployeeController extends HrisController
         // the effective date of the salary decision in force: the last posted Salary Change or New Employee up to the month,
         // else the start of the employee (the user, 03-12-2026: the period of the payroll confused)
         $effective = $this->db()->table('transactions')->where('employee_id', $row->id)->where('status', 'Posted')->whereIn('type', ['/trn_personal_salary', '/new_employee'])
-            ->where('effective_date', '<=', $end)->max('effective_date') ?? ($row->start_date ?: $row->join_date);
+            ->where('effective_date', '<=', $end)->max('effective_date');
+        // or the last Mass Salary Changes SK of the employee (the user, 11-12-2026)
+        $mass = $this->db()->table('transactions as t')->join('transaction_employees as m', 'm.transaction_id', '=', 't.id')->where('m.employee_id', $row->id)
+            ->where('t.type', \App\Services\Hris\SalaryService::MASS)->where('t.status', 'Posted')->where('t.effective_date', '<=', $end)->max('t.effective_date');
+        $effective = max((string) $effective, (string) $mass) ?: ($row->start_date ?: $row->join_date);
 
         return $this->ok(['period' => $v['period'], 'effective' => $effective, 'template' => $template, 'basic' => Q::text($p['basic']), 'items' => (object) $items]);
     }
@@ -207,6 +211,13 @@ class EmployeeController extends HrisController
             $save = array_map(fn ($x) => $x === '' ? null : $x, $data);
             // Foreign Worker follows the nationality (the user, 10-12-2026); without a nationality the entered value stays
             $save['is_foreign_worker'] = \App\Services\Hris\Nationality::isForeign($data['nationality_code'] ?? '', $data['is_foreign_worker'] === 'Yes');
+            // a payroll field (birth date, religion, nationality) waits while a month is processed and not posted (findings 11-12-2026)
+            foreach (\App\Services\Hris\PayrollMonthLock::EMPLOYEE_FIELDS as $k) {
+                if (array_key_exists($k, $save) && (string) ($k === 'is_foreign_worker' ? (int) $save[$k] : $save[$k]) !== (string) ($k === 'is_foreign_worker' ? (int) $row->is_foreign_worker : $row->{$k})) {
+                    app(\App\Services\Hris\PayrollMonthLock::class)->refuseEmployeeUndated((int) $row->id, 'save this change');
+                    break;
+                }
+            }
             unset($save['tax_number']);
             if (array_key_exists('tax_number', $data)) {
                 $save += $this->lists->sealed('tax_number', 'employee:tax_number', $data['tax_number']);
@@ -218,6 +229,23 @@ class EmployeeController extends HrisController
 
             return $this->view($new);
         }));
+    }
+
+    /**
+     * The check of a new card number before the card is saved (the user, 11-12-2026), so the form shows the reason under Card
+     * Number: the format of the type, a blacklisted candidate, or another employee who has it. It does not say who.
+     */
+    public function checkCard(Request $request, string $id)
+    {
+        $v = $request->validate(['tipe' => ['required', 'string', 'max:100'], 'no' => ['required', 'string', 'max:50']]);
+        $this->mayEdit($request);
+        $row = $this->employee($request, (int) $id, false);
+        $no = trim($v['no']);
+        $hash = $this->lists->sealed('number', 'employee:id_card', $no)['number_hash'];
+        $problem = $this->lists->cardProblem($v['tipe'], $no)
+            ?? (in_array($hash, $this->lists->blacklist(), true) ? 'This number belongs to a blacklisted candidate.' : $this->lists->otherOwner($row->id, $v['tipe'], $hash));
+
+        return $this->ok(['problem' => $problem]);
     }
 
     public function addDetail(Request $request, string $id)

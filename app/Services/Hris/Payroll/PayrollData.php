@@ -86,8 +86,111 @@ class PayrollData
                 }
             }
         }
+        // C&B Diary exceptions KPP, NPP, PPh Template and BPJS TK Template override the mapped records in their months (the user, 11-12-2026)
+        foreach (CnbOverride::load($all, $this->rows['exceptions'] ?? []) as $id => $types) {
+            foreach ($types as $type => $ex) {
+                $this->rows[$type][$id] = CnbOverride::apply($this->rows[$type][$id] ?? [], $ex, 'from', ['code' => 'code', 'registration_code' => 'npp']);
+            }
+        }
+        $this->loadDaily($all, $year);
+        $this->loadTaxOpening($all, $year);
 
         return $this;
+    }
+
+    /** @var array<int, array<string, array{netto:array<string,int>, gross:array<string,int>}>> employee id => month => Approved PPh-21 Income Master amounts */
+    private array $income = [];
+
+    /** @var array<int, array{net:BigRational, tax:BigRational}> employee id => the Last SPT of the year (previous employer) */
+    private array $lastSpt = [];
+
+    /**
+     * PPh-21 Income Master (Approved) and Last SPT of the year (the user, 11-12-2026: as the old HRIS). A month of the Income
+     * Master counts for the yearly tax like a payroll month; the Last SPT gives the neto (13) and the PPh (18) of the previous
+     * employer to the yearly tax.
+     */
+    private function loadTaxOpening(array $ids, string $year): void
+    {
+        $this->income = $this->lastSpt = [];
+        foreach (array_chunk($ids, 1000) as $part) {
+            foreach ($this->modules->query(IncomeMaster::COLLECTION)->where('status', 'Approved')->where('record_date', $year.'-01-01')
+                ->whereIn('employee_id', $part)->get() as $r) {
+                $this->income[(int) $r->employee_id] = IncomeMaster::byMonth($this->modules->fields($r), $year);
+            }
+            $spt = $this->modules->query(LastSptCheck::COLLECTION)->whereIn('status', ['Active', 'Approved', 'Posted', 'Closed'])->whereIn('employee_id', $part)->orderBy('id')->get();
+            foreach ($spt as $r) {
+                $f = $this->modules->fields($r);
+                if (str_starts_with((string) ($f['spt_process_date'] ?? ''), $year)) {
+                    // the newest record of the year counts
+                    $this->lastSpt[(int) $r->employee_id] = ['net' => Q::n($f['spt_13'] ?? 0), 'tax' => Q::n($f['spt_18'] ?? 0)];
+                }
+            }
+        }
+    }
+
+    /** @return array{netto:array<string,int>, gross:array<string,int>}|null the Approved PPh-21 Income Master of a month */
+    public function income(int $id, string $p): ?array
+    {
+        return $this->income[$id][$p] ?? null;
+    }
+
+    /** For the screen of the PPh-21 Income Master: the months of a record that is not approved yet, to show its tax before Approve. */
+    public function useIncome(int $id, array $byMonth): void
+    {
+        $this->income[$id] = $byMonth;
+    }
+
+    /** @return int|null the first month of the year with PPh-21 Income Master */
+    public function incomeFirst(int $id): ?int
+    {
+        $m = array_keys($this->income[$id] ?? []);
+
+        return $m ? (int) substr(min($m), 5, 2) : null;
+    }
+
+    /** @return array{net:BigRational, tax:BigRational} the Last SPT of the year (0 when there is none) */
+    public function lastSpt(int $id): array
+    {
+        return $this->lastSpt[$id] ?? ['net' => Q::n(0), 'tax' => Q::n(0)];
+    }
+
+    /** @var array<string, true> the salary items paid per day (Attendance Payment, the user 11-12-2026) */
+    private array $dailyCodes = [];
+
+    /** the daily items and the Daily Wages Calculation results of the year */
+    private function loadDaily(array $ids, string $year): void
+    {
+        $db = $this->db();
+        $this->dailyCodes = array_fill_keys($db->table('daily_items')->where('is_active', true)->pluck('item_code')->map(fn ($c) => (string) $c)->all(), true);
+        if (! $this->dailyCodes) {
+            return;
+        }
+        foreach (array_chunk($ids, 500) as $part) {
+            foreach ($db->table('daily_wage_results')->where('is_active', true)->whereBetween('period', [$year.'-01', $year.'-12'])->whereIn('employee_id', $part)
+                ->get(['employee_id', 'period', 'item_code', 'amount_encrypted']) as $r) {
+                $this->rows['daily'][(int) $r->employee_id][] = ['period' => $r->period, 'code' => (string) $r->item_code,
+                    'amount' => Q::n($this->vault->open(SalaryVault::purpose('daily_wage_results.amount_encrypted', $r->employee_id), $r->amount_encrypted) ?? 0)];
+            }
+        }
+    }
+
+    /** @return array<string, true> */
+    public function dailyCodes(): array
+    {
+        return $this->dailyCodes;
+    }
+
+    /** @return array<int, array{0:string, 1:BigRational}> the daily wages of the month (Daily Wages Calculation) */
+    public function daily(int $id, string $p): array
+    {
+        $out = [];
+        foreach ($this->rows['daily'][$id] ?? [] as $r) {
+            if ($r['period'] === $p && isset($this->dailyCodes[$r['code']])) {
+                $out[] = [$r['code'], $r['amount']];
+            }
+        }
+
+        return $out;
     }
 
     /** The policies and the masters with rates, as they are used now. */
@@ -394,7 +497,7 @@ class PayrollData
 
     public function exceptions(int $id, string $p): array
     {
-        return array_filter($this->rows['exceptions'][$id] ?? [], fn ($r) => $r['from'] <= Rules::last($p) && (($r['to'] ?? '') === '' || $r['to'] >= Rules::first($p)));
+        return array_filter($this->rows['exceptions'][$id] ?? [], fn ($r) => ! CnbOverride::isOverride($r) && $r['from'] <= Rules::last($p) && (($r['to'] ?? '') === '' || $r['to'] >= Rules::first($p)));
     }
 
     /** @return array{date:string, death:bool}|null the termination of the year that is not canceled */
@@ -778,12 +881,26 @@ class PayrollData
             ->orderBy('l.line_no')->get(['l.transaction_id', 'l.item_code', 'l.amount_encrypted', 'l.quantity', 't.employee_id']) as $l) {
             $lines[$l->transaction_id][] = [$l->item_code, Q::n($this->vault->open(SalaryVault::purpose('transaction_lines.amount', $l->employee_id), $l->amount_encrypted)), $l->quantity];
         }
-        foreach ($db->table('transactions')->whereIn('employee_id', $ids)->where('status', 'Posted')->whereIn('type', [...$types, '/trn_pelanggaran', '/employee_movement'])
-            ->orderBy('id')->get(['id', 'type', 'employee_id', 'effective_date', 'effective_to', 'period', 'reason_code', 'posted_at', 'undo_data', 'data']) as $t) {
+        $all = $db->table('transactions')->whereIn('employee_id', $ids)->where('status', 'Posted')->whereIn('type', [...$types, '/trn_pelanggaran', '/employee_movement'])
+            ->orderBy('id')->get(['id', 'type', 'employee_id', 'effective_date', 'effective_to', 'period', 'reason_code', 'posted_at', 'undo_data', 'data'])->all();
+        // Mass Salary Changes (the user, 11-12-2026): one SK of many employees; each employee gets it as a salary decision of its own
+        $massLines = $db->table('transaction_lines as l')->join('transactions as t', 't.id', '=', 'l.transaction_id')->where('t.type', \App\Services\Hris\SalaryService::MASS)
+            ->where('t.status', 'Posted')->whereIn('l.employee_id', $ids)->orderBy('l.line_no')->get(['l.transaction_id', 'l.employee_id', 'l.item_code', 'l.amount_encrypted', 't.effective_date']);
+        $massRows = [];
+        foreach ($massLines as $l) {
+            $massRows[$l->transaction_id.'|'.$l->employee_id] ??= (object) ['id' => (int) $l->transaction_id, 'type' => '/trn_personal_salary', 'employee_id' => (int) $l->employee_id,
+                'effective_date' => $l->effective_date, 'effective_to' => null, 'period' => null, 'reason_code' => null, 'posted_at' => null, 'undo_data' => null, 'data' => '{}', 'mass' => true];
+            $lines['m'.$l->transaction_id.'|'.$l->employee_id][] = [$l->item_code, Q::n($this->vault->open(SalaryVault::purpose('transaction_lines.amount', $l->employee_id), $l->amount_encrypted)), null];
+        }
+        if ($massRows) {
+            $all = array_merge($all, array_values($massRows));
+            usort($all, fn ($a, $b) => (int) $a->id <=> (int) $b->id);
+        }
+        foreach ($all as $t) {
             $add = function (string $kind, array $row) use ($t) {
                 $this->rows[$kind][$t->employee_id][] = $row;
             };
-            $own = $lines[$t->id] ?? [];
+            $own = isset($t->mass) ? ($lines['m'.$t->id.'|'.$t->employee_id] ?? []) : ($lines[$t->id] ?? []);
             switch ($t->type) {
                 case '/trn_personal_salary':
                 case '/new_employee':
@@ -851,8 +968,8 @@ class PayrollData
     private function assignments(array $ids): void
     {
         foreach ($this->db()->table('employee_assignments')->whereIn('employee_id', $ids)->where('is_active', true)->orderBy('effective_from')->orderBy('id')
-            ->get(['employee_id', 'type', 'code', 'is_member', 'effective_from', 'effective_to']) as $a) {
-            $this->rows[$a->type][$a->employee_id][] = ['code' => (string) $a->code, 'from' => $a->effective_from, 'to' => $a->effective_to, // a membership that ended (Inactive with an end date) still counts in the months up to its end date
+            ->get(['employee_id', 'type', 'code', 'registration_code', 'is_member', 'effective_from', 'effective_to']) as $a) {
+            $this->rows[$a->type][$a->employee_id][] = ['code' => (string) $a->code, 'npp' => (string) $a->registration_code, 'from' => $a->effective_from, 'to' => $a->effective_to, // a membership that ended (Inactive with an end date) still counts in the months up to its end date
                 'member' => $a->is_member === null || (bool) $a->is_member || $a->effective_to !== null];
         }
         // BPJS Kesehatan additional members (UAT 09-12-2026)
@@ -884,6 +1001,15 @@ class PayrollData
                     'monthly' => ($t['pay'] ?? 'Cash') === 'Monthly', 'net' => Q::sub($t['total'], $t['loan'] ?? 0), 'loan' => Q::n($t['loan'] ?? 0), 'parts' => $t['parts'] ?? [], 'full' => $t['full'] ?? null];
             }
         }
+    }
+
+    /**
+     * The KPP, NPP or template used for employee $id in month $p ($key code or npp), with the C&B Diary exceptions; the
+     * payroll result keeps them (the user, 11-12-2026).
+     */
+    public function assigned(int $id, string $type, string $p, string $key = 'code'): string
+    {
+        return (string) ($this->assignment($id, $type, Rules::last($p))[$key] ?? '');
     }
 
     private function assignment(int $id, string $type, string $date): ?array

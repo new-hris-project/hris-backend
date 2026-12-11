@@ -152,12 +152,13 @@ class PayrollSetupController extends HrisController
                     $before = $r->fields;
                 }
             }
-            $last = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('p.type', 'Salary')->where('r.status', 'Posted')
+            // a processed month too, and the first rate of a year counts against 0 (findings 11-12-2026)
+            $last = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('p.type', 'Salary')->whereIn('r.status', ['Processed', 'Posted'])
                 ->where('p.period', 'like', $f['tahun'].'-%')->sharedLock()->max('p.period');
             for ($m = 0; $last !== null && $m < (int) substr($last, 5); $m++) {
                 foreach (($f['item'] ?? '') === '' ? ['tp', 'ik'] : ['rate'] as $k) {
-                    if ($before !== null && Q::cmp($before[$k][$m] ?? 0, $f[$k][$m]) !== 0) {
-                        throw new HrisStop(409, 'PAID', sprintf('Payroll %s-%02d is already posted, so its rate cannot change.', $f['tahun'], $m + 1));
+                    if (Q::cmp($before[$k][$m] ?? 0, $f[$k][$m]) !== 0) {
+                        throw new HrisStop(409, 'PAYROLL_PROCESSED', sprintf('The payroll of %s-%02d is already processed or posted and uses this rate. Unpost and ungenerate it in Payroll Process first, or keep the rate of the months up to %s. Nothing was changed.', $f['tahun'], $m + 1, $last));
                     }
                 }
             }
@@ -352,6 +353,8 @@ class PayrollSetupController extends HrisController
         if ($months) {
             throw new HrisStop(409, 'PAID', 'Payroll '.implode(', ', $months).' is already posted. Unpost that payroll first.');
         }
+        // a processed month too (findings 11-12-2026)
+        app(\App\Services\Hris\PayrollMonthLock::class)->refuseEmployee((int) $l->employee_id, $period, 'change this loan');
     }
 
     private function loanView(object $l, string $period): array
