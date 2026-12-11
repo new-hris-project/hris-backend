@@ -27,7 +27,8 @@ final class Rules
     /** @param array<string, mixed> $policy the Payroll Policy with its defaults @param string[] $holidays */
     public function __construct(public readonly array $policy, array $holidays)
     {
-        $this->cutoff = min(31, max(1, (int) $policy['cutoff'] ?: 16));
+        // 32 = nobody joins on or after it: everyone who joins this month is paid this month (a month's own cut-off date, 12-12-2026)
+        $this->cutoff = min(32, max(1, (int) $policy['cutoff'] ?: 16));
         $this->full = str_starts_with((string) $policy['prorate'], 'None');
         $this->tp = (string) ($policy['tp_code'] ?: 'I31');
         $this->ik = (string) ($policy['ik_code'] ?: 'I30');
@@ -87,6 +88,15 @@ final class Rules
 
         return ($basis ?? $this->policy['prorate']) === 'Working days' ? Q::div($this->workDays($a, $b), max(1, $this->workDays($s, $l)))
             : Q::div(self::days($a, $b) + 1, self::days($s, $l) + 1);
+    }
+
+    /**
+     * The same rules with the cut-off of one month. The cut-off date of a Salary run (given at Generate, 12-12-2026): normally the
+     * 15th, other dates in some months; who joins after that date is paid next month.
+     */
+    public function withCutoffDate(string $date): self
+    {
+        return new self(['cutoff' => (int) substr($date, 8, 2) + 1] + $this->policy, array_keys($this->holidays));
     }
 
     /** Joined on or after the cut-off day: paid next month. */

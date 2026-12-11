@@ -58,7 +58,11 @@ class PayrollService
             // the choices of THR Process Entry (Service Period by Month or by Date, PPh), kept with the run for Post (the user, 06-12-2026)
             $setup['opt'] = $opt ?: ($run->settings_encrypted ? $this->runOpt($run) : []);
         }
+        $salaryCut = $setup === null ? $this->salaryCutoff($run, $cutoff) : null;
         $this->data->load($ids, substr($period, 0, 4));
+        if ($salaryCut !== null) {
+            $this->data->cutoffDate($salaryCut);
+        }
         $engine = new Engine($this->data);
         $thr = new Thr($this->data, $engine);
         $current = $this->db()->table('payroll_results')->where('run_id', $run->id)->where('status', '<>', 'Replaced')->whereIn('employee_id', $ids)->lockForUpdate()->get()->keyBy('employee_id');
@@ -93,7 +97,7 @@ class PayrollService
                 $n++;
             }
         }
-        $this->touch($run, $user, ['engine_version' => Engine::VERSION, 'cutoff_date' => $setup['cutoff'] ?? null, 'settings_encrypted' => $this->settings($run, $setup)]);
+        $this->touch($run, $user, ['engine_version' => Engine::VERSION, 'cutoff_date' => $setup['cutoff'] ?? $salaryCut, 'settings_encrypted' => $this->settings($run, $setup)]);
 
         return [$this->get($run->id), $n, $next];
     }
@@ -107,6 +111,9 @@ class PayrollService
     {
         [$run, $rows] = $this->open($user, $run, $employees, 'Processed');
         $this->data->load($rows->pluck('employee_id')->all(), substr($run->period, 0, 4));
+        if ($run->type !== 'THR' && $run->cutoff_date) {
+            $this->data->cutoffDate(substr((string) $run->cutoff_date, 0, 10));
+        }
         $engine = new Engine($this->data);
         $thr = new Thr($this->data, $engine);
         $setup = $run->type === 'THR' ? $this->setup($run->code) : null;
@@ -638,6 +645,27 @@ class PayrollService
         }
 
         return $date;
+    }
+
+    /**
+     * The cut-off date of a Salary month (the user, 12-12-2026): normally the 15th of the Payroll Policy, but some months use another
+     * date, so Generate may give one. It must be in the month, and it stays with the month until it is ungenerated.
+     */
+    private function salaryCutoff(object $run, ?string $asked): ?string
+    {
+        $have = $run->cutoff_date ? substr((string) $run->cutoff_date, 0, 10) : null;
+        if ($asked === null || $asked === '') {
+            return $have;
+        }
+        if (substr($asked, 0, 7) !== $run->period) {
+            throw new HrisStop(422, 'CUTOFF', 'The cut-off date must be in '.$run->period.'.');
+        }
+        // a month calculated with the Payroll Policy (no date) or another date keeps it until it is ungenerated
+        if ($have !== $asked && $this->results($run)->exists()) {
+            throw new HrisStop(409, 'CUTOFF', 'This month is calculated with '.($have ? 'the cut-off date '.$have : 'the cut-off of the Payroll Policy').'. Ungenerate it first to use another date.');
+        }
+
+        return $asked;
     }
 
     /** The THR Process Entry choices kept in the settings of a run */

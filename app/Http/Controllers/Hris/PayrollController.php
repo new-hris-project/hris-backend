@@ -249,7 +249,7 @@ class PayrollController extends HrisController
         $code = $v['type'] === 'THR' ? $v['code'] : '';
 
         return $this->ok($this->fresh(function () use ($v, $me, $code) {
-            [$run, $n, $next] = $this->payroll->generate($me, $v['type'], $code, $v['period'], $v['companies'], $v['employees'] ?? null, (int) ($v['after'] ?? 0), $v['limit'] ?? null, $v['type'] === 'THR' ? ($v['cutoff'] ?? null) : null,
+            [$run, $n, $next] = $this->payroll->generate($me, $v['type'], $code, $v['period'], $v['companies'], $v['employees'] ?? null, (int) ($v['after'] ?? 0), $v['limit'] ?? null, $v['cutoff'] ?? null,
                 $v['type'] === 'THR' && isset($v['service_by']) ? ['by' => $v['service_by'], 'days' => (int) ($v['prop_days'] ?? 365), 'pph' => (bool) ($v['pph'] ?? true),
                     'pay' => $v['payment'] ?? 'Cash', 'pct' => (int) ($v['pay_pct'] ?? 100), 'lalu' => (bool) ($v['thr_lalu'] ?? false),
                     'loan' => isset($v['loan_by']) ? ['by' => $v['loan_by'], 'pct' => (int) ($v['loan_pct'] ?? 100), 'seq' => $v['loan_seq'] ?? 'Same'] : []] : []);

@@ -56,6 +56,12 @@ class PayrollData
     }
 
     /** @param int[]|null $ids null = everyone @param string $year results of this year are needed for the tax */
+    /** The cut-off date of the month being calculated (Salary Generate, 12-12-2026) */
+    public function cutoffDate(string $date): void
+    {
+        $this->rules = $this->rules->withCutoffDate($date);
+    }
+
     public function load(?array $ids, string $year): static
     {
         $this->rows = $this->results = $this->thr = $this->employees = $this->masters = $this->criteria = $this->annualRates = [];

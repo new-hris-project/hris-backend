@@ -95,6 +95,23 @@ class PayrollTest extends HrisTestCase
         return $id;
     }
 
+    public function test_a_salary_month_can_have_its_own_cut_off_date(): void
+    {
+        // normally the 15th; some months use another date, given at Generate (the user, 12-12-2026)
+        $this->employee('E1', '10000000', ['join_date' => '2026-11-18']);
+        $this->employee('E2');
+        $this->generate('2026-11', ['cutoff' => '2026-12-15'])->assertStatus(422)->assertJsonPath('code', 'CUTOFF');
+        $this->generate()->assertOk();
+        $deferred = fn () => collect($this->api('GET', 'payroll/rule-check?period=2026-11')->assertOk()->json('data.rows'))->keyBy('employee_no')['E1']['deferred'] ?? null;
+        // joined after the 15th: not paid in November (no result or a deferred one)
+        $this->assertNotSame(false, $deferred());
+        $this->generate('2026-11', ['cutoff' => '2026-11-20'])->assertStatus(409)->assertJsonPath('code', 'CUTOFF');
+        $this->act(DB::connection('hris')->table('payroll_runs')->where('type', 'Salary')->value('id'), 'ungenerate')->assertOk();
+        $this->generate('2026-11', ['cutoff' => '2026-11-20'])->assertOk();
+        $this->assertFalse($deferred());
+        $this->assertSame('2026-11-20', substr((string) DB::connection('hris')->table('payroll_runs')->where('type', 'Salary')->value('cutoff_date'), 0, 10));
+    }
+
     public function test_the_rule_check_shows_each_calculated_employee_of_the_month(): void
     {
         $this->employee('E1');
