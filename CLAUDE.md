@@ -151,7 +151,9 @@ Dump memuat `CREATE DATABASE` dan `USE` dengan nama aslinya. Untuk restore ke na
 | Folder | `full-api\` berisi `hris-backend`, `hris-web-frontend` (clone sendiri dari org `new-hris-project`, branch `full-api`), dan `tools\` |
 | `tools\` | salinan PHP 8.3 dan MariaDB 10.11.20; `my.ini` (port 3308, hanya 127.0.0.1, utf8mb4); `data\` (data dir); `logs\`; `secret\root.cnf` (tidak pernah dibaca atau di-commit; hanya `--defaults-extra-file`); `start-db.ps1`; `restore-check.sh` |
 | Menyalakan DB | `tools\start-db.ps1` |
-| Port | aplikasi 3388, MariaDB 3308 |
+| Port | aplikasi 3388 (proses PHP 3375–3380), MariaDB 3308 |
+| Menyalakan 3388 | `hris-web-frontend\Mulai HRIS 3388.cmd` (atau `scripts\start-hris-api.ps1`): DB 3308, `hris:migrate`, build layar, lalu server. Pengaturan backend di `.env.hrisapi` (`APP_ENV=hrisapi`); file `.env` umum tidak boleh ada. Perintah artisan manual: set `APP_ENV=hrisapi` dulu. Proxy frontend meneruskan `X-Service-Key` dan `If-None-Match` hanya untuk `/hris-api/v1/`. |
+| Cek 11-12-2026 | Halaman login tampil; API v1 dengan key uji sementara (`local-check`, lalu dihentikan): 3.151 karyawan aktif / 4.184 semua, satu karyawan 0,1 detik, cari 500 baris 0,14 detik, 30 master, 107 perusahaan, slot SO 0,2 detik, ETag 304. Login dengan user belum dicek (password user). |
 
 ### 4.1 Membuat struktur (langkah 2)
 

@@ -15,7 +15,7 @@ class HrisServiceProvider extends ServiceProvider
 
     public function register(): void
     {
-        if (config('hris.local_only') || in_array(config('app.env'), ['hrislocal', 'hrisfull', 'hristest'], true)) {
+        if (config('hris.local_only') || in_array(config('app.env'), ['hrislocal', 'hrisfull', 'hristest', 'hrisapi'], true)) {
             self::assertLocal(config('database.connections', []));
         }
     }
