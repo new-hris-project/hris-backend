@@ -34,7 +34,10 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **ptk:** the PTK order of the job level groups follows the job levels and the job title range
 - **so:** the level group of an SO slot follows the job level range of its job title
 - **uat:** KPP, BU BPJS TK and BU BPJS Kesehatan by any combination of company, work location, payroll location and job level; PPh 21 Template members (company template for New Employee and PCN, refused without one); C&B Diary type PPh 21 Template; hris:pph-template-members; NewEmployeeTest follows the UAT rules and an ID given by the system stays on edit
+- **payroll:** a Salary month can have its own cut-off date at Generate (normally the 15th of the Payroll Policy); kept with the month until ungenerated
+- **uat:** hris:uat-data-fix sets PTK Rule Lowest Requester Group MGR to E (E1-E4)
 - **full-api:** Evan team modules without old databases; C&B Proposal Settings and payroll endpoints for the portal
+- **uat:** hris:uat-data-fix fills the points of job levels without points (1A-5E in the C bands, I2, J after I1)
 - **full-api:** recruitment masters, HRIS member rules for C&B, Time Management via ESS API
 
 ### Changed
@@ -51,6 +54,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **masters:** Other Attributes and Other Status take their master; PTK Order A-J
 - **hris:** key change covers daily wages and old payslips; PDC shows the last 4 of a number as stored; tests follow the UAT rules (PDC approval, loan installment rounded down, schedule items, C&B exception items)
 - **so:** a job level without points stays a valid start/end of a job title range; slots without a job title are marked needs_mapping
+- **business-trip:** city check and hotel GL initials on the HRIS masters
 
 ### Other
 

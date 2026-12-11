@@ -333,6 +333,11 @@ class DinasBookingService
         }
         $this->refuse_unless_rooms_typed($row);
         $inisial = PerusahaanModel::where('kode', $trip->kode_perusahaan)->value('inisial');
+        // full-api: the HRIS company master has no initials yet; LegacySync filled mst_perusahaan.inisial with the company
+        // code, so the code is used (the same as the portal), until HRIS keeps initials of its own
+        if (($inisial === null || $inisial === '') && PerusahaanModel::where('kode', $trip->kode_perusahaan)->exists()) {
+            $inisial = (string) $trip->kode_perusahaan;
+        }
         if ($inisial === null || $inisial === '') {
             throw DinasRefusal::key('company_initials_missing');
         }
