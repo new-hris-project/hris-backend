@@ -25,6 +25,25 @@ class OrganizationController extends LegacyModuleController
         return app(OrganizationAccess::class);
     }
 
+    /** the paths of the old SOController routes, known here so the old route file (routes/api.php) is not needed */
+    private const ROUTES = [
+        ['GET', 'struktur_organisasi'], ['GET', 'list_department'], ['PATCH', 'so_history/{id}'], ['POST', 'change_request'],
+        ['POST', 'submit_draft/{id}'], ['GET', 'approval_list'], ['GET', 'so_jabatan'], ['POST', 'approved_so/{id}'],
+        ['POST', 'rejected_so/{id}'], ['POST', 'create_people'], ['PATCH', 'remove_people'],
+    ];
+
+    protected function route(Request $sub, string $method, string $path): ?array
+    {
+        foreach (self::ROUTES as [$m, $uri]) {
+            $re = '#^'.str_replace('\{id\}', '(?<id>[0-9]{1,18})', preg_quote($uri, '#')).'$#';
+            if ($m === $method && preg_match($re, $path, $hit)) {
+                return ["$m $uri", isset($hit['id']) ? ['id' => $hit['id']] : []];
+            }
+        }
+
+        return null;
+    }
+
     protected function run(string $name, Request $sub, array $params, string $nik)
     {
         $so = app(SoStructureService::class);

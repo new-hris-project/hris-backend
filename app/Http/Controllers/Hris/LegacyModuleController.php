@@ -81,12 +81,11 @@ abstract class LegacyModuleController extends HrisController
                 : Request::create($uri, $method, [], [], [], $server + ['CONTENT_TYPE' => 'application/json'], json_encode((object) $body)));
 
         // which old route this is, and the key it asks for
-        try {
-            $route = app('router')->getRoutes()->match($sub);
-        } catch (HttpException) {
+        $found = $this->route($sub, $method === 'HEAD' ? 'GET' : $method, $path);
+        if ($found === null) {
             return $this->fail(404, 'NOT_FOUND', 'Not found.');
         }
-        $name = ($method === 'HEAD' ? 'GET' : $method).' '.preg_replace('#^api/#', '', $route->uri());
+        [$name, $params] = $found;
         $map = config('access_routes', []);
         if (! array_key_exists($name, $map) || $map[$name] === false) {
             return $this->fail(404, 'NOT_FOUND', 'Not found.');
@@ -121,7 +120,7 @@ abstract class LegacyModuleController extends HrisController
         $sub->attributes->set('hris_internal_nik', $nik);
         // the old keys the user holds by User Group, for a route that checks a key itself (AccessKeyService::holds_any)
         $sub->attributes->set('hris_internal_keys', $rights->keys($user));
-        $response = $this->run($name, $sub, $route->parameters(), $nik);
+        $response = $this->run($name, $sub, $params, $nik);
         foreach ($files as $f) {
             @unlink($f->getPathname());
         }
@@ -147,6 +146,18 @@ abstract class LegacyModuleController extends HrisController
         }
 
         return response()->json($data ?? ['success' => false, 'message' => 'No answer.'], $status);
+    }
+
+    /** which route a path is: ['METHOD uri', parameters], by default from the old routes of routes/api.php; null when none */
+    protected function route(Request $sub, string $method, string $path): ?array
+    {
+        try {
+            $route = app('router')->getRoutes()->match($sub);
+        } catch (HttpException) {
+            return null;
+        }
+
+        return [$method.' '.preg_replace('#^api/#', '', $route->uri()), $route->parameters()];
     }
 
     /** runs the route: by default the old route of routes/api.php in this process; a module rewritten on HRIS answers itself */

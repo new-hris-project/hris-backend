@@ -15,9 +15,7 @@ class OrganizationTest extends HrisTestCase
 
     protected function setUp(): void
     {
-        // the old route list (routes/api.php) names the paths and their keys; the work is done on HRIS
-        $_ENV['HRIS_BUSINESS_TRIP'] = $_SERVER['HRIS_BUSINESS_TRIP'] = 'on';
-        putenv('HRIS_BUSINESS_TRIP=on');
+        // without the old route file (routes/api.php), as on 3388
         parent::setUp();
         config(['hris.legacy_api' => false]);
         $this->clean();
@@ -26,8 +24,6 @@ class OrganizationTest extends HrisTestCase
     protected function tearDown(): void
     {
         $this->clean();
-        unset($_ENV['HRIS_BUSINESS_TRIP'], $_SERVER['HRIS_BUSINESS_TRIP']);
-        putenv('HRIS_BUSINESS_TRIP');
         parent::tearDown();
     }
 
