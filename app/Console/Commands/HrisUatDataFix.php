@@ -173,7 +173,32 @@ class HrisUatDataFix extends Command
             }
             $out[] = "PTK Rule MGR -> E: $ptk";
 
-            if (! $dry && ($types || $fixed || $locs || $set || $rel || $ptk)) {
+            // 7. points of the job levels without points (the user, 12-12-2026: fill them). 1A-5E (group C, U03): level n sits in the
+            // band of Cn (400 + 50 per step), A-E in steps of 10; I2 and J after I1 (1500-1549). The user can change them in the master.
+            $want = ['I2' => 1550, 'J' => 1600];
+            foreach (range(1, 5) as $n) {
+                foreach (str_split('ABCDE') as $i => $l) {
+                    $want[$n.$l] = 400 + ($n - 1) * 50 + $i * 10;
+                }
+            }
+            $pts = 0;
+            foreach ($db->table('master_records')->where('collection', '/tingkat_jabatan')->whereIn('record_key', array_keys($want))->where('status', 'Active')->lockForUpdate()->get() as $r) {
+                $data = json_decode((string) $r->data, true) ?: [];
+                if (is_numeric($data['lower_point'] ?? null)) {
+                    continue;
+                }
+                $low = $want[$r->record_key];
+                $width = strlen($r->record_key) === 2 && ctype_digit($r->record_key[0]) ? 10 : 50;
+                $pts++;
+                if (! $dry) {
+                    $data += ['lower_point' => $low, 'upper_point' => $low + $width - 1, 'mid_point' => $low + intdiv($width, 2)];
+                    $db->table('master_records')->where('id', $r->id)->update(['data' => json_encode((object) $data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                        'version' => $r->version + 1, 'updated_at' => HrisTime::now()]);
+                }
+            }
+            $out[] = "Job Level points filled: $pts";
+
+            if (! $dry && ($types || $fixed || $locs || $set || $rel || $ptk || $pts)) {
                 $audit->add(['action' => 'Edit', 'route' => '/pcn_type', 'record' => 'UAT data fix', 'user_code' => 'system',
                     'detail' => 'hris:uat-data-fix (UAT 11-12-2026): '.implode(' | ', $out)], null);
             }
