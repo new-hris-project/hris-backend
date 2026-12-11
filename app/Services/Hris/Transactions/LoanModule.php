@@ -50,6 +50,10 @@ class LoanModule extends Module
     public function problems(array $data, object $employee, ?int $id): array
     {
         $out = [];
+        // UAT 11-12-2026: no loan that starts in a closed payroll month (payroll December open: not November any more)
+        if ($closed = app(\App\Services\Hris\PayrollPeriod::class)->beforeOpen($data['effective_date'] ?? null, 'The first deduction period')) {
+            $out['effective_date'] = $closed;
+        }
         if ($this->policies->value('loan', 'multi') !== 'Yes' && $this->hasLoan($employee, $id)) {
             $out['loan_type'] = 'This employee already has an active loan (Loan Policy).';
         }

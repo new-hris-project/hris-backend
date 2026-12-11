@@ -72,6 +72,12 @@ abstract class Module
         return null;
     }
 
+    /** Why the record may not be posted yet (approving is allowed), or null. */
+    public function notPostable(array $data): ?string
+    {
+        return null;
+    }
+
     /** Why the record may not be approved now (a policy), or null. */
     public function refusesApproval(array $data): ?string
     {

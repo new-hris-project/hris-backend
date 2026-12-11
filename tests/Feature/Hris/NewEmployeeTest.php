@@ -62,7 +62,7 @@ class NewEmployeeTest extends HrisTestCase
             'bpjs_employment' => ['template' => 'TK2', 'registration_code' => 'NT1', 'member_no' => '99001122'],
             'lists' => [
                 'id_card' => [['tipe' => 'KTP', 'no' => self::CARD, 'seumur' => 'Yes'], ['tipe' => 'Kartu Keluarga', 'no' => '3171000000009999']],
-                'family' => [['rel' => 'Child', 'nama' => 'Anak Contoh', 'tgl' => '2020-01-01', 'tanggungan' => 'Yes']],
+                'family' => [['rel' => 'Child', 'nama' => 'Anak Contoh', 'jk' => 'Male', 'tgl' => '2020-01-01', 'hidup' => 'Yes', 'kawin' => 'M1', 'kes' => 'No', 'tanggungan' => 'Yes']],
                 'education' => [['jenjang' => 'BACHELOR', 'inst' => 'Kampus Contoh', 'lulus' => '2012', 'terakhir' => 'Yes']],
                 'job_experience' => [['pers' => 'PT Lama', 'mulai' => '2013-01-01', 'akhir' => '2026-10-31']],
                 'emergency' => [['nama' => 'Kontak', 'rel' => 'Child', 'telp' => '0811999888']],

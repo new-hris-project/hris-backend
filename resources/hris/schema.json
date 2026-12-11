@@ -511,6 +511,11 @@
     "negara": {
      "type": "text",
      "required": false
+    },
+    "kode_bpjs_tk": {
+     "type": "ref",
+     "required": false,
+     "ref": "/bpjs_tk"
     }
    },
    "extra": [],
@@ -3180,6 +3185,10 @@
       "Death",
       "Other"
      ]
+    },
+    "tipe_karyawan": {
+     "type": "text",
+     "required": false
     },
     "deskripsi": {
      "type": "area",

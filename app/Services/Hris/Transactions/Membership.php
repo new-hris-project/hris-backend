@@ -24,11 +24,14 @@ final class Membership
         'BPJS_HEALTH' => ['nppKesMem', 'registration_code', 'BU BPJS Kesehatan', '/npp_bpjs_kes', 'BU BPJS Kesehatan › Job Level'],
     ];
 
-    /** @param array{company:string, location:string, level:string} $e @return array<string, ?string> kind => code (null: no setting yet) */
-    public static function resolve(array $e): array
+    /**
+     * @param array{company:string, location:string, level:string} $e @param ?array<int, string> $only these kinds (New Employee checks
+     * each on its own at save, UAT 11-12-2026) @return array<string, ?string> kind => code (null: no setting yet)
+     */
+    public static function resolve(array $e, ?array $only = null): array
     {
         $out = [];
-        foreach (self::KINDS as $kind => [$key, , $name, $bu, $where]) {
+        foreach ($only === null ? self::KINDS : array_intersect_key(self::KINDS, array_flip($only)) as $kind => [$key, , $name, $bu, $where]) {
             $rows = self::setting($key);
             if (! $rows) {
                 $out[$kind] = null;

@@ -21,6 +21,9 @@ class NewEmployeeService
 
     private array $errors = [];
 
+    /** true when approving or posting: then the PPh 21 data must be complete (the portal of Recruitment saves stage 1 without it) */
+    private bool $final = false;
+
     public function __construct(private FieldRules $rules, private EmployeeDetails $details, private EmployeeScope $scope,
         private PolicyService $policies, private PayrollLock $payroll, private SalaryVault $vault)
     {
@@ -69,7 +72,12 @@ class NewEmployeeService
             $old[$part][$k] = $data[$part][$k] ?? null;
         }
 
-        return $this->check($in, $old, $user, $id);
+        $this->final = true;
+        try {
+            return $this->check($in, $old, $user, $id);
+        } finally {
+            $this->final = false;
+        }
     }
 
     /** The data for the screen: numbers are encrypted in the database only and shown whole (decision of the user, 03-12-2026). */
@@ -218,6 +226,10 @@ class NewEmployeeService
         if ($p['start_date'] < $p['join_date']) {
             $this->error('profile.start_date', 'The start date is before the join date.');
         }
+        // UAT New Hire II (11-12-2026): no start in a payroll month that is closed already
+        if ($p['start_date'] !== '' && ($closed = app(PayrollPeriod::class)->beforeOpen($p['start_date'], 'The start date')) !== null) {
+            $this->error('profile.start_date', $closed);
+        }
         $months = (int) ($this->master('/tipe_karyawan', $p['employee_type_code'])['bulan'] ?? 0);
         if ($months < 1) {
             $p['contract_start'] = $p['contract_end'] = '';
@@ -242,7 +254,9 @@ class NewEmployeeService
         if ($p['recruitment_type'] !== 'Rehire' && $p['is_fresh_graduate'] !== 'Yes' && $this->policies->value('emp', 'ne_exp') !== 'No' && ! $d['lists']['job_experience']) {
             $this->error('lists.job_experience', 'Add at least one work experience (not needed for a fresh graduate).');
         }
+        $this->family($d);
         $this->bankAndBpjs($d, $id);
+        $this->mappings($d);
         $spt = array_filter([$d['last_spt']['spt_process_date'] ?? '', $d['last_spt']['spt_13'] ?? '', $d['last_spt']['spt_18'] ?? ''], fn ($v) => $v !== '' && $v !== null);
         if ($spt && count($spt) < 3) {
             $this->error('last_spt.spt_process_date', 'Fill the SPT process date, SPT 13 and SPT 18, or leave all three empty.');
@@ -250,6 +264,48 @@ class NewEmployeeService
         $this->stop();
 
         return $d;
+    }
+
+    /**
+     * UAT New Hire II (11-12-2026): once the relation is chosen, every column of the family row is filled (the Employee ID only
+     * when the member also works for the company; Dependent is not asked any more, the user); a father is male, a mother female
+     * and a spouse of the other gender.
+     */
+    private function family(array $d): void
+    {
+        $need = ['nama' => 'Fill the name.', 'jk' => 'Choose the gender.', 'tgl' => 'Fill the date of birth.', 'hidup' => 'Choose whether the family member is alive.',
+            'kawin' => 'Choose the marital status.', 'kes' => 'Choose Yes or No for the BPJS Kesehatan.'];
+        $me = $d['profile']['gender'] ?? '';
+        foreach ($d['lists']['family'] as $i => $row) {
+            $r = $row['data'];
+            foreach ($need as $k => $text) {
+                if ((string) ($r[$k] ?? '') === '') {
+                    $this->error("lists.family.$i.$k", $text);
+                }
+            }
+            $role = self::relationRole((string) ($r['rel'] ?? ''));
+            $gender = match ($role) { 'Father' => 'Male', 'Mother' => 'Female', 'Spouse' => $me === 'Male' ? 'Female' : ($me === 'Female' ? 'Male' : ''), default => '' };
+            if ($gender !== '' && ($r['jk'] ?? '') !== '' && $r['jk'] !== $gender) {
+                $this->error("lists.family.$i.jk", $role === 'Spouse' ? 'The spouse of a '.strtolower($me).' employee is '.strtolower($gender).'.' : 'A '.strtolower($role).' is '.strtolower($gender).'.');
+            }
+            if (($r['hidup'] ?? '') === 'Yes' && ($r['tgl_wafat'] ?? '') !== '') {
+                $this->error("lists.family.$i.tgl_wafat", 'Only for a family member who passed away.');
+            }
+        }
+    }
+
+    /** Spouse, Father, Mother, Child or Sibling from the name of the relation master (English or Indonesian words). */
+    public static function relationRole(string $relation): string
+    {
+        $r = strtolower(trim($relation));
+
+        return match (true) {
+            (bool) preg_match('/^(spouse|wife|husband|istri|suami|pasangan)$/', $r) => 'Spouse',
+            (bool) preg_match('/^(father|ayah|bapak)$/', $r) => 'Father',
+            (bool) preg_match('/^(mother|ibu)$/', $r) => 'Mother',
+            (bool) preg_match('/^(child|anak)$/', $r) => 'Child',
+            default => 'Other',
+        };
     }
 
     private function identity(array $p, object $user, ?int $id): void
@@ -441,7 +497,12 @@ class NewEmployeeService
             if ($b['bank_code'] === '') {
                 $this->error('bank.bank_code', 'Choose the bank.');
             }
-            $b['account_holder'] = $b['account_holder'] === '' ? $d['profile']['full_name'] : $b['account_holder'];
+            $b['account_holder'] = $b['account_holder'] === '' ? $d['profile']['full_name'] : mb_strtoupper(preg_replace('/\s+/u', ' ', $b['account_holder']));
+            // UAT New Hire II (11-12-2026): the account holder is a name, checked as the full name
+            $name = config('hris_employee.fields.full_name');
+            if (! preg_match($name['pattern'], $b['account_holder'])) {
+                $this->error('bank.account_holder', $name['message']);
+            }
             foreach ($account ? $this->candidates($id) : [] as $other) {
                 if ($other['bank']['bank_code'] === $b['bank_code'] && ($other['bank']['account']['hash'] ?? null) === $account['hash']) {
                     $this->error('bank.account', 'This account is already used by another new employee.');
@@ -460,6 +521,57 @@ class NewEmployeeService
             }
         } elseif ($h['reason_code'] !== '') {
             $this->error('bpjs_health.reason_code', 'Only for an employee who is not registered.');
+        }
+        // UAT New Hire II (11-12-2026): a registered employee has a BPJS start date, from the join date on (empty = the join date)
+        $join = $d['profile']['join_date'];
+        foreach ($h['is_member'] === 'No' ? ['bpjs_employment'] : ['bpjs_health', 'bpjs_employment'] as $part) {
+            $d[$part]['effective_from'] = $d[$part]['effective_from'] === '' ? $join : $d[$part]['effective_from'];
+            if ($d[$part]['effective_from'] < $join) {
+                $this->error("$part.effective_from", 'The BPJS start date is before the join date.');
+            }
+        }
+        // PPh 21: all but the NPWP; the PPh template is the default one when none is chosen
+        $t = &$d['tax'];
+        if ($t['ptkp'] === '' && $this->final) {
+            $this->error('tax.ptkp', 'Choose the PTKP status.');
+        }
+        if ($t['pph_template'] === '') {
+            $t['pph_template'] = (string) collect($this->masters('/pph_template', fn ($m) => in_array($m['is_default'] ?? '', ['Yes', true, 1, '1'], true), true))->keys()->first();
+            if ($t['pph_template'] === '' && $this->final) {
+                $this->error('tax.pph_template', 'Choose the PPh template (no template is the default one).');
+            }
+        }
+        $t['effective_from'] = $t['effective_from'] === '' ? $join : $t['effective_from'];
+    }
+
+    /**
+     * UAT New Hire II (11-12-2026): the KPP and the BPJS registrations (NPP) follow the combination settings and the BPJS TK template
+     * follows the location, at save: a missing setting is shown on the form, not when posting.
+     */
+    private function mappings(array &$d): void
+    {
+        $p = $d['profile'];
+        $e = ['company' => (string) $p['company_code'], 'location' => (string) $p['physical_location_code'], 'level' => (string) $p['job_level_code']];
+        if (in_array('', $e, true)) {
+            return;
+        }
+        $kinds = ['KPP' => ['tax', 'kpp'], 'BPJS_EMPLOYMENT' => ['bpjs_employment', 'registration_code']]
+            + ($d['bpjs_health']['is_member'] === 'No' ? [] : ['BPJS_HEALTH' => ['bpjs_health', 'registration_code']]);
+        foreach ($kinds as $kind => [$part, $k]) {
+            try {
+                $code = Membership::resolve($e, [$kind])[$kind];
+            } catch (HrisStop $x) {
+                $this->error("$part.$k", $x->getMessage());
+
+                continue;
+            }
+            if ($code !== null) {
+                $d[$part][$k] = $code;
+            }
+        }
+        $template = (string) ($this->master('/lokasi', $e['location'])['kode_bpjs_tk'] ?? '');
+        if ($template !== '') {
+            $d['bpjs_employment']['template'] = $template;
         }
     }
 

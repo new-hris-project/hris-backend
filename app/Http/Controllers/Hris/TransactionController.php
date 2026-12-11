@@ -428,6 +428,7 @@ class TransactionController extends HrisController
                 throw new HrisStop(409, 'POLICY', $why);
             }
             $wait = in_array($action, ['approve', 'post'], true) ? $module?->notDue($saved) : null;
+            $wait ??= $action === 'post' ? $module?->notPostable($saved) : null;
             if ($wait !== null) {
                 throw new HrisStop(409, 'NOT_DUE', $wait);
             }

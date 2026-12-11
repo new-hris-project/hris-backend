@@ -49,9 +49,10 @@ return [
             'tgl' => ['type' => 'date', 'past' => true],
             'hidup' => $yesNo,
             'tgl_wafat' => ['type' => 'date', 'past' => true],
-            // the marriage date of a husband or wife (the Akta Nikah; the old api-hris family had it, the user 09-12-2026)
-            'tgl_nikah' => ['type' => 'date', 'past' => true],
-            'kawin' => ['type' => 'sel', 'options' => ['Single', 'Married', 'Widowed']],
+            // UAT New Hire II (11-12-2026): no marriage date; the marital status comes from the master (belum nikah, nikah, duda,
+            // janda), and the Employee ID when the family member also works for the company
+            'kawin' => ['type' => 'sel', 'options_from' => '/status_pernikahan'],
+            'nik_karyawan' => ['type' => 'emp'],
             'kerja' => ['type' => 'text'],
             'pek' => ['type' => 'text'],
             'pers' => ['type' => 'text'],
