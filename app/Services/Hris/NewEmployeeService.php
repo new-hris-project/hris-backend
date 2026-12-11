@@ -349,10 +349,16 @@ class NewEmployeeService
                 $this->error("profile.$k", 'This is not a location of the company (Company Location).');
             }
         }
+        // UAT New Hire II (11-12-2026): Company → (payroll) Location → Department → Job Title. The organization is one of the
+        // payroll location (Department by Location) when that location has any.
+        $depts = array_column($this->masters('/trn_department', fn ($m) => ($m['kode_lokasi'] ?? '') === $p['payroll_location_code']), 'kode_department');
+        if ($depts && ! in_array($p['department_code'], $depts, true)) {
+            $this->error('profile.department_code', 'This organization is not linked to the payroll location (Department by Location).');
+        }
         // titles without a location count everywhere; without any of those, every title of the organization counts.
-        // Only when Personnel Policy › Job Title follows Organization is Yes (the user chose No for now, 02-12-2026).
+        // Only when Personnel Policy › Job Title follows Organization is Yes (the user keeps this setting, 11-12-2026).
         $titles = $this->policies->value('emp', 'jt_org') === 'Yes' ? $this->masters('/trn_posisi', fn ($m) => ($m['kode_department'] ?? '') === $p['department_code']) : [];
-        $here = array_filter($titles, fn ($m) => in_array($m['kode_lokasi'] ?? '', ['', null, $p['physical_location_code']], true));
+        $here = array_filter($titles, fn ($m) => in_array($m['kode_lokasi'] ?? '', ['', null, $p['payroll_location_code']], true));
         if ($titles && ! in_array($p['job_title_code'], array_column($here ?: $titles, 'kode_posisi'), true)) {
             $this->error('profile.job_title_code', 'This job title is not linked to the organization.');
         }
