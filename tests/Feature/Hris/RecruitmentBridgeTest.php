@@ -17,7 +17,7 @@ class RecruitmentBridgeTest extends HrisTestCase
     {
         parent::setUp();
         foreach (['/perusahaan' => ['O01'], '/department' => ['D1'], '/tingkat_jabatan' => ['C1'], '/lokasi' => ['KP01'], '/kota' => ['JKT'], '/provinsi' => ['DKI'],
-            '/agama' => ['R1'], '/status_pernikahan' => ['MS001', 'MS004'], '/bank' => ['BK1'], '/id_card_type' => ['KTP']] as $c => $keys) {
+            '/agama' => ['R1'], '/status_pernikahan' => ['MS001', 'MS004'], '/bank' => ['BK1'], '/id_card_type' => ['KTP'], '/bank_account_type' => ['TAB', 'CASH']] as $c => $keys) {
             foreach ($keys as $k) {
                 $this->master($c, $k, $c === '/id_card_type' ? $k : 'Name '.$k);
             }

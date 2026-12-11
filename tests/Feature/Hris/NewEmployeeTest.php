@@ -26,7 +26,7 @@ class NewEmployeeTest extends HrisTestCase
         foreach (['/perusahaan' => ['O01', 'J26'], '/department' => ['D1', 'D2'], '/posisi' => ['J2'], '/tingkat_jabatan' => ['B2', 'C1', 'C2', 'D1'], '/lokasi' => ['KP01', 'OF01'],
             '/golongan' => ['C'], '/kota' => ['JKT'], '/provinsi' => ['DKI'], '/negara' => ['ID'], '/agama' => ['R1'], '/status_pernikahan' => ['M1'], '/bank' => ['BK1'], '/kpp' => ['K1'],
             '/pph_template' => ['T1'], '/bpjs_kesehatan' => ['KES1'], '/bpjs_tk' => ['TK1', 'TK2'], '/npp_bpjs_kes' => ['NK1'], '/npp_bpjs_tk' => ['NT1'], '/bpjs_kes_reason' => ['RS1'],
-            '/family_relation' => ['Child'], '/jenjang_pendidikan' => ['BACHELOR'], '/id_card_type' => ['KTP', 'Kartu Keluarga', 'Paspor']] as $c => $keys) {
+            '/family_relation' => ['Child'], '/jenjang_pendidikan' => ['BACHELOR'], '/id_card_type' => ['KTP', 'Kartu Keluarga', 'Paspor'], '/bank_account_type' => ['TAB', 'CASH']] as $c => $keys) {
             foreach ($keys as $k) {
                 $this->master($c, $k, in_array($c, ['/family_relation', '/jenjang_pendidikan', '/id_card_type'], true) ? $k : 'Name '.$k);
             }

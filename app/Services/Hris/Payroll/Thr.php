@@ -48,7 +48,11 @@ final class Thr
         }
         $parts = [[($t['kode_komponen_gaji'] ?? '') ?: 'T01', Q::round(Q::mul($base, $factor, $times('kali')))]];
         if (($t['add_code'] ?? '') !== '') {
-            $more = ($t['add_basis'] ?? 'Tunjangan Prestasi') === 'Tunjangan Prestasi' ? $this->data->allowanceBase($e, $this->data->rules->tp, $period) : $this->base($e, $period, $t['add_basis']);
+            // the base is the amount of a salary item (add_base_code; empty = the performance allowance item of the Payroll Settings), or the
+            // basic salary (+ fixed allowances); "Tunjangan Prestasi" is the old word for that salary item (the user, 11-12-2026: no fixed names)
+            $basis = (string) ($t['add_basis'] ?? '');
+            $more = in_array($basis, ['', 'Salary item', 'Tunjangan Prestasi'], true)
+                ? $this->data->allowanceBase($e, (string) ($t['add_base_code'] ?? '') ?: $this->data->rules->tp, $period) : $this->base($e, $period, $basis);
             $amount = Q::round(Q::mul($more, $factor, $times('add_kali')));
             if (! Q::zero($amount)) {
                 $parts[] = [$t['add_code'], $amount];

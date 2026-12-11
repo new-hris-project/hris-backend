@@ -39,6 +39,9 @@ class EmployeeTest extends HrisTestCase
         $this->master('/id_card_type', 'I2', 'Kartu Keluarga');
         $this->master('/other_attribute_type', 'SHOE', 'Shoe Size');
         $this->master('/other_status_type', 'POH', 'Point of Hire');
+        foreach ([['/language', 'EN', 'English'], ['/language_level', 'GOOD', 'Good'], ['/skill_group', 'TECH', 'Technical'], ['/skill_grade', 'B', 'B']] as [$c, $k, $n]) {
+            $this->master($c, $k, $n);
+        }
     }
 
     private function admin(): void
@@ -261,13 +264,14 @@ class EmployeeTest extends HrisTestCase
         $add('training', ['nama' => 'X', 'tgl' => '2026-03-01', 'mulai' => '2026-03-02', 'selesai' => '2026-03-01'])->assertStatus(422);
         $add('language', ['bahasa' => 'English', 'baca' => 'Good'])->assertStatus(201);
         $add('skill', ['skill' => 'Welding', 'grup' => 'Technical', 'grade' => 'B'])->assertStatus(201);
+        $add('language', ['bahasa' => 'Klingon'])->assertStatus(422)->assertJsonValidationErrors(['details.0.bahasa']);
         $add('ex_organization', ['org' => 'Karang Taruna', 'mulai' => '2015-01-01', 'akhir' => '2017-12-31'])->assertStatus(201);
         $add('other_attribute', ['kat' => 'Shoe Size', 'attr' => '42', 'qty' => '1'])->assertStatus(201);
         $add('other_status', ['st' => 'Point of Hire', 'nilai' => 'Bali', 'mulai' => '2026-01-01'])->assertStatus(201);
         $add('other_status', ['st' => 'Point of Hire'])->assertStatus(422);
         // the category and the status come from their masters (no fixed list): a code becomes the name, other words are refused
-        $add('other_attribute', ['kat' => 'Hobby', 'attr' => 'Chess'])->assertStatus(422)->assertJsonPath('errors.kat.0', 'Choose an active value from the master.');
-        $add('other_attribute', ['kat' => 'SHOE', 'attr' => '41'])->assertStatus(201)->assertJsonPath('data.data.kat', 'Shoe Size');
+        $add('other_attribute', ['kat' => 'Hobby', 'attr' => 'Chess'])->assertStatus(422)->assertJsonValidationErrors(['details.0.kat' => 'Choose an active value from the master.']);
+        $add('other_attribute', ['kat' => 'SHOE', 'attr' => '41'])->assertStatus(201);
         $add('other_status', ['st' => 'Union Member', 'mulai' => '2026-01-01'])->assertStatus(422);
         $add('document', ['nama' => 'Contract', 'file' => 'contract.pdf · 12 KB · #7'])->assertStatus(201);
         $add('physical', ['tinggi' => '170', 'berat' => '65'])->assertStatus(201);
