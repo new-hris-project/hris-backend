@@ -2618,6 +2618,23 @@
       "No",
       "Yes"
      ]
+    },
+    "r_day": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Any day",
+      "First day of the month"
+     ]
+    },
+    "r_closed": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Default",
+      "Allowed",
+      "Not allowed"
+     ]
     }
    },
    "extra": [

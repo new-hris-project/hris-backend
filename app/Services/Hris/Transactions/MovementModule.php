@@ -33,6 +33,7 @@ class MovementModule extends EmployeeModule
             return $data;
         }
         $type = $this->type($data['tipe_pcn']);
+        $typed = (string) ($data['after_type'] ?? '');
         foreach (self::FIELDS as $field => [$column]) {
             if (mb_strtolower($data[$field]) === mb_strtolower((string) $employee->{$column})) {
                 $data[$field] = '';
@@ -45,13 +46,27 @@ class MovementModule extends EmployeeModule
         // acting (a Promotion to the employment type Acting, the user, 03-12-2026): it starts on the effective date and lasts the
         // months that are given; the end is worked out. Without months the Months of the Employment Type master are taken
         // (findings 11-12-2026: ACTING has 6 months in the master)
-        if ($this->acting($data) && $this->months((string) ($data['acting_bulan'] ?? '')) < 1) {
-            $master = $this->typeMonths((string) $data['after_type']);
+        // an acting extension (UAT 11-12-2026): the employee is Acting already and the PCN keeps Acting (the type gives Acting, or
+        // Acting is chosen); the employment type does not change, the acting runs the months that are given from the effective date
+        $extend = ! $this->acting($data) && $this->isActing((string) $employee->employee_type_code) && ($this->isActing($typed) || $this->isActing($to));
+        $acting = $this->acting($data) || $extend;
+        // the months that are given are used; the Months of the Employment Type master only when none are given (UAT 11-12-2026)
+        if ($acting && $this->months((string) ($data['acting_bulan'] ?? '')) < 1) {
+            $master = $this->typeMonths($extend ? (string) $employee->employee_type_code : (string) $data['after_type']);
             if ($master > 0) {
                 $data['acting_bulan'] = (string) $master;
             }
         }
-        $data['acting_selesai'] = $this->acting($data) && $this->months($data['acting_bulan'] ?? '') > 0 ? $this->end($data['tanggal_efektif'], $this->months($data['acting_bulan'])) : '';
+        $data['acting_selesai'] = $acting && $this->months($data['acting_bulan'] ?? '') > 0 ? $this->end($data['tanggal_efektif'], $this->months($data['acting_bulan'])) : '';
+        // the payroll location follows the Company Location mapping (UAT 11-12-2026): with another company and no payroll location
+        // given, the work location becomes the payroll location when it is a location of the new company
+        if ($data['after_company'] !== '' && $data['after_payroll_location'] === '') {
+            $places = $this->companyPlaces($data['after_company']);
+            $work = $data['after_location'] !== '' ? $data['after_location'] : (string) $employee->physical_location_code;
+            if ($places && ! in_array((string) $employee->payroll_location_code, $places, true) && in_array($work, $places, true)) {
+                $data['after_payroll_location'] = $work;
+            }
+        }
         // contract extension (the user, 03-12-2026): the start is always the Effective Date;
         // the user gives the months, the end date, or both. Without months they come from the end date.
         if (($type['r_contract'] ?? '') === 'Yes') {
@@ -89,8 +104,10 @@ class MovementModule extends EmployeeModule
                 $out[$k] = self::FIELDS[$k][1]." must change for $name.";
             }
         }
-        if (! $required && ! $extends && $to === '' && ! array_filter(array_keys(self::FIELDS), fn ($k) => $data[$k] !== '')) {
-            $out['after'] = 'Fill at least one proposed change.';
+        // a PCN that changes nothing is refused (UAT 11-12-2026), also when the type has required fields or an employment type after posting
+        $actingRun = $this->acting($data) || ($this->isActing((string) $employee->employee_type_code) && ($data['acting_selesai'] ?? '') !== '');
+        if (! $extends && ! $actingRun && ! array_filter(array_keys(self::FIELDS), fn ($k) => $data[$k] !== '')) {
+            $out['after'] ??= 'Nothing changes: fill at least one proposed change that differs from the current data.';
         }
         foreach ($this->noChange($type) as $k) {
             if (isset(self::FIELDS[$k]) && $data[$k] !== '') {
@@ -136,15 +153,23 @@ class MovementModule extends EmployeeModule
         if ($why = $this->kppClosed($data, $employee)) {
             $out['tanggal_efektif'] = $why;
         }
+        // the KPP and BU BPJS settings are checked when the data is entered, not only when posting (UAT 11-12-2026)
+        if (($why = $this->mappingProblem($data, $employee)) !== null) {
+            $field = $data['after_company'] !== '' ? 'after_company' : ($data['after_location'] !== '' ? 'after_location' : ($data['after_payroll_location'] !== '' ? 'after_payroll_location' : 'after_level'));
+            $out[$field] ??= $why;
+        }
+        foreach ($this->dateProblems($type, $data, $employee, $id) as $k => $why) {
+            $out[$k] ??= $why;
+        }
 
         $level = $this->levelProblem($type, $data, $employee);
         if ($level !== null) {
             $out['after_level'] = "$name needs $level.";
         }
 
-        if ($this->acting($data) && $this->months($data['acting_bulan'] ?? '') < 1) {
+        if ($actingRun && $this->months($data['acting_bulan'] ?? '') < 1) {
             $out['acting_bulan'] = 'Fill the acting period in months (it starts on the effective date).';
-        } elseif (! $this->acting($data) && ($data['acting_bulan'] ?? '') !== '') {
+        } elseif (! $actingRun && ($data['acting_bulan'] ?? '') !== '') {
             $out['acting_bulan'] = 'Only when the employment type becomes Acting.';
         }
 
@@ -170,6 +195,20 @@ class MovementModule extends EmployeeModule
     public function checksOnApproval(): bool
     {
         return true;
+    }
+
+    /**
+     * Saving checks what approving checks (UAT 11-12-2026: the problems showed only on Approve). When an earlier PCN of the
+     * employee is still in progress or approved, the employee changes when that one is posted: then only the dates are
+     * checked now, and the rest again on approval (decision of 03-12-2026).
+     */
+    public function saveProblems(array $data, object $employee, ?int $id): array
+    {
+        if ($this->earlierPending($employee, (string) $data['tanggal_efektif'], $id)) {
+            return $this->dateProblems($this->type($data['tipe_pcn']), $data, $employee, $id);
+        }
+
+        return $this->problems($this->prepare($data, $employee), $employee, $id);
     }
 
     public function savedProblems(array $data): array
@@ -396,6 +435,11 @@ class MovementModule extends EmployeeModule
             $values['contract_start'] = $months > 0 ? $data['tanggal_efektif'] : null;
             $values['contract_end'] = $months > 0 ? $this->end($data['tanggal_efektif'], $months) : null;
         }
+        // an acting (or an acting extension) ends after the months of the PCN, not after the Months of the master (UAT 11-12-2026)
+        if (($data['acting_selesai'] ?? '') !== '') {
+            $values['contract_start'] = $data['tanggal_efektif'];
+            $values['contract_end'] = $data['acting_selesai'];
+        }
         if ($data['kontrak_selesai'] !== '') {
             $values['contract_start'] = $data['kontrak_mulai'];
             $values['contract_end'] = $data['kontrak_selesai'];
@@ -483,16 +527,16 @@ class MovementModule extends EmployeeModule
     {
         $old = (string) $employee->job_level_code;
         $new = $data['after_level'] !== '' ? $data['after_level'] : $old;
-        $levels = DB::connection('hris')->table('master_records')->where('collection', '/tingkat_jabatan')->where('status', 'Active')->pluck('record_key')->all();
-        // A1, A2 … B1: from low to high by code
-        usort($levels, 'strnatcasecmp');
+        $levels = $this->levelOrder();
         $rank = fn (string $k) => ($i = array_search($k, $levels, true)) === false ? -1 : $i;
         [$g0, $g1, $r0, $r1] = [$this->grade($old), $this->grade($new), $rank($old), $rank($new)];
+        // the level grading counts (UAT 11-12-2026: a Promotion D1 → D2 was refused because only the golongan letter was read):
+        // a higher golongan, or a higher grade of the same golongan
         [$ok, $need] = match ($type['r_level'] ?? '') {
             'Higher level' => [$r1 > $r0, 'a higher job level'],
-            'Higher golongan' => [strcmp($g1, $g0) > 0, "a higher golongan (now $g0)"],
+            'Higher golongan' => [strcmp($g1, $g0) > 0 || ($g1 === $g0 && $r1 > $r0 && $r0 >= 0), "a higher golongan or a higher grade (now $old)"],
             'Lower level' => [$r1 < $r0 && $r1 >= 0, 'a lower job level'],
-            'Lower golongan' => [strcmp($g1, $g0) < 0, "a lower golongan (now $g0)"],
+            'Lower golongan' => [strcmp($g1, $g0) < 0 || ($g1 === $g0 && $r1 < $r0 && $r1 >= 0), "a lower golongan or a lower grade (now $old)"],
             'No change' => [$new === $old, 'no change of the job level'],
             default => [true, ''],
         };
@@ -539,10 +583,12 @@ class MovementModule extends EmployeeModule
             ->map(fn ($m) => json_decode((string) $m->data, true) ?: [])->filter(fn ($m) => (string) ($m[$k] ?? '') === $val)->pluck($col)->map(fn ($x) => (string) $x)->unique()->all();
         $name = fn (string $c, string $k) => ($n = DB::connection('hris')->table('master_records')->where('collection', $c)->where('record_key', $k)->value('name')) ? "$k - $n" : $k;
         $out = [];
+        // the work location may be any location of a company of the same Business Group (UAT 11-12-2026: staff of one company
+        // placed at a site of another company of the group); the payroll location stays a location of the company
         if ($data['after_company'] !== '' || $data['after_location'] !== '') {
-            $places = $rows('/detail_perusahaan', 'kode_perusahaan', $co, 'kode_lokasi');
+            $places = $this->groupPlaces($co);
             if ($places && ! in_array($loc, $places, true)) {
-                $out['after_location'] = 'The work location '.$name('/lokasi', $loc).' is not a location of '.$name('/perusahaan', $co).' (Company Detail).';
+                $out['after_location'] = 'The work location '.$name('/lokasi', $loc).' is not a location of the business group of '.$name('/perusahaan', $co).' (Company Detail).';
             }
         }
         if ($data['after_department'] !== '' || $data['after'] !== '') {
@@ -583,6 +629,11 @@ class MovementModule extends EmployeeModule
         if ($data['kontrak_mulai'] !== $start) {
             return ['kontrak_mulai' => "The contract starts on $start ".'(the Effective Date)'.'.'];
         }
+        // an extension makes the contract longer (UAT 11-12-2026: an extension to 08-01-2027 of a contract that ends 04-03-2027 was accepted)
+        $now = substr((string) ($employee->contract_end ?? ''), 0, 10);
+        if ($now !== '' && $data['kontrak_selesai'] !== '' && $data['kontrak_selesai'] <= $now) {
+            return ['kontrak_selesai' => 'The contract ends on '.date('d-m-Y', strtotime($now)).' now. An extension must end after it.'];
+        }
 
         return $data['kontrak_selesai'] !== $end ? ['kontrak_selesai' => "With {$data['kontrak_bulan']} month(s) the contract ends on $end."] : [];
     }
@@ -621,6 +672,129 @@ class MovementModule extends EmployeeModule
     private function grade(string $level): string
     {
         return mb_strtoupper(mb_substr($level, 0, 1));
+    }
+
+    /**
+     * The rules of the effective date (UAT 11-12-2026), checked on save, approve and post:
+     * - not in a closed payroll month (PayrollPeriod), unless the type allows it (PCN Type › Closed Payroll Month; default: a type that
+     *   makes the employee permanent, as Lulus Probation);
+     * - on the first day of the month when the type says so (PCN Type › Effective Date; default any day);
+     * - not before a PCN of the employee that is already posted: the PCNs of an employee follow their effective dates.
+     */
+    private function dateProblems(array $type, array $data, object $employee, ?int $id): array
+    {
+        $date = (string) ($data['tanggal_efektif'] ?? '');
+        if (! preg_match('/^\d{4}-\d\d-\d\d$/', $date)) {
+            return [];
+        }
+        $name = (string) $data['tipe_pcn'];
+        if (! $this->closedAllowed($type) && ($why = app(\App\Services\Hris\PayrollPeriod::class)->beforeOpen($date, 'The effective date of '.$name))) {
+            return ['tanggal_efektif' => $why];
+        }
+        if (($type['r_day'] ?? '') === 'First day of the month' && substr($date, 8, 2) !== '01') {
+            return ['tanggal_efektif' => "$name starts on the first day of a month (PCN Type › Effective Date)."];
+        }
+        $last = DB::connection('hris')->table('transactions')->where('type', '/employee_movement')->where('employee_id', $employee->id)->where('status', 'Posted')
+            ->when($id !== null, fn ($q) => $q->where('id', '<>', $id))->where('effective_date', '>', $date)->orderByDesc('effective_date')->first(['number', 'effective_date']);
+        if ($last) {
+            return ['tanggal_efektif' => 'The PCN '.($last->number ?: 'without number').' of '.date('d-m-Y', strtotime((string) $last->effective_date)).' of this employee is already posted.'
+                .' A PCN cannot be effective before it: the PCNs of an employee follow their effective dates. Unpost the later PCN first.'];
+        }
+
+        return [];
+    }
+
+    /** The type may be effective in a closed payroll month: PCN Type › Closed Payroll Month, or by default a type that makes the employee permanent. */
+    private function closedAllowed(array $type): bool
+    {
+        $v = (string) ($type['r_closed'] ?? '');
+        if ($v !== '' && $v !== 'Default') {
+            return $v === 'Allowed';
+        }
+        $to = (string) ($type['r_to'] ?? '');
+
+        return $to !== '' && ($type['r_contract'] ?? '') !== 'Yes' && ! $this->isActing($to) && $this->typeMonths($to) === 0;
+    }
+
+    /** An earlier PCN of the employee that is in progress or approved (it is posted first). */
+    private function earlierPending(object $employee, string $date, ?int $id): bool
+    {
+        return DB::connection('hris')->table('transactions')->where('type', '/employee_movement')->where('employee_id', $employee->id)
+            ->whereIn('status', ['Open', 'Approved'])->where('is_historical', false)->when($id !== null, fn ($q) => $q->where('id', '<>', $id))
+            ->where(fn ($q) => $q->where('effective_date', '<', $date)->when($id !== null, fn ($q) => $q->orWhere(fn ($q) => $q->where('effective_date', $date)->where('id', '<', $id))))
+            ->exists();
+    }
+
+    /** Why the KPP or a BU BPJS of the employee after this PCN has no setting, or null (the same as posting resolves). */
+    private function mappingProblem(array $data, object $employee): ?string
+    {
+        if ($data['after_company'] === '' && $data['after_location'] === '' && $data['after_payroll_location'] === '' && $data['after_level'] === '') {
+            return null;
+        }
+        $v = fn (string $f, string $col) => $data[$f] !== '' ? (string) $data[$f] : (string) $employee->{$col};
+        try {
+            Membership::resolve(['company' => $v('after_company', 'company_code'), 'location' => $v('after_location', 'physical_location_code'),
+                'payroll_location' => $v('after_payroll_location', 'payroll_location_code'), 'level' => $v('after_level', 'job_level_code')]);
+        } catch (\App\Http\Controllers\Hris\HrisStop $e) {
+            return $e->getMessage();
+        }
+
+        return null;
+    }
+
+    /** @return list<string> the locations of a company (Company Detail) */
+    private function companyPlaces(string $company): array
+    {
+        return DB::connection('hris')->table('master_records')->where('collection', '/detail_perusahaan')->where('status', 'Active')->get(['data'])
+            ->map(fn ($m) => json_decode((string) $m->data, true) ?: [])->filter(fn ($m) => (string) ($m['kode_perusahaan'] ?? '') === $company)
+            ->pluck('kode_lokasi')->map(fn ($x) => (string) $x)->unique()->values()->all();
+    }
+
+    /** @return list<string> the locations of the companies of the Business Group of a company (only the company without a group) */
+    private function groupPlaces(string $company): array
+    {
+        $db = DB::connection('hris');
+        $group = fn (string $c) => (string) ((json_decode((string) $db->table('master_records')->where('collection', '/perusahaan')->where('record_key', $c)->value('data'), true) ?: [])['kode_grup_bisnis'] ?? '');
+        $g = $group($company);
+        $companies = $g === '' ? [$company] : $db->table('master_records')->where('collection', '/perusahaan')->where('status', 'Active')->get(['record_key', 'data'])
+            ->filter(fn ($m) => (string) ((json_decode((string) $m->data, true) ?: [])['kode_grup_bisnis'] ?? '') === $g)->pluck('record_key')->map(fn ($x) => (string) $x)->push($company)->all();
+        $out = [];
+        foreach (array_unique($companies) as $c) {
+            array_push($out, ...$this->companyPlaces($c));
+        }
+
+        return array_values(array_unique($out));
+    }
+
+    /**
+     * The job levels from low to high: by the grading points of the master (lower point), else by code (A1, A2 … B1). A level
+     * without points comes by code among the others.
+     *
+     * @return list<string>
+     */
+    private function levelOrder(): array
+    {
+        $rows = DB::connection('hris')->table('master_records')->where('collection', '/tingkat_jabatan')->where('status', 'Active')->get(['record_key', 'data'])
+            ->map(function ($m) {
+                $d = json_decode((string) $m->data, true) ?: [];
+                $p = $d['lower_point'] ?? $d['mid_point'] ?? null;
+
+                return [(string) $m->record_key, is_numeric($p) ? (float) $p : null];
+            })->all();
+        usort($rows, fn ($a, $b) => $a[1] !== null && $b[1] !== null && $a[1] != $b[1] ? $a[1] <=> $b[1] : strnatcasecmp($a[0], $b[0]));
+
+        return array_column($rows, 0);
+    }
+
+    /** The employment type is Acting (code ACT or a name with "acting"). */
+    private function isActing(string $type): bool
+    {
+        if ($type === '') {
+            return false;
+        }
+        $name = DB::connection('hris')->table('master_records')->where('collection', '/tipe_karyawan')->where('record_key', $type)->value('name');
+
+        return $type === 'ACT' || stripos((string) $name, 'acting') !== false;
     }
 
     /** The settings of the type. The name is what a transaction keeps. */

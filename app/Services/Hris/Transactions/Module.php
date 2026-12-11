@@ -67,6 +67,12 @@ abstract class Module
         return [];
     }
 
+    /** More checks on save of a record that is checked on approval, with the employee as he is now (PCN, UAT 11-12-2026). */
+    public function saveProblems(array $data, object $employee, ?int $id): array
+    {
+        return [];
+    }
+
     public function notDue(array $data): ?string
     {
         return null;

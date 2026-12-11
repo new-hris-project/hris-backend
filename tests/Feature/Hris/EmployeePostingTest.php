@@ -337,12 +337,12 @@ class EmployeePostingTest extends HrisTestCase
         $this->act($byDates, 'cancel', 'x')->assertOk();
         $before = $this->facts('C1');
         $first = $this->pcn('Extension', ['kontrak_bulan' => '12', 'after_type' => 'CON'], 'C1');
-        $second = $this->pcn('Extension', ['kontrak_bulan' => '6'], 'C1', '2026-11-16')->assertStatus(201)->json('data.id');
+        $second = $this->pcn('Extension', ['kontrak_bulan' => '13'], 'C1', '2026-11-16')->assertStatus(201)->json('data.id');
         $id = $this->posted($first);
         $this->changed($before, 'C1', ['contract_start' => '2026-11-15', 'contract_end' => '2027-11-14']);
-        // the next extension also starts on its own effective date
+        // the next extension also starts on its own effective date; it must end after the current contract (UAT 11-12-2026)
         $next = $this->act($second, 'approve')->assertOk()->json('data.data');
-        $this->assertSame(['2026-11-16', '2027-05-15'], [$next['kontrak_mulai'], $next['kontrak_selesai']]);
+        $this->assertSame(['2026-11-16', '2027-12-15'], [$next['kontrak_mulai'], $next['kontrak_selesai']]);
         $this->act($second, 'unapprove', 'x')->assertOk();
         $this->act($id, 'unpost', 'x')->assertOk();
         $this->assertSame($before, $this->facts('C1'));
@@ -489,10 +489,7 @@ class EmployeePostingTest extends HrisTestCase
         $this->assertSame(array_merge($start, ['KPP K2  2026-11-15  0', 'BPJS_EMPLOYMENT  NT2 2026-11-15  0']), $rows());
         $this->act($id, 'unapprove', 'Wrong')->assertOk();
         $this->act($id, 'cancel', 'Wrong')->assertOk();
-        // a job level without a BU BPJS Kesehatan: the PCN is not posted
-        $id = $this->pcn('Free', ['after_level' => 'B2'], 'E1', '2026-11-16')->assertStatus(201)->json('data.id');
-        $this->act($id, 'approve')->assertOk();
-        $this->act($id, 'post')->assertStatus(409)->assertJsonPath('message',
-            'No BU BPJS Kesehatan matches company O01, location KP01 and job level B2. Set it in BU BPJS Kesehatan › Job Level first.');
+        // a job level without a BU BPJS Kesehatan: the PCN is refused when it is entered (UAT 11-12-2026), not only on Post
+        $this->assertStringContainsString('No BU BPJS Kesehatan matches company O01', (string) $this->pcn('Free', ['after_level' => 'B2'], 'E1', '2026-11-16')->assertStatus(422)->json('errors.after_level.0'));
     }
 }
