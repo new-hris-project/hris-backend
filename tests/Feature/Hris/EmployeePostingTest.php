@@ -131,14 +131,13 @@ class EmployeePostingTest extends HrisTestCase
     {
         $this->master('/detail_perusahaan', 'O01|KP01', 'x', ['kode_perusahaan' => 'O01', 'kode_lokasi' => 'KP01']);
         $this->master('/detail_perusahaan', 'J26|OF01', 'x', ['kode_perusahaan' => 'J26', 'kode_lokasi' => 'OF01']);
-        // the payroll location must be a Company Location; the work location may be any location
-        $this->pcn('Free', ['after_payroll_location' => 'OF01'])->assertStatus(201);
+        // the payroll location must be a Company Location; the work location may be any location of the business group (UAT 11-12-2026)
+        $this->master('/perusahaan', 'O01', 'Name O01', ['kode_grup_bisnis' => 'G1']);
+        $this->master('/perusahaan', 'J26', 'Name J26', ['kode_grup_bisnis' => 'G1']);
+        // refused when it is saved (UAT 11-12-2026), no longer only on approval
         $last = fn () => DB::connection('hris')->table('transactions')->orderByDesc('id')->value('id');
-        $this->act($last(), 'approve')->assertStatus(422)->assertJsonPath('errors.after_payroll_location.0', 'This is not a location of the company (Company Location).');
-        DB::connection('hris')->table('transactions')->delete();
-        $this->pcn('Free', ['after_company' => 'J26'], 'E1', '2026-11-16')->assertStatus(201);
-        $this->act($last(), 'approve')->assertStatus(422)->assertJsonPath('errors.after_payroll_location.0', 'The current payroll location is not a location of the new company: choose its payroll location.');
-        DB::connection('hris')->table('transactions')->delete();
+        $this->pcn('Free', ['after_payroll_location' => 'OF01'])->assertStatus(422)->assertJsonPath('errors.after_payroll_location.0', 'This is not a location of the company (Company Location).');
+        $this->pcn('Free', ['after_company' => 'J26'], 'E1', '2026-11-16')->assertStatus(422)->assertJsonPath('errors.after_payroll_location.0', 'The current payroll location is not a location of the new company: choose its payroll location.');
         $id = $this->posted($this->pcn('Free', ['after_company' => 'J26', 'after_payroll_location' => 'OF01', 'after_location' => 'KP01']));
         $f = $this->facts('E1');
         $this->assertSame(['J26', 'OF01', 'KP01'], [$f['company_code'], $f['payroll_location_code'], $f['physical_location_code']]);
@@ -146,6 +145,8 @@ class EmployeePostingTest extends HrisTestCase
         $this->assertSame('KP01', $this->facts('E1')['payroll_location_code']);
 
         // a user with the data of KP01 only cannot move an employee to the work location OF01
+        // the history rows that the posting wrote (inactive after Unpost) keep their PCN: take them away first
+        DB::connection('hris')->table('employee_assignments')->whereNotNull('source_transaction_id')->delete();
         DB::connection('hris')->table('transactions')->delete();
         $g = $this->group('HRK', 'Ordinary', ['/employee_movement' => ['Add', 'Edit', 'Approve', 'Post']],
             ['criteria' => json_encode(['loc' => true]), 'data_scope' => json_encode(['loc' => ['KP01']])]);
@@ -246,11 +247,9 @@ class EmployeePostingTest extends HrisTestCase
     public function test_the_rules_of_a_pcn_come_from_the_pcn_type(): void
     {
         $this->employee('PRB1', ['employee_type_code' => 'PRB', 'contract_start' => '2026-09-01', 'contract_end' => '2026-11-30']);
-        // the rules are checked on approval (decision of the user, 03-12-2026); a refused or tried record is taken away again
+        // the rules are checked when the PCN is saved (UAT 11-12-2026) and again on approval; a tried record is taken away again
         $bad = function (string $type, array $data, string $field, string $text, string $no = 'E1') {
-            $id = $this->pcn($type, $data, $no)->assertStatus(201)->json('data.id');
-            $this->assertSame($text, $this->act($id, 'approve')->assertStatus(422)->json("errors.$field.0"), "$type $field");
-            $this->act($id, 'delete')->assertOk();
+            $this->assertSame($text, $this->pcn($type, $data, $no)->assertStatus(422)->json("errors.$field.0"), "$type $field");
         };
         $good = function (string $type, array $data, string $no = 'E1') {
             $id = $this->pcn($type, $data, $no)->assertStatus(201)->json('data.id');
@@ -261,25 +260,30 @@ class EmployeePostingTest extends HrisTestCase
             return $r;
         };
 
-        $bad('Free', [], 'after', 'Fill at least one proposed change.');
+        $none = 'Nothing changes: fill at least one proposed change that differs from the current data.';
+        $bad('Free', [], 'after', $none);
         // the same value as now means no change
-        $bad('Free', ['after' => 'j1', 'after_company' => 'O01', 'after_level' => 'C2', 'after_type' => 'PMN'], 'after', 'Fill at least one proposed change.');
+        $bad('Free', ['after' => 'j1', 'after_company' => 'O01', 'after_level' => 'C2', 'after_type' => 'PMN'], 'after', $none);
         $free = $good('Free', ['after' => 'J2', 'after_level' => 'C2'])->json('data.data');
         $this->assertSame(['J2', ''], [$free['after'], $free['after_level']]);
-        // this one is checked when it is saved
-        $this->assertSame('Must be on or after the Effective Date.', $this->pcn('Free', ['after' => 'J2', 'tanggal_awal_lokasi_fisik' => '2026-11-14'])->assertStatus(422)->json('errors.tanggal_awal_lokasi_fisik.0'));
+        // the work location may start before the effective date (the user, 10-12-2026)
+        $good('Free', ['after_location' => 'OF01', 'tanggal_awal_lokasi_fisik' => '2026-11-14']);
 
-        $bad('Promotion', ['after_level' => 'C10'], 'after_level', 'Promotion needs a higher golongan (now C), or a change to Acting.');
-        $bad('Promotion', ['after' => 'J2', 'after_type' => 'CON'], 'after_level', 'Promotion needs a higher golongan (now C), or a change to Acting.');
+        // the level grading counts (UAT 11-12-2026): a higher grade of the same golongan is a promotion
+        $good('Promotion', ['after_level' => 'C10']);
+        $bad('Promotion', ['after_level' => 'C1'], 'after_level', 'Promotion needs a higher golongan or a higher grade (now C2), or a change to Acting.');
+        $bad('Promotion', ['after' => 'J2', 'after_type' => 'CON'], 'after_level', 'Promotion needs a higher golongan or a higher grade (now C2), or a change to Acting.');
         $good('Promotion', ['after_level' => 'D1']);
         $good('Promotion', ['after' => 'J2', 'after_type' => 'XAC', 'acting_bulan' => '3']);
-        $bad('Promotion', ['after' => 'J2', 'after_type' => 'XAC'], 'acting_bulan', 'Fill the acting period in months (it starts on the effective date).');
+        // without months the Months of the employment type master (XAC: 6)
+        $this->assertSame('6', $good('Promotion', ['after' => 'J2', 'after_type' => 'XAC'])->json('data.data.acting_bulan'));
         // C10 is higher than C2
         $good('Step Up', ['after_level' => 'C10']);
         $bad('Step Up', ['after_level' => 'C1'], 'after_level', 'Step Up needs a higher job level.');
         $good('Demotion', ['after_level' => 'C1']);
         $bad('Demotion', ['after_level' => 'C10'], 'after_level', 'Demotion needs a lower job level.');
-        $bad('Lower Group', ['after_level' => 'C1'], 'after_level', 'Lower Group needs a lower golongan (now C).');
+        $bad('Lower Group', ['after_level' => 'D1'], 'after_level', 'Lower Group needs a lower golongan or a lower grade (now C2).');
+        $good('Lower Group', ['after_level' => 'C1']);
         $good('Lower Group', ['after_level' => 'B2']);
 
         $good('Mutation', ['after_department' => 'D2', 'after_level' => 'C2', 'after_company' => 'O01']);
