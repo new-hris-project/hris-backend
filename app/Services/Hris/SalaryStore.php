@@ -32,10 +32,13 @@ class SalaryStore
         'form_drafts' => [['data_encrypted'], []],
         // the key of two-step sign-in (the user, 04-12-2026)
         'users' => [['totp_secret_encrypted'], []],
+        // daily wages of Time Management and the old payslips 2018-2025 (found 12-12-2026: a new key would have left them unreadable)
+        'daily_wage_results' => [['amount_encrypted', 'rate_encrypted'], []],
+        'payslip_archives' => [['totals_encrypted', 'lines_encrypted'], []],
     ];
 
     /** encrypted with the data key of personal data, not with the salary key */
-    private const DATA_KEY = ['personal_data_changes.changes_encrypted'];
+    private const DATA_KEY = ['personal_data_changes.changes_encrypted', 'webhook_subscriptions.secret_encrypted'];
 
     public function __construct(private SalaryVault $vault)
     {
@@ -60,7 +63,8 @@ class SalaryStore
                 'module_records' => $q->selectRaw("CONCAT(collection, '|', record_key) AS owner"),
                 'attachments' => $q->selectRaw('storage_key AS owner'),
                 'form_drafts' => $q->selectRaw('route AS owner'),
-                'users' => $q->selectRaw('users.id AS owner'),
+                'users', 'payslip_archives' => $q->selectRaw("$table.id AS owner"),
+                'daily_wage_results' => $q->addSelect('daily_wage_results.employee_id AS owner'),
                 'uat_records' => $q->selectRaw("CONCAT(collection, '|', part) AS owner"),
                 'audit_logs' => $q->selectRaw("CONCAT(COALESCE(route, ''), '|', COALESCE(record, '')) AS owner"),
             };
@@ -68,7 +72,12 @@ class SalaryStore
                 foreach ([...$sealed, ...$json] as $c) {
                     if ($row->{$c} !== null) {
                         yield ['table' => $table, 'id' => (int) $row->id, 'owner' => (string) $row->owner, 'column' => $c, 'json' => in_array($c, $json, true),
-                            'purpose' => SalaryVault::purpose($table === 'audit_logs' ? 'audit' : "$table.".preg_replace('/_encrypted$/', '', $c), (string) $row->owner),
+                            'purpose' => SalaryVault::purpose(match ($table) {
+                                'audit_logs' => 'audit',
+                                // DailyWages seals with the full column name
+                                'daily_wage_results' => "$table.$c",
+                                default => "$table.".preg_replace('/_encrypted$/', '', $c),
+                            }, (string) $row->owner),
                             'value' => $row->{$c}];
                     }
                 }

@@ -129,7 +129,7 @@ class SalaryDecisionTest extends HrisTestCase
         $bad = fn (array $data, string $field) => $this->sk($data)->assertStatus(422)->json("errors.$field.0");
         $this->assertSame('Nothing changes: fill the basic salary, the template or at least one salary item.', $bad([], 'sk_items'));
         $this->assertNotNull($bad(['sk_items' => '{}'], 'sk_items'));
-        foreach (['I12' => 'I12 is not an Individual item.', 'I52' => 'I52 is not an Individual item.', 'I01' => 'I01 is the basic salary, which has its own field.', 'X99' => 'X99 is not an active salary item.', 'i13' => 'i13 is not an active salary item.'] as $code => $text) {
+        foreach (['I12' => 'I12 is not an Individual item or an item by criteria paid from the salary decision.', 'I52' => 'I52 is not an Individual item or an item by criteria paid from the salary decision.', 'I01' => 'I01 is the basic salary, which has its own field.', 'X99' => 'X99 is not an active salary item.', 'i13' => 'i13 is not an active salary item.'] as $code => $text) {
             $this->assertSame($text, $bad(['sk_items' => $this->items([$code => 5])], 'sk_items'));
         }
         foreach (['[1,2]', '"x"', '5', '{"I13":-5}', '{"I13":"abc"}', '{"I13":1.234}', '{"I13":[1]}', '{"I13":null}', '{"I13":true}', '{bad', '{"":5}', '{"I13":"12345678901234567"}', '{"I13":1e3}'] as $text) {

@@ -41,14 +41,15 @@ class SalaryTest extends HrisTestCase
         $this->signIn('admin1')->assertOk();
         $add = fn (string $type, array $data) => $this->api('POST', 'transactions', ['type' => $type, 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(), 'data' => $data])->assertStatus(201)->json('data.id');
         $loan = $add('/employee_loan', ['loan_type' => 'L01', 'effective_date' => '2026-11-01', 'total' => '73190000.75', 'tenor' => '10', 'amount_per_month' => '7319000.07']);
-        $this->api('PUT', "transactions/$loan", ['version' => 1, 'data' => ['total' => '73191111']])->assertOk()->assertJsonPath('data.data.amount_per_month', '7319000.07');
+        $this->api('PUT', "transactions/$loan", ['version' => 1, 'data' => ['total' => '73191111']])->assertOk()->assertJsonPath('data.data.amount_per_month', '7319111');
         $this->api('POST', "transactions/$loan/approve", ['version' => 2])->assertOk();
         $this->api('POST', "transactions/$loan/post", ['version' => 3])->assertOk()->assertJsonPath('data.data.total', '73191111');
         $oid = $add('/ScreenSalaryAdjustment', ['periode' => '2026-11', 'kode_komponen_gaji' => 'I12', 'upah' => '7319222.25']);
         $this->api('GET', "transactions/$oid")->assertJsonPath('data.lines.0.amount', '7319222.25')->assertJsonPath('data.data.upah', '7319222.25');
         $l = DB::connection('hris')->table('employee_loans')->first();
         $vault = app(SalaryVault::class);
-        $this->assertSame(['73191111', '7319000.07'], [$vault->open("employee_loans.principal_amount|$id", $l->principal_amount_encrypted), $vault->open("employee_loans.installment_amount|$id", $l->installment_amount_encrypted)]);
+        // the installment is always the loan / tenor rounded down (UAT 09-12 and 10-12-2026)
+        $this->assertSame(['73191111', '7319111'], [$vault->open("employee_loans.principal_amount|$id", $l->principal_amount_encrypted), $vault->open("employee_loans.installment_amount|$id", $l->installment_amount_encrypted)]);
         DB::connection('hris')->table('employee_loan_changes')->insert(['loan_id' => $l->id, 'type' => 'Payment', 'change_date' => '2026-12-01',
             'amount_encrypted' => $vault->seal("employee_loan_changes.amount|$id", '73195'), 'created_at' => HrisTime::now()]);
         $m = $this->api('POST', 'masters', ['collection' => '/kriteria_gaji', 'data' => ['kode' => 'I12', 'start_date' => '2026-01-01', 'kriteria' => 'C1', 'amounts' => '{"C1":7319333}']])->assertStatus(201);

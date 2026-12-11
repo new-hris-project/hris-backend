@@ -200,7 +200,7 @@ class PdcChange
     public function shown(array $c): array
     {
         if ($c['field'] === '__employee') {
-            $mask = fn ($v) => $c['column'] === 'tax_number' && $v !== '' ? SensitiveData::mask(substr($v, -4), true) : $v;
+            $mask = fn ($v) => $c['column'] === 'tax_number' && $v !== '' ? SensitiveData::mask(self::last4($v), true) : $v;
 
             $names = ['full_name' => 'Full Name', 'birth_place' => 'Place of Birth', 'birth_date' => 'Date of Birth', 'marital_status_code' => 'Marital Status', 'religion_code' => 'Religion',
                 'ethnicity_code' => 'Ethnicity', 'nationality_code' => 'Nationality', 'is_foreign_worker' => 'Foreign Labour', 'phone_1' => 'Self Phone Number', 'phone_2' => 'Work Phone Number',
@@ -287,6 +287,14 @@ class PdcChange
         return $this->summaryOf($section, json_decode($d->data ?? '{}', true) ?: [], $d, true);
     }
 
+    /** The last 4 of a number as SensitiveData::seal keeps them: without separators; a short number shows nothing. */
+    private static function last4(string $v): ?string
+    {
+        $n = strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', $v));
+
+        return strlen($n) > 6 ? substr($n, -4) : null;
+    }
+
     /** A short text of a row: its values, a protected number masked. */
     private function summaryOf(string $section, array $data, ?object $d, bool $saved = false): string
     {
@@ -294,7 +302,7 @@ class PdcChange
         $out = [];
         foreach ($s['fields'] as $k => $f) {
             if (! empty($f['secret'])) {
-                $last4 = array_key_exists($k, $data) && ! $saved ? substr((string) $data[$k], -4) : ($d->number_last4 ?? null);
+                $last4 = array_key_exists($k, $data) && ! $saved ? self::last4((string) $data[$k]) : ($d->number_last4 ?? null);
                 $has = (array_key_exists($k, $data) && ! $saved) ? $data[$k] !== '' : ($d && $d->number_encrypted !== null);
                 if ($has) {
                     $out[] = SensitiveData::mask($last4, true);

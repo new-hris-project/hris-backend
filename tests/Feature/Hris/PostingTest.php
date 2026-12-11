@@ -173,7 +173,8 @@ class PostingTest extends HrisTestCase
             $add($item)->assertStatus(422);
         }
         $add('I17')->assertStatus(201);
-        $add('I12')->assertStatus(201);
+        // only items with method Items by Schedule (UAT 11-12-2026): an Editable item is refused
+        $add('I12')->assertStatus(422);
         $add('I31', 'TKA')->assertStatus(201);
         $add('I99', 'TKA')->assertStatus(422);
     }
@@ -185,7 +186,7 @@ class PostingTest extends HrisTestCase
         $this->master('/policy', 'loan', ['max_tenor' => 24, 'max_pct' => 30]);
         $add(['tenor' => '60', 'amount_per_month' => '99000000'])->assertStatus(201);
         $this->assertSame('1', $add(['tenor' => '', 'total' => '2500000', 'amount_per_month' => ''])->assertStatus(201)->json('data.data.tenor'));
-        foreach ([['1000000', '3', '333333'], ['2000000', '3', '666667'], ['5', '2', '3'], ['9007199254740993', '1', '9007199254740993']] as [$total, $tenor, $amount]) {
+        foreach ([['1000000', '3', '333333'], ['2000000', '3', '666666'], ['5', '2', '2'], ['9007199254740993', '1', '9007199254740993']] as [$total, $tenor, $amount]) {
             $this->assertSame($amount, app(LoanModule::class)->prepare(['total' => $total, 'tenor' => $tenor, 'amount_per_month' => ''])['amount_per_month']);
         }
         $this->master('/policy', 'loan', ['multi' => 'No']);
