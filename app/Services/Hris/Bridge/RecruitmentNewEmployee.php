@@ -15,8 +15,6 @@ class RecruitmentNewEmployee
     private const RELATIONS = ['ayah' => 'father', 'ibu' => 'mother', 'suami' => 'spouse', 'istri' => 'spouse', 'anak' => 'child'];
 
     /** the old marital status codes => the choice of a family member */
-    private const MARRIED = ['MS001' => 'Single', 'MS004' => 'Married', 'MS002' => 'Widowed', 'MS003' => 'Widowed'];
-
     private const NO_END = '2999-12-31';
 
     public function map(array $in): array
@@ -77,9 +75,9 @@ class RecruitmentNewEmployee
                 'jk' => match ($f['jekel'] ?? null) { 'L' => 'Male', 'P' => 'Female', default => '' },
                 'tgl' => (string) ($f['tanggal_lahir'] ?? ''),
                 'hidup' => ($f['masih_hidup'] ?? 'yes') === 'no' ? 'No' : 'Yes',
-                'kawin' => self::MARRIED[$f['kode_status_pernikahan'] ?? ''] ?? '',
-                'tgl_nikah' => (string) ($f['tanggal_nikah'] ?? ''),
-                'kes' => in_array($i, $kes, true) ? 'Yes' : '',
+                // the code of the marital status master; no marriage date any more (UAT 11-12-2026)
+                'kawin' => (string) ($f['kode_status_pernikahan'] ?? ''),
+                'kes' => in_array($i, $kes, true) ? 'Yes' : 'No',
             ], $family, array_keys($family)),
             'education' => array_map(fn ($e) => [
                 'tipe' => 'Formal',

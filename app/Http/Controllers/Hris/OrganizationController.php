@@ -29,7 +29,7 @@ class OrganizationController extends LegacyModuleController
     private const ROUTES = [
         ['GET', 'struktur_organisasi'], ['GET', 'list_department'], ['PATCH', 'so_history/{id}'], ['POST', 'change_request'],
         ['POST', 'submit_draft/{id}'], ['GET', 'approval_list'], ['GET', 'so_jabatan'], ['POST', 'approved_so/{id}'],
-        ['POST', 'rejected_so/{id}'], ['POST', 'create_people'], ['PATCH', 'remove_people'],
+        ['POST', 'rejected_so/{id}'], ['POST', 'create_people'], ['PATCH', 'remove_people'], ['GET', 'trn_posisi'],
     ];
 
     protected function route(Request $sub, string $method, string $path): ?array
@@ -62,6 +62,7 @@ class OrganizationController extends LegacyModuleController
                 'POST rejected_so/{id}' => $so->rejected_so($input, $id, $nik),
                 'POST create_people' => $so->create_people($input, $nik),
                 'PATCH remove_people' => $so->remove_people($input, $nik),
+                'GET trn_posisi' => $so->trn_posisi($input),
                 default => null,
             };
         } catch (SoRefusal $e) {

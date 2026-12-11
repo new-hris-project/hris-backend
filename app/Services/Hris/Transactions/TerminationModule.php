@@ -4,7 +4,6 @@ namespace App\Services\Hris\Transactions;
 
 use App\Services\Hris\HrisTime;
 use App\Services\Hris\Offboarding;
-use App\Services\Hris\Payroll\Rules;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -29,19 +28,40 @@ class TerminationModule extends EmployeeModule
         if ($data['tanggal_efektif'] < $employee->join_date) {
             return ['tanggal_efektif' => 'The effective date is before the join date.'];
         }
-        // Termination Policy › minimum resignation notice, for a reason of the category Voluntary (a resignation); before (QA,
-        // 08-12-2026) only the browser checked it, and only for the example code RSG that the masters do not have
-        $notice = (int) $this->policies->value('trm', 'notice');
-        $applied = (string) ($data['tanggal_pengajuan'] ?? '');
-        if ($id === null && $notice > 0 && $applied !== '' && Rules::days($applied, $data['tanggal_efektif']) < $notice) {
-            $reason = json_decode((string) DB::connection('hris')->table('master_records')->where('collection', '/__terminasi')
-                ->where('record_key', $data['kode_terminasi'])->where('status', '!=', 'Deleted')->value('data'), true) ?: [];
-            if (($reason['kategori'] ?? '') === 'Voluntary') {
-                return ['tanggal_efektif' => "A resignation needs $notice days notice between the Applied Date and the Effective Date (Termination Policy)."];
-            }
+        // UAT 11-12-2026: the minimum notice between the Applied Date and the Effective Date is not checked any more (upload and
+        // manual input): "ketentuan untuk termination hrs xx hari dilepas dl saja".
+        // UAT 11-12-2026: not before the last day of the closed payroll month (payroll November closed: 30 November at the earliest)
+        $last = app(\App\Services\Hris\PayrollPeriod::class)->lastClosedDay();
+        if ($last !== null && $data['tanggal_efektif'] < $last) {
+            return ['tanggal_efektif' => 'Payroll '.substr($last, 0, 7).' is closed. The effective date can be '.$last.' at the earliest.'];
+        }
+        if ($reason = $this->reasonNotForType($data, $employee)) {
+            return ['kode_terminasi' => $reason];
         }
 
         return [];
+    }
+
+    /** UAT 11-12-2026: a termination is posted in its payroll month (February 2028 waits until payroll February 2028 is open). */
+    public function notPostable(array $data): ?string
+    {
+        return app(\App\Services\Hris\PayrollPeriod::class)->afterOpen($data['tanggal_efektif'] ?? null, 'The effective date of this termination');
+    }
+
+    /**
+     * UAT 11-12-2026: a termination reason may name the employment types it is for (master Termination Reason, field
+     * Employment Types): a permanent employee cannot get "end of contract". A reason without types fits every employee.
+     */
+    private function reasonNotForType(array $data, object $employee): ?string
+    {
+        $reason = json_decode((string) DB::connection('hris')->table('master_records')->where('collection', '/__terminasi')
+            ->where('record_key', $data['kode_terminasi'] ?? '')->where('status', '!=', 'Deleted')->value('data'), true) ?: [];
+        $types = array_values(array_filter(array_map('trim', explode(',', (string) ($reason['tipe_karyawan'] ?? '')))));
+        if ($types === [] || in_array((string) $employee->employee_type_code, $types, true)) {
+            return null;
+        }
+
+        return 'This termination reason is for employment type '.implode(', ', $types).' only; this employee is '.$employee->employee_type_code.'.';
     }
 
     public function post(object $row, array $data, object $employee, object $user): array

@@ -257,6 +257,14 @@ class TransactionController extends HrisController
         if ($typed === '') {
             throw ValidationException::withMessages(['number' => ['Enter the number: the numbering of this transaction is Manual (Personnel Policy › Numbering).']]);
         }
+        // the PCN Number has at most the length of Personnel Policy › PCN Number maximum length (default 25, UAT 11-12-2026)
+        if ($setting === ['emp', 'pcn']) {
+            $max = (int) ($this->policies->value('emp', 'pcn_no_len') ?? 0);
+            $max = $max > 0 ? min(40, $max) : 25;
+            if (mb_strlen($typed) > $max) {
+                throw ValidationException::withMessages(['number' => ["The PCN Number has at most $max characters (Personnel Policy)."]]);
+            }
+        }
         if ($this->db()->table('transactions')->where('type', $type)->where('number', $typed)->lockForUpdate()->exists()) {
             throw ValidationException::withMessages(['number' => ['This number is already used.']]);
         }
@@ -428,6 +436,7 @@ class TransactionController extends HrisController
                 throw new HrisStop(409, 'POLICY', $why);
             }
             $wait = in_array($action, ['approve', 'post'], true) ? $module?->notDue($saved) : null;
+            $wait ??= $action === 'post' ? $module?->notPostable($saved) : null;
             if ($wait !== null) {
                 throw new HrisStop(409, 'NOT_DUE', $wait);
             }
@@ -611,7 +620,7 @@ class TransactionController extends HrisController
         $this->limits($t, $data);
         if ($module && $saving && $module->checksOnApproval()) {
             // kept as typed; compared with the employee when it is approved
-            $problems = $module->savedProblems($data);
+            $problems = $module->savedProblems($data) + $module->saveProblems($data, $employee, $id);
             if ($problems) {
                 throw ValidationException::withMessages(array_map(fn ($m) => [$m], $problems));
             }

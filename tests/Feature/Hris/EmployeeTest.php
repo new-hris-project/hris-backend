@@ -6,6 +6,7 @@ use App\Services\Hris\AuditService;
 use App\Services\Hris\HrisTime;
 use App\Services\Hris\SchemaService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
 
 /** All people and numbers in these tests are fictional. */
 class EmployeeTest extends HrisTestCase
@@ -37,6 +38,11 @@ class EmployeeTest extends HrisTestCase
         $this->master('/jenjang_pendidikan', 'E5', 'BACHELOR');
         $this->master('/id_card_type', 'I1', 'KTP');
         $this->master('/id_card_type', 'I2', 'Kartu Keluarga');
+        $this->master('/other_attribute_type', 'SHOE', 'Shoe Size');
+        $this->master('/other_status_type', 'POH', 'Point of Hire');
+        foreach ([['/language', 'EN', 'English'], ['/language_level', 'GOOD', 'Good'], ['/skill_group', 'TECH', 'Technical'], ['/skill_grade', 'B', 'B']] as [$c, $k, $n]) {
+            $this->master($c, $k, $n);
+        }
     }
 
     private function admin(): void
@@ -55,6 +61,38 @@ class EmployeeTest extends HrisTestCase
         }
         $this->account($user, $g, $more);
         $this->signIn($user)->assertOk();
+    }
+
+    /**
+     * Every save of Personal Data Center is a Personal Data Change that waits for approval (the user, 11-12-2026): this
+     * approves and posts the request that the save made, as HR does in the menu Personal Data Change. Returns its id.
+     */
+    private function posted(TestResponse $saved): int
+    {
+        $r = $saved->assertStatus(201)->assertJsonPath('data.pending', true)->json('data.id');
+        $v = (int) DB::connection('hris')->table('personal_data_changes')->where('id', $r)->value('version');
+        $this->api('POST', "data-changes/$r/approve", ['version' => $v])->assertOk();
+        $this->api('POST', "data-changes/$r/post", ['version' => $v + 1])->assertOk()->assertJsonPath('data.status', 'Posted');
+
+        return $r;
+    }
+
+    /** The employee as the screen reads it after posting. */
+    private function fresh(int $id): array
+    {
+        return $this->api('GET', "employees/$id")->assertOk()->json('data');
+    }
+
+    /** The newest active row of a list of the employee, as the screen reads it. */
+    private function newest(int $id, string $section): array
+    {
+        return collect($this->fresh($id)['details'][$section] ?? [])->sortByDesc('id')->first();
+    }
+
+    /** What the list of Personal Data Change shows of a request (protected numbers masked). */
+    private function shown(int $request): array
+    {
+        return collect($this->api('GET', 'data-changes')->assertOk()->json('data'))->firstWhere('id', $request)['changes'];
     }
 
     private function seen(string $query = ''): array
@@ -81,7 +119,9 @@ class EmployeeTest extends HrisTestCase
         $r = $this->api('GET', 'employees?limit=1&page=2')->assertOk()->assertJsonPath('data.total', 2)->assertJsonCount(1, 'data.rows');
         $this->assertStringNotContainsString('12345678', $r->getContent());
         $this->assertSame(['D1' => 'Department One'], $this->api('GET', 'employees')->json('data.names')['/department']);
-        $this->api('GET', 'employees?limit=201')->assertStatus(422);
+        // a page has at most 250 rows (raised from 200 with the server paging of Personal Data Center, 11-12-2026)
+        $this->api('GET', 'employees?limit=250')->assertOk();
+        $this->api('GET', 'employees?limit=251')->assertStatus(422);
     }
 
     public function test_every_part_of_the_data_scope_is_used_together(): void
@@ -133,7 +173,8 @@ class EmployeeTest extends HrisTestCase
         $in = $this->employee('IN');
         $out = $this->employee('OUT', ['company_code' => 'J26']);
         $this->admin();
-        $card = $this->api('POST', "employees/$out/details", ['section' => 'emergency', 'data' => ['nama' => 'Contact', 'rel' => 'Child', 'telp' => '0811111111']])->assertStatus(201)->json('data.id');
+        $this->posted($this->api('POST', "employees/$out/details", ['section' => 'emergency', 'data' => ['nama' => 'Contact', 'rel' => 'Child', 'telp' => '0811111111']]));
+        $card = $this->newest($out, 'emergency')['id'];
         $this->scoped('u', [], [], ['O01']);
         $calls = fn (int $id, int $d) => [
             ['GET', "employees/$id", []],
@@ -151,6 +192,8 @@ class EmployeeTest extends HrisTestCase
         $this->api('POST', "employees/$in/details/$card/reveal")->assertStatus(404);
         $this->assertSame(1, DB::connection('hris')->table('employee_details')->where('is_active', true)->count());
         $this->assertNull(DB::connection('hris')->table('employees')->where('id', $out)->value('birth_place'));
+        // no request was made for the employee outside the scope (only the one that the administrator posted)
+        $this->assertSame(1, DB::connection('hris')->table('personal_data_changes')->count());
         $this->api('GET', "employees/$in")->assertOk();
     }
 
@@ -188,15 +231,20 @@ class EmployeeTest extends HrisTestCase
             $put($bad)->assertStatus(422);
         }
         $this->assertSame(1, (int) DB::connection('hris')->table('employees')->value('version'));
-        $put(['full_name' => ' New Name ', 'marital_status_code' => 'm2', 'is_foreign_worker' => 'Yes', 'phone_1' => '+62 811-1111-111', 'birth_place' => 'Kota'])->assertOk()
-            ->assertJsonPath('data.full_name', 'New Name')->assertJsonPath('data.marital_status_code', 'M2')->assertJsonPath('data.is_foreign_worker', 'Yes')
-            ->assertJsonPath('data.version', 2)->assertJsonPath('data.company_code', 'O01');
+        $this->assertSame(0, DB::connection('hris')->table('personal_data_changes')->count(), 'a refused save makes no request');
+        $saved = $put(['full_name' => ' New Name ', 'marital_status_code' => 'm2', 'is_foreign_worker' => 'Yes', 'phone_1' => '+62 811-1111-111', 'birth_place' => 'Kota']);
+        // nothing of the employee changes until the request is approved and posted
+        $this->assertSame(['Person E1', 1], [DB::connection('hris')->table('employees')->value('full_name'), (int) DB::connection('hris')->table('employees')->value('version')]);
+        $this->posted($saved);
+        $e = $this->fresh($id)['employee'];
+        $this->assertSame(['New Name', 'M2', 'Yes', 2, 'O01'], [$e['full_name'], $e['marital_status_code'], $e['is_foreign_worker'], $e['version'], $e['company_code']]);
         $put(['birth_place' => 'Other'])->assertStatus(409)->assertJson(['code' => 'CHANGED']);
         // a value that became inactive is kept when it does not change
         DB::connection('hris')->table('master_records')->where('record_key', 'M2')->update(['status' => 'Inactive']);
-        $put(['birth_place' => ''], 2)->assertOk()->assertJsonPath('data.birth_place', null)->assertJsonPath('data.marital_status_code', 'M2');
+        $this->posted($put(['birth_place' => ''], 2));
+        $this->assertSame([null, 'M2'], [$this->fresh($id)['employee']['birth_place'], $this->fresh($id)['employee']['marital_status_code']]);
         $this->api('GET', "employees/$id")->assertOk()->assertJsonPath('data.employee.base_salary', '12345678.90');
-        $this->assertSame(2, $this->audit('Edit', 'Success'));
+        $this->assertSame(2, $this->audit('Post', 'Success'));
         $this->assertNull(app(AuditService::class)->verify()['problem']);
     }
 
@@ -206,16 +254,23 @@ class EmployeeTest extends HrisTestCase
         $id = $this->employee('E1');
         $this->admin();
         $put = fn (array $data, int $version) => $this->api('PUT', "employees/$id", ['version' => $version, 'data' => $data]);
-        $put(['tax_number' => '01.234.567.8-901.234'], 1)->assertOk()->assertJsonPath('data.tax_number', '••••1234');
-        $put(['birth_place' => 'Kota'], 2)->assertOk()->assertJsonPath('data.tax_number', '••••1234');
+        $r = $this->posted($put(['tax_number' => '01.234.567.8-901.234'], 1));
+        // the request shows the new number masked
+        $this->assertSame(['tax_number', '', '••••1234'], array_values(array_intersect_key(collect($this->shown($r))->firstWhere('field', 'tax_number'), array_flip(['field', 'from', 'to']))));
+        $this->assertSame('1234', DB::connection('hris')->table('employees')->where('id', $id)->value('tax_number_last4'));
+        // another field keeps the number
+        $this->posted($put(['birth_place' => 'Kota'], 2));
+        $this->assertSame('1234', DB::connection('hris')->table('employees')->where('id', $id)->value('tax_number_last4'));
         $this->api('POST', "employees/$id/reveal")->assertOk()->assertJsonPath('data.value', '01.234.567.8-901.234');
-        $put(['tax_number' => ''], 3)->assertOk()->assertJsonPath('data.tax_number', null);
-        $all = json_encode([DB::connection('hris')->table('employees')->get(), DB::connection('hris')->table('audit_logs')->get()]);
+        $r = $this->posted($put(['tax_number' => ''], 3));
+        $this->assertSame('••••1234', collect($this->shown($r))->firstWhere('field', 'tax_number')['from']);
+        $this->assertNull($this->fresh($id)['employee']['tax_number']);
+        $all = json_encode([DB::connection('hris')->table('employees')->get(), DB::connection('hris')->table('audit_logs')->get(), DB::connection('hris')->table('personal_data_changes')->get()]);
         foreach (['01.234.567', '012345678901234'] as $plain) {
             $this->assertStringNotContainsString($plain, $all);
         }
         $this->assertSame(1, $this->audit('Show Number', 'Success'));
-        $this->assertSame(2, DB::connection('hris')->table('audit_logs')->where('detail', 'The tax number was changed')->count());
+        $this->assertSame(3, $this->audit('Post', 'Success'));
     }
 
     public function test_family_and_education_rows_are_added_changed_and_removed(): void
@@ -224,29 +279,40 @@ class EmployeeTest extends HrisTestCase
         $id = $this->employee('E1');
         $this->admin();
         $add = fn (string $s, array $d) => $this->api('POST', "employees/$id/details", ['section' => $s, 'data' => $d]);
-        $a = $add('family', ['rel' => 'Child', 'nama' => 'Child One', 'tgl' => '2020-01-01', 'tanggungan' => 'Yes'])->assertStatus(201)->assertJsonPath('data.sequence', 1)->json('data.id');
-        $add('family', ['rel' => 'Child', 'nama' => 'Child Two'])->assertStatus(201)->assertJsonPath('data.sequence', 2);
-        $add('family', ['rel' => 'Friend', 'nama' => 'X'])->assertStatus(422);
-        $add('family', ['rel' => 'Child', 'nama' => 'X', 'salary' => '1'])->assertStatus(422);
+        $child = ['rel' => 'Child', 'jk' => 'Male', 'tgl' => '2020-01-01', 'hidup' => 'Yes', 'kawin' => 'Single', 'kes' => 'Yes'];
+        // two rows saved while the first request waits go into the same request; they get their numbers when it is posted
+        $r = $add('family', $child + ['nama' => 'Child One', 'tanggungan' => 'Yes'])->assertStatus(201)->json('data.id');
+        $this->assertSame($r, $add('family', $child + ['nama' => 'Child Two'])->assertStatus(201)->json('data.id'));
+        $this->assertSame(0, DB::connection('hris')->table('employee_details')->count(), 'nothing is written before posting');
+        $this->posted($add('family', $child + ['nama' => 'Child Three']));
+        $family = collect($this->fresh($id)['details']['family'])->sortBy('id')->values();
+        $this->assertSame([[1, 'Child One'], [2, 'Child Two'], [3, 'Child Three']], $family->map(fn ($d) => [$d['sequence'], $d['data']['nama']])->all());
+        [$a, $three] = [$family[0]['id'], $family[2]['id']];
+        $add('family', ['rel' => 'Friend', 'nama' => 'X'] + $child)->assertStatus(422);
+        $add('family', $child + ['nama' => 'X', 'salary' => '1'])->assertStatus(422);
         $add('salary', ['x' => '1'])->assertStatus(422)->assertJson(['code' => 'SECTION']);
         $edu = ['tipe' => 'Formal', 'jenjang' => 'BACHELOR', 'inst' => 'School'];
-        $first = $add('education', $edu + ['terakhir' => 'Yes', 'lulus' => '2012'])->assertStatus(201)->json('data.id');
-        $add('education', $edu + ['terakhir' => 'Yes'])->assertStatus(422)->assertJsonPath('errors.terakhir.0', 'Another row already has this value. Change that row first.');
+        $this->posted($add('education', $edu + ['terakhir' => 'Yes', 'lulus' => '2012']));
+        $first = $this->newest($id, 'education')['id'];
+        $add('education', $edu + ['terakhir' => 'Yes'])->assertStatus(422)->assertJsonValidationErrors(['details.0.terakhir' => 'Another row already has this value. Change that row first.']);
         $add('education', $edu + ['lulus' => '12'])->assertStatus(422);
         $add('education', ['jenjang' => 'S1'] + $edu)->assertStatus(422);
         $put = fn (int $d, array $x) => $this->api('PUT', "employees/$id/details/$d", $x + ['version' => 1, 'is_active' => true, 'data' => []]);
-        $put($first, ['data' => ['lulus' => '2013']])->assertOk()->assertJsonPath('data.data.terakhir', 'Yes')->assertJsonPath('data.data.lulus', '2013');
+        $this->posted($put($first, ['data' => ['lulus' => '2013']]));
+        $this->assertSame(['Yes', '2013'], [$this->newest($id, 'education')['data']['terakhir'], $this->newest($id, 'education')['data']['lulus']]);
         $put($first, ['data' => ['lulus' => '2014']])->assertStatus(409);
         DB::connection('hris')->table('employee_details')->where('id', $a)->update(['data' => DB::raw("JSON_SET(data, '$.from_import', 'kept')")]);
-        $put($a, ['data' => ['nama' => 'Child Uno']])->assertOk();
+        $this->posted($put($a, ['data' => ['nama' => 'Child Uno']]));
         $raw = DB::connection('hris')->table('employee_details')->where('id', $a)->first();
         $this->assertSame(['Child Uno', 'Child', 'kept'], [$raw->name, $raw->type_code, json_decode($raw->data, true)['from_import']]);
         $put($a, ['version' => 2, 'is_active' => false, 'data' => ['nama' => 'X']])->assertStatus(422);
         DB::connection('hris')->table('master_records')->where('collection', '/family_relation')->update(['status' => 'Inactive']);
-        $put($a, ['version' => 2, 'is_active' => false])->assertOk();
+        // removing rows is possible even when their relation became inactive in the master
+        $this->posted($put($a, ['version' => 2, 'is_active' => false]));
+        $this->posted($put($three, ['is_active' => false]));
         $this->api('GET', "employees/$id")->assertOk()->assertJsonCount(1, 'data.details.family')->assertJsonPath('data.details.family.0.data.nama', 'Child Two');
-        $this->assertSame(3, DB::connection('hris')->table('employee_details')->count(), 'nothing is really deleted');
-        $this->assertSame(1, $this->audit('Delete', 'Success'));
+        $this->assertSame(4, DB::connection('hris')->table('employee_details')->count(), 'nothing is really deleted');
+        $this->assertSame(2, DB::connection('hris')->table('employee_details')->where('is_active', false)->count());
     }
 
     public function test_every_list_of_the_personal_data_center_is_kept_on_the_server(): void
@@ -255,25 +321,33 @@ class EmployeeTest extends HrisTestCase
         $id = $this->employee('E1');
         $this->admin();
         $add = fn (string $s, array $d) => $this->api('POST', "employees/$id/details", ['section' => $s, 'data' => $d]);
-        $add('training', ['nama' => 'K3 Dasar', 'tgl' => '2026-03-01', 'nilai' => '85', 'ket' => str_repeat('x', 300)])->assertStatus(201);
+        $this->posted($add('training', ['nama' => 'K3 Dasar', 'tgl' => '2026-03-01', 'nilai' => '85', 'ket' => str_repeat('x', 300)]));
         $add('training', ['nama' => 'X', 'tgl' => '2026-03-01', 'mulai' => '2026-03-02', 'selesai' => '2026-03-01'])->assertStatus(422);
-        $add('language', ['bahasa' => 'English', 'baca' => 'Good'])->assertStatus(201);
-        $add('skill', ['skill' => 'Welding', 'grup' => 'Technical', 'grade' => 'B'])->assertStatus(201);
-        $add('ex_organization', ['org' => 'Karang Taruna', 'mulai' => '2015-01-01', 'akhir' => '2017-12-31'])->assertStatus(201);
-        $add('other_attribute', ['kat' => 'Shoe Size', 'attr' => '42', 'qty' => '1'])->assertStatus(201);
-        $add('other_status', ['st' => 'Point of Hire', 'nilai' => 'Bali', 'mulai' => '2026-01-01'])->assertStatus(201);
+        $this->posted($add('language', ['bahasa' => 'English', 'baca' => 'Good']));
+        $this->posted($add('skill', ['skill' => 'Welding', 'grup' => 'Technical', 'grade' => 'B']));
+        $add('language', ['bahasa' => 'Klingon'])->assertStatus(422)->assertJsonValidationErrors(['details.0.bahasa']);
+        $this->posted($add('ex_organization', ['org' => 'Karang Taruna', 'mulai' => '2015-01-01', 'akhir' => '2017-12-31']));
+        $this->posted($add('other_attribute', ['kat' => 'Shoe Size', 'attr' => '42', 'qty' => '1']));
+        $this->posted($add('other_status', ['st' => 'Point of Hire', 'nilai' => 'Bali', 'mulai' => '2026-01-01']));
         $add('other_status', ['st' => 'Point of Hire'])->assertStatus(422);
-        $add('document', ['nama' => 'Contract', 'file' => 'contract.pdf · 12 KB · #7'])->assertStatus(201);
-        $add('physical', ['tinggi' => '170', 'berat' => '65'])->assertStatus(201);
+        // the category and the status come from their masters (no fixed list): a code becomes the name, other words are refused
+        $add('other_attribute', ['kat' => 'Hobby', 'attr' => 'Chess'])->assertStatus(422)->assertJsonValidationErrors(['details.0.kat' => 'Choose an active value from the master.']);
+        $this->posted($add('other_attribute', ['kat' => 'SHOE', 'attr' => '41']));
+        $add('other_status', ['st' => 'Union Member', 'mulai' => '2026-01-01'])->assertStatus(422);
+        $this->posted($add('document', ['nama' => 'Contract', 'file' => 'contract.pdf · 12 KB · #7']));
+        $this->posted($add('physical', ['tinggi' => '170', 'berat' => '65']));
         $add('physical', ['tinggi' => 'tall'])->assertStatus(422);
         // the fields of the screens that were refused before (QA, 08-12-2026)
-        $add('education', ['tipe' => 'Formal', 'jenjang' => 'BACHELOR', 'inst' => 'School', 'file' => 'ijazah.pdf · 1 KB · #8'])->assertStatus(201);
-        $add('job_experience', ['pers' => 'PT Lama', 'gaji_awal' => '3000000', 'gaji_akhir' => '4000000', 'kota' => 'Medan', 'telp' => '0612345'])->assertStatus(201);
-        $add('emergency', ['nama' => 'Budi', 'rel' => 'Parent'])->assertStatus(201);
+        $this->posted($add('education', ['tipe' => 'Formal', 'jenjang' => 'BACHELOR', 'inst' => 'School', 'file' => 'ijazah.pdf · 1 KB · #8']));
+        $this->posted($add('job_experience', ['pers' => 'PT Lama', 'gaji_awal' => '3000000', 'gaji_akhir' => '4000000', 'kota' => 'Medan', 'telp' => '0612345678']));
+        $this->posted($add('emergency', ['nama' => 'Budi', 'rel' => 'Parent']));
+        $add('emergency', ['nama' => 'Budi', 'rel' => 'Parent', 'telp' => '0612345'])->assertStatus(422)->assertJsonValidationErrors(['details.0.telp']);
         $d = $this->api('GET', "employees/$id")->assertOk()->json('data.details');
-        foreach (['training', 'language', 'skill', 'ex_organization', 'other_attribute', 'other_status', 'document', 'physical', 'education', 'job_experience', 'emergency'] as $s) {
+        foreach (['training', 'language', 'skill', 'ex_organization', 'other_status', 'document', 'physical', 'education', 'job_experience', 'emergency'] as $s) {
             $this->assertCount(1, $d[$s] ?? [], $s);
         }
+        // two attributes: one by the name and one by the code of the master, both kept with the name
+        $this->assertSame(['Shoe Size', 'Shoe Size'], array_column(array_column($d['other_attribute'], 'data'), 'kat'));
         $this->assertSame('K3 Dasar', $d['training'][0]['data']['nama']);
     }
 
@@ -284,26 +358,35 @@ class EmployeeTest extends HrisTestCase
         $two = $this->employee('E2');
         $this->admin();
         $add = fn (int $id, string $type, string $no, array $more = []) => $this->api('POST', "employees/$id/details", ['section' => 'id_card', 'data' => $more + ['tipe' => $type, 'no' => $no]]);
-        $card = $add($one, 'KTP', '9999000000000001')->assertStatus(201)->assertJsonPath('data.data.no', '••••0001')->json('data.id');
-        // a number of another employee is only a warning of the upload check (decision of the user, 02-12-2026)
-        $add($two, 'KTP', '9999 0000 0000 0001')->assertStatus(201);
+        $r = $this->posted($add($one, 'KTP', '9999000000000001'));
+        // the request shows the number masked; the screen of the employee reads it whole (decision of the user, 03-12-2026)
+        $this->assertSame('KTP · ••••0001', $this->shown($r)[0]['to']);
+        $card = $this->newest($one, 'id_card')['id'];
+        $this->assertSame('0001', DB::connection('hris')->table('employee_details')->where('id', $card)->value('number_last4'));
+        // a number of another active employee is refused (the user, 11-12-2026; this replaces the warning of 02-12-2026)
+        $add($two, 'KTP', '9999000000000001')->assertStatus(422)->assertJsonValidationErrors(['details.0.no' => 'KTP: this number is used by another active employee.']);
+        // the number is written as the master type says: no spaces or symbols (UAT New Employee, 11-12-2026)
+        $add($two, 'KTP', '9999 0000 0000 0001')->assertStatus(422)->assertJsonValidationErrors(['details.0.no' => 'KTP: use exactly 16 digits, without spaces or symbols.']);
         // a number of a blacklisted candidate stops it
         $this->master('/posisi', 'J1', 'Operator');
         $this->api('POST', 'modules/records', ['collection' => '/recruitment_candidate_database', 'request_id' => (string) \Illuminate\Support\Str::uuid(),
             'data' => ['first_name' => 'Calon', 'email' => 'calon@contoh.test', 'phone_number' => '0811000222', 'applied_position' => 'J1', 'pool' => 'Blacklist', 'id_number' => '9999000000000077']])->assertStatus(201);
-        $add($two, 'KTP', '9999000000000077')->assertStatus(422)->assertJsonPath('errors.no.0', 'This number belongs to a blacklisted candidate.');
-        $add($one, 'Kartu Keluarga', '9999000000000002')->assertStatus(201);
-        $add($two, 'Kartu Keluarga', '9999000000000002')->assertStatus(201);
+        $add($two, 'KTP', '9999000000000077')->assertStatus(422)->assertJsonValidationErrors(['details.0.no' => 'This number belongs to a blacklisted candidate.']);
+        // a family card is shared by a family
+        $this->posted($add($one, 'Kartu Keluarga', '9999000000000002'));
+        $this->posted($add($two, 'Kartu Keluarga', '9999000000000002'));
         $add($two, 'KTP', '')->assertStatus(422);
         $add($two, 'KTP', '9999000000000003', ['terbit' => '2020-01-02', 'exp' => '2020-01-01'])->assertStatus(422);
-        $this->api('PUT', "employees/$one/details/$card", ['version' => 1, 'is_active' => true, 'data' => ['penerbit' => 'Office']])->assertOk()->assertJsonPath('data.data.no', '••••0001');
+        $r = $this->posted($this->api('PUT', "employees/$one/details/$card", ['version' => 1, 'is_active' => true, 'data' => ['penerbit' => 'Office']]));
+        $this->assertStringContainsString('••••0001', $this->shown($r)[0]['to']);
+        $this->assertSame('0001', DB::connection('hris')->table('employee_details')->where('id', $card)->value('number_last4'), 'another field keeps the number');
         $this->api('PUT', "employees/$one/details/$card", ['version' => 2, 'is_active' => true, 'data' => ['no' => '']])->assertStatus(422);
         $this->api('POST', "employees/$one/details/$card/reveal")->assertOk()->assertJsonPath('data.value', '9999000000000001');
         // after the first card is removed its number is free again, and the old card cannot come back
-        $this->api('PUT', "employees/$one/details/$card", ['version' => 2, 'is_active' => false, 'data' => []])->assertOk();
-        $add($two, 'KTP', '9999000000000001')->assertStatus(201);
-        $this->api('PUT', "employees/$one/details/$card", ['version' => 3, 'is_active' => true, 'data' => []])->assertOk();
-        $all = json_encode([DB::connection('hris')->table('employee_details')->get(), DB::connection('hris')->table('audit_logs')->get()]);
+        $this->posted($this->api('PUT', "employees/$one/details/$card", ['version' => 2, 'is_active' => false, 'data' => []]));
+        $this->posted($add($two, 'KTP', '9999000000000001'));
+        $this->api('PUT', "employees/$one/details/$card", ['version' => 3, 'is_active' => true, 'data' => []])->assertStatus(409);
+        $all = json_encode([DB::connection('hris')->table('employee_details')->get(), DB::connection('hris')->table('audit_logs')->get(), DB::connection('hris')->table('personal_data_changes')->get()]);
         $this->assertStringNotContainsString('99990000', $all);
     }
 

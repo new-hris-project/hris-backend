@@ -93,7 +93,10 @@ final class Q
     /** As text, with at most 10 decimals. */
     public static function text(mixed $v): string
     {
-        return (string) self::n($v)->toScale(10, RoundingMode::HALF_CEILING)->stripTrailingZeros()->toScale(max(0, self::n($v)->toScale(10, RoundingMode::HALF_CEILING)->stripTrailingZeros()->getScale()));
+        // strippedOfTrailingZeros: stripTrailingZeros raised a deprecation on every call, which made a month of slips slow (12-12-2026)
+        $n = self::n($v)->toScale(10, RoundingMode::HALF_CEILING)->strippedOfTrailingZeros();
+
+        return (string) $n->toScale(max(0, $n->getScale()));
     }
 
     /** Every number of a result as text. */

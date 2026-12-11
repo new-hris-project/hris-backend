@@ -165,6 +165,7 @@ Isi satu record master: `code` (string), `name` (string), `active` (boolean), `u
 | `mst_department`, `trn_department`, `mst_tipe_organisasi` | `departments`, `department-locations`, `organization-types` |
 | `mst_posisi`, `mst_posisi_detail`, `trn_posisi` | `job-titles` (dengan uraian jabatan), `positions` |
 | `mst_tingkat_jabatan`, `mst_grup_tingkat_jabatan` | `job-levels`, `job-level-groups` |
+| (urutan PTK, user 12-12-2026) | `job-level-groups` `attributes.ptk_order`, `job-titles` `attributes.level_groups`: urutan PTK tidak diketik lagi (`urutan_ptk` tidak dikirim): grup diurutkan dari poin terendah job level-nya (`job-levels` `attributes.lower_point`), 1 = terendah. `level_groups` = grup dari job level di antara `level_start` dan `level_end` job title (menurut poin), terendah dulu. |
 | `mst_tipe_karyawan` | `employee-types` |
 | `mst_agama`, `mst_status_pernikahan`, `mst_etnis`, `mst_negara` | `religions`, `marital-statuses`, `ethnics`, `countries` |
 | `mst_provinsi`, `mst_kota`, `mst_kecamatan` | `provinces`, `cities`, `districts` |

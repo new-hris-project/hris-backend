@@ -2,6 +2,7 @@
 
 namespace App\Services\Hris\Api;
 
+use App\Services\Hris\JobLevelRange;
 use Illuminate\Support\Facades\DB;
 
 /** The masters of HRIS in the shape of API v1 (docs/KONTRAK-API-FULL-API.md part 3): code, name, active, updated_at, attributes. */
@@ -73,7 +74,14 @@ class ApiMasters
     public function query(string $collection)
     {
         return DB::connection('hris')->table('master_records')->where('collection', $collection)
-            ->select(['id', 'record_key', 'name', 'parent_key', 'status', 'effective_from', 'effective_to', 'data', 'updated_at']);
+            ->select(['id', 'collection', 'record_key', 'name', 'parent_key', 'status', 'effective_from', 'effective_to', 'data', 'updated_at']);
+    }
+
+    private ?JobLevelRange $range = null;
+
+    private function range(): JobLevelRange
+    {
+        return $this->range ??= new JobLevelRange;
     }
 
     /** @param  bool  $amounts  a payroll master (PAYROLL): the amounts are sent, sealed values are not */
@@ -92,6 +100,15 @@ class ApiMasters
         }
         if ($amounts) {
             $data = self::unsealed($data);
+        }
+
+        // the PTK order of a group and the groups of a job title come from the job levels (JobLevelRange), not from a typed rank
+        if (($r->collection ?? null) === '/jl_group') {
+            $data['ptk_order'] = $this->range()->groupOrder()[(string) $r->record_key] ?? null;
+            unset($data['urutan_ptk']);
+        }
+        if (($r->collection ?? null) === '/posisi') {
+            $data['level_groups'] = $this->range()->titleGroups($data['level_start'] ?? null, $data['level_end'] ?? null);
         }
 
         return ['code' => (string) $r->record_key, 'name' => $r->name, 'parent_code' => $r->parent_key, 'active' => $r->status === 'Active',

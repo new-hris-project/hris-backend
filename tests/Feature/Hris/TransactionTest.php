@@ -18,9 +18,9 @@ class TransactionTest extends HrisTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        foreach ([['/tipe_pinjaman', 'L01', 'Loan'], ['/komponen_gaji', 'I12', 'Item'], ['/pcn_type', 'PCN005', 'Promotion'], ['/pelanggaran', 'V1', 'Violation'],
+        foreach ([['/tipe_pinjaman', 'L01', 'Loan'], ['/komponen_gaji', 'I12', 'Item'], ['/komponen_gaji', 'I17', 'Schedule Item'], ['/pcn_type', 'PCN005', 'Promotion'], ['/pelanggaran', 'V1', 'Violation'],
             ['/tingkat_peringatan', 'P1', 'Warning'], ['/award_type', 'A1', 'Award'], ['/__terminasi', 'RSG', 'Resign'], ['/posisi', 'J2', 'Job Two']] as [$c, $k, $n]) {
-            DB::connection('hris')->table('master_records')->insert(['collection' => $c, 'record_key' => $k, 'name' => $n, 'data' => $c === '/komponen_gaji' ? '{"metode":"Editable"}' : '{}', 'created_at' => HrisTime::now()]);
+            DB::connection('hris')->table('master_records')->insert(['collection' => $c, 'record_key' => $k, 'name' => $n, 'data' => $c === '/komponen_gaji' ? ($k === 'I17' ? '{"metode":"Items by Schedule"}' : '{"metode":"Editable"}') : '{}', 'created_at' => HrisTime::now()]);
         }
     }
 
@@ -67,12 +67,13 @@ class TransactionTest extends HrisTestCase
             '/trn_pelanggaran' => [['kode_peringatan' => 'P1', 'kode_pelanggaran' => 'V1', 'tanggal_peringatan' => '2026-11-02', 'tanggal_mulai' => '2026-11-03', 'tanggal_akhir' => '2027-05-02'], 'VIO/2026/0001', '2026-11-02', 'P1'],
             '/award_entry' => [['tanggal_award' => '2027-01-05', 'kode_award' => 'A1'], 'AWD/2027/0001', '2027-01-05', 'A1'],
             '/ScreenSalaryAdjustment' => [['periode' => '2026-11', 'kode_komponen_gaji' => 'i12', 'upah' => '1500000.50'], null, '2026-11-01', null],
-            '/salary_by_schedule' => [['kode_komponen_gaji' => 'I12', 'tanggal_awal' => '2026-11-01', 'tanggal_akhir' => '2027-10-31', 'interval_per_periode' => 3, 'upah_per_periode' => 250000], null, '2026-11-01', null],
+            '/salary_by_schedule' => [['kode_komponen_gaji' => 'I17', 'tanggal_awal' => '2026-11-01', 'tanggal_akhir' => '2027-10-31', 'interval_per_periode' => 3, 'upah_per_periode' => 250000], null, '2026-11-01', null],
             '/trn_personal_salary' => [['tanggal_efektif' => '2026-11-01', 'upah_baru' => '7000000'], 'PS/2026/0001', '2026-11-01', null],
             '/employee_loan' => [self::LOAN, 'LN/2026/0001', '2026-11-01', 'L01'],
         ];
         // leave and PTKP changes have their own tests, because they need a balance or a December payroll
-        $this->assertSame(array_values(array_diff(array_keys(config('hris_transactions')), ['/leave_schedule', '/leave_adjust', '/ptkp_change'])), array_keys($cases));
+        // the spare part loan needs a posted loan first (LoanSparepart)
+        $this->assertSame(array_values(array_diff(array_keys(config('hris_transactions')), ['/leave_schedule', '/leave_adjust', '/ptkp_change', '/loan_sparepart'])), array_keys($cases));
         foreach ($cases as $type => [$data, $number, $date, $reason]) {
             $r = $this->add($type, 'E1', $data)->assertStatus(201);
             $this->assertSame([$number, $date, $reason, 'Open', 'E1', 'O01', 'KP01', 'D1', 'C1'], array_map(fn ($k) => $r->json('data.'.$k),
@@ -80,11 +81,12 @@ class TransactionTest extends HrisTestCase
             $this->api('GET', 'transactions?type='.urlencode($type))->assertOk()->assertJsonPath('data.total', 1);
         }
         $lines = DB::connection('hris')->table('transaction_lines')->orderBy('id')->get();
-        $this->assertSame([['I12', '1500000.5', null], ['I12', '250000', '3.000000'], ['I01', '7000000', null]], $lines->map(fn ($l) => [$l->item_code,
+        $this->assertSame([['I12', '1500000.5', null], ['I17', '250000', '3.000000'], ['I01', '7000000', null]], $lines->map(fn ($l) => [$l->item_code,
             app(SalaryVault::class)->open('transaction_lines.amount|'.DB::connection('hris')->table('transactions')->where('id', $l->transaction_id)->value('employee_id'), $l->amount_encrypted), $l->quantity])->all());
         $this->assertSame(8, $this->audit('Add', 'Success'));
         $this->assertNull(app(AuditService::class)->verify()['problem']);
-        $this->assertCount(11, $this->api('GET', 'transactions/types')->assertOk()->json('data'));
+        // the spare part loan is the twelfth type (10-12-2026)
+        $this->assertCount(12, $this->api('GET', 'transactions/types')->assertOk()->json('data'));
     }
 
     public function test_wrong_values_are_refused_and_use_no_number(): void
@@ -284,7 +286,7 @@ class TransactionTest extends HrisTestCase
         $old = $row(['is_historical' => true, 'status' => 'Posted']);
         $this->act($old, 'unpost', 1, ['reason' => 'x'])->assertStatus(409)->assertJson(['code' => 'HISTORICAL']);
         $open = $row(['data' => json_encode(['effective_date' => '2026-02-01'] + self::LOAN + ['from_import' => 'kept'])]);
-        $r = $this->api('PUT', "transactions/$open", ['version' => 1, 'data' => ['total' => '5']])->assertOk();
+        $r = $this->api('PUT', "transactions/$open", ['version' => 1, 'data' => ['total' => '6000000']])->assertOk();
         $this->assertArrayNotHasKey('from_import', $r->json('data.data'));
         $this->assertSame('kept', json_decode(DB::connection('hris')->table('transactions')->where('id', $open)->value('data'), true)['from_import']);
     }

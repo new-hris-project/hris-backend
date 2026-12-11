@@ -48,7 +48,8 @@ return [
             'bank_code' => $ref('/bank', false),
             'account' => ['pattern' => '/^\d{1,50}$/', 'message' => 'Use digits only.'] + $number,
             'account_holder' => ['type' => 'text'],
-            'account_type' => ['type' => 'sel', 'options' => ['TAB', 'CASH']],
+            // TAB / CASH from the master Bank Account Type; the code is saved (the column is enum TAB, CASH)
+            'account_type' => $ref('/bank_account_type', false),
         ],
         'tax' => [
             'ptkp' => ['type' => 'sel', 'options' => ['TK/0', 'TK/1', 'TK/2', 'TK/3', 'K/0', 'K/1', 'K/2', 'K/3']],
@@ -107,6 +108,6 @@ return [
         'bank_code' => $ref('/bank', false),
         'account' => ['pattern' => '/^\d{1,50}$/', 'message' => 'Use digits only.'] + $number,
         'account_holder' => ['type' => 'text'],
-        'account_type' => ['type' => 'sel', 'options' => ['TAB', 'CASH'], 'required' => true],
+        'account_type' => $ref('/bank_account_type'),
     ],
 ];

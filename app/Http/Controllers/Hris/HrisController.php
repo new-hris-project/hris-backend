@@ -31,7 +31,10 @@ abstract class HrisController
         } catch (UniqueConstraintViolationException) {
             return $this->fail(409, 'DUPLICATE', 'This code or user ID is already used.');
         } catch (\Throwable $e) {
-            Log::error('HRIS request failed: '.$e::class.' '.$e->getCode().' '.basename($e->getFile()).':'.$e->getLine());
+            // the database error number and the first table or command it names help find the cause; no values (UAT 11-12-2026)
+            $db = $e instanceof \Illuminate\Database\QueryException ? ' db'.($e->errorInfo[1] ?? '?').' '.(preg_match('/(command denied[^\\x27]*\\x27\w+\\x27|table \\x27[\w.]+\\x27|Unknown column \\x27[\w.]+\\x27|database \\x27\w*\\x27)/', $e->getMessage(), $m) ? $m[1] : '') : '';
+            $app = collect($e->getTrace())->first(fn ($f) => str_contains($f['file'] ?? '', DIRECTORY_SEPARATOR.'app'.DIRECTORY_SEPARATOR));
+            Log::error('HRIS request failed: '.$e::class.' '.$e->getCode().' '.basename($e->getFile()).':'.$e->getLine().$db.($app ? ' at '.basename($app['file']).':'.($app['line'] ?? '') : ''));
 
             return $this->fail(500, 'ERROR', 'Something went wrong. Nothing was saved. Try again later.');
         }

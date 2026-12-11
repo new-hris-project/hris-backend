@@ -8,6 +8,7 @@ $year = ['type' => 'text', 'pattern' => '/^(19|20)\d\d$/', 'message' => 'Use a y
 $yesNo = ['type' => 'bool'];
 $relation = ['type' => 'sel', 'options_from' => '/family_relation'];
 $education = ['type' => 'sel', 'options_from' => '/jenjang_pendidikan'];
+$level = ['type' => 'sel', 'options_from' => '/language_level'];
 
 return [
     'menu' => '/personal_data_center',
@@ -24,7 +25,7 @@ return [
         'religion_code' => ['type' => 'ref', 'ref' => '/agama', 'required' => true],
         'ethnicity_code' => ['type' => 'ref', 'ref' => '/etnis'],
         'nationality_code' => ['type' => 'ref', 'ref' => '/negara'],
-        'blood_type' => ['type' => 'sel', 'options' => ['A', 'B', 'AB', 'O']],
+        'blood_type' => ['type' => 'sel', 'options_from' => '/golongan_darah'],
         'is_foreign_worker' => $yesNo + ['required' => true],
         'previous_employee_no' => ['type' => 'text', 'max' => 30],
         'work_email' => ['type' => 'email'],
@@ -49,10 +50,11 @@ return [
             'tgl' => ['type' => 'date', 'past' => true],
             'hidup' => $yesNo,
             'tgl_wafat' => ['type' => 'date', 'past' => true],
-            // the marriage date of a husband or wife (the Akta Nikah; the old api-hris family had it, the user 09-12-2026)
-            'tgl_nikah' => ['type' => 'date', 'past' => true],
-            'kawin' => ['type' => 'sel', 'options' => ['Single', 'Married', 'Widowed']],
-            'kerja' => ['type' => 'text'],
+            // UAT New Hire II (11-12-2026): no marriage date; the marital status comes from the master (belum nikah, nikah, duda,
+            // janda), and the Employee ID when the family member also works for the company
+            'kawin' => ['type' => 'sel', 'options_from' => '/status_pernikahan'],
+            'nik_karyawan' => ['type' => 'emp'],
+            'kerja' => ['type' => 'sel', 'options_from' => '/family_work_status'],
             'pek' => ['type' => 'text'],
             'pers' => ['type' => 'text'],
             'pend' => $education,
@@ -73,7 +75,7 @@ return [
             'lulus' => $year,
             'ipk' => ['type' => 'text', 'max' => 20],
             'ijazah' => ['type' => 'text'],
-            'hasil' => ['type' => 'text', 'max' => 50],
+            'hasil' => ['type' => 'sel', 'options_from' => '/education_result'],
             'gelar_depan' => ['type' => 'text', 'max' => 50],
             'gelar_belakang' => ['type' => 'text', 'max' => 50],
             'terakhir' => $yesNo,
@@ -127,15 +129,16 @@ return [
             'ket' => ['type' => 'area', 'max' => 2000],
         ]],
         'language' => ['name' => 'bahasa', 'fields' => [
-            'bahasa' => ['type' => 'text', 'max' => 50, 'required' => true],
-            'baca' => ['type' => 'text', 'max' => 20],
-            'tulis' => ['type' => 'text', 'max' => 20],
-            'bicara' => ['type' => 'text', 'max' => 20],
+            // language, levels, skill group and grade come from their masters (the user, 11-12-2026)
+            'bahasa' => ['type' => 'sel', 'options_from' => '/language', 'required' => true],
+            'baca' => $level,
+            'tulis' => $level,
+            'bicara' => $level,
         ]],
         'skill' => ['name' => 'skill', 'type' => 'grup', 'fields' => [
             'skill' => ['type' => 'text', 'required' => true],
-            'grup' => ['type' => 'text', 'max' => 50],
-            'grade' => ['type' => 'text', 'max' => 20],
+            'grup' => ['type' => 'sel', 'options_from' => '/skill_group'],
+            'grade' => ['type' => 'sel', 'options_from' => '/skill_grade'],
         ]],
         'ex_organization' => ['name' => 'org', 'from' => 'mulai', 'to' => 'akhir', 'fields' => [
             'org' => ['type' => 'text', 'required' => true],
@@ -144,14 +147,16 @@ return [
             'akhir' => ['type' => 'date'],
         ]],
         'other_attribute' => ['name' => 'attr', 'type' => 'kat', 'fields' => [
-            'kat' => ['type' => 'text', 'max' => 50, 'required' => true],
+            // the category comes from the master Other Attribute Type (the user, 11-12-2026: no fixed lists)
+            'kat' => ['type' => 'sel', 'options_from' => '/other_attribute_type', 'required' => true],
             'attr' => ['type' => 'text', 'required' => true],
             'qty' => ['type' => 'num'],
             'uom' => ['type' => 'text', 'max' => 20],
             'ket' => ['type' => 'text'],
         ]],
         'other_status' => ['type' => 'st', 'from' => 'mulai', 'to' => 'akhir', 'fields' => [
-            'st' => ['type' => 'text', 'max' => 50, 'required' => true],
+            // the status comes from the master Other Status Type
+            'st' => ['type' => 'sel', 'options_from' => '/other_status_type', 'required' => true],
             'nilai' => ['type' => 'text'],
             'mulai' => ['type' => 'date', 'required' => true],
             'akhir' => ['type' => 'date'],

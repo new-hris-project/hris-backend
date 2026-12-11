@@ -83,20 +83,10 @@ class SoStructureService
         }
         $trn = is_numeric($id_trn_posisi) ? OrgPosition::where('id', $id_trn_posisi)->first() : null;
         $posisi = $trn ? JobTitle::where('record_key', $trn->kode_posisi)->first() : null;
-        $first = trim((string) ($posisi->kode_tingkat_jabatan_awal ?? ''));
-        if ($first === '') {
-            return null;
-        }
-        $codes = $levels->pluck('kode')->all();
-        usort($codes, 'strnatcasecmp');
-        $a = array_search($first, $codes, true);
-        $z = array_search(trim((string) ($posisi->kode_tingkat_jabatan_akhir ?? '')) ?: $first, $codes, true);
-        if ($a === false || $z === false) {
-            return null;
-        }
-        $range = array_slice($codes, min($a, $z), abs($z - $a) + 1);
-        if (array_intersect($allowed, $range) === []) {
-            return "Tingkat jabatan $group tidak sesuai dengan jabatan {$posisi->nama} (level ".$range[0].'–'.end($range).')';
+        // the groups of the job level range of the job title, by the points of the job levels (JobLevelRange, the user 12-12-2026)
+        $groups = $posisi ? $this->range()->jobTitleGroups((string) $posisi->record_key) : [];
+        if ($groups !== [] && ! in_array($group, $groups, true)) {
+            return "Tingkat jabatan $group tidak sesuai dengan jabatan {$posisi->nama} (grup ".implode(', ', $groups).')';
         }
 
         return null;
@@ -118,6 +108,13 @@ class SoStructureService
         ];
     }
 
+    private ?\App\Services\Hris\JobLevelRange $range = null;
+
+    private function range(): \App\Services\Hris\JobLevelRange
+    {
+        return $this->range ??= new \App\Services\Hris\JobLevelRange;
+    }
+
     private function nameOf($slot): ?string
     {
         return $slot->alias ?? $slot->jabatan->posisi->nama ?? null;
@@ -135,6 +132,10 @@ class SoStructureService
             'parent_nama_posisi' => isset($p) ? $this->nameOf($p) : null,
             'parent_kode_group_tingkat_jabatan' => isset($p) ? $p->kode_group_tingkat_jabatan : null,
             'kode_group_tingkat_posisi' => $item->kode_group_tingkat_jabatan,
+            // the level groups this slot may have: the job level range of its job title
+            'level_groups' => $this->range()->jobTitleGroups($item->jabatan->posisi->kode ?? null),
+            // a slot whose position has no job title in the master: kept, marked to be mapped (12-12-2026)
+            'needs_mapping' => ! isset($item->jabatan->posisi),
             'allow_request_ptk' => (int) $item->allow_request_ptk,
             'nama_posisi' => $this->nameOf($item),
             'kode_posisi' => (string) $item->id_trn_posisi,
@@ -947,6 +948,43 @@ class SoStructureService
     {
         return ['data' => SoChangeRequest::where('status', 'Approved')->where('id_so', $id)->pluck('approved_at')
             ->map(fn ($d) => Carbon::parse($d)->format('Y-m-d'))->values()->all()];
+    }
+
+    /**
+     * The org positions (master /trn_posisi, the id is the id a slot keeps) for the position picker of SO Setup: job title,
+     * department and the level groups of the job level range of the job title (the user, 12-12-2026). text = part of the job title
+     * name or code; aktif=1 = active only.
+     */
+    public function trn_posisi(array $input): array
+    {
+        $db = $this->db();
+        $limit = max(1, min(50, (int) ($input['limit'] ?? 20)));
+        $page = max(1, (int) ($input['page'] ?? 1));
+        $q = $db->table('master_records')->where('collection', '/trn_posisi');
+        if ((string) ($input['aktif'] ?? '') === '1') {
+            $q->where('status', 'Active');
+        }
+        $text = trim((string) ($input['text'] ?? ''));
+        if ($text !== '') {
+            $codes = $db->table('master_records')->where('collection', '/posisi')
+                ->where(fn ($w) => $w->where('name', 'like', '%'.$text.'%')->orWhere('record_key', 'like', '%'.$text.'%'))->limit(500)->pluck('record_key')->all();
+            $q->whereIn($db->raw("JSON_UNQUOTE(JSON_EXTRACT(data, '$.kode_posisi'))"), $codes ?: ['']);
+        }
+        $total = (clone $q)->count();
+        $rows = $q->orderBy('id')->forPage($page, $limit)->get(['id', 'data']);
+        $data = $rows->map(fn ($r) => json_decode((string) $r->data, true) ?: []);
+        $names = fn (string $c, array $keys) => $db->table('master_records')->where('collection', $c)->whereIn('record_key', array_values(array_unique(array_filter($keys))))->pluck('name', 'record_key');
+        $titles = $names('/posisi', $data->pluck('kode_posisi')->all());
+        $departments = $names('/department', $data->pluck('kode_department')->all());
+
+        return ['data' => $rows->values()->map(function ($r, $i) use ($data, $titles, $departments) {
+            $d = $data[$i];
+            $job = (string) ($d['kode_posisi'] ?? '');
+            $dept = (string) ($d['kode_department'] ?? '');
+
+            return ['id' => $r->id, 'kode_posisi' => $job, 'nama_posisi' => $titles[$job] ?? null, 'kode_department' => $dept,
+                'nama_department' => $departments[$dept] ?? null, 'level_groups' => $this->range()->jobTitleGroups($job)];
+        })->all(), 'total' => $total, 'current_page' => $page];
     }
 
     public function so_jabatan(): array

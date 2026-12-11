@@ -17,7 +17,7 @@ class RecruitmentBridgeTest extends HrisTestCase
     {
         parent::setUp();
         foreach (['/perusahaan' => ['O01'], '/department' => ['D1'], '/tingkat_jabatan' => ['C1'], '/lokasi' => ['KP01'], '/kota' => ['JKT'], '/provinsi' => ['DKI'],
-            '/agama' => ['R1'], '/status_pernikahan' => ['MS004'], '/bank' => ['BK1'], '/id_card_type' => ['KTP']] as $c => $keys) {
+            '/agama' => ['R1'], '/status_pernikahan' => ['MS001', 'MS004'], '/bank' => ['BK1'], '/id_card_type' => ['KTP'], '/bank_account_type' => ['TAB', 'CASH']] as $c => $keys) {
             foreach ($keys as $k) {
                 $this->master($c, $k, $c === '/id_card_type' ? $k : 'Name '.$k);
             }
@@ -151,7 +151,7 @@ class RecruitmentBridgeTest extends HrisTestCase
         $this->master('/bpjs_tk', 'EST', 'Estate');
         $this->master('/bpjs_kesehatan', 'KESA', 'Kes A');
         $this->master('/bpjs_kesehatan', 'KESB', 'Kes B');
-        $this->master('/pph_template', 'UMUM', 'UMUM', ['is_default' => 'Yes']);
+        $this->master('/pph_template', 'UMUM', 'UMUM', ['is_default' => 'Yes', 'companies' => 'O01']);
         $this->master('/pph_template', 'EXPAT', 'EXPAT');
         $this->master('/npp_bpjs_tk', 'NT1', 'NPP TK');
         $this->master('/family_relation', '301', 'Father');
@@ -179,7 +179,7 @@ class RecruitmentBridgeTest extends HrisTestCase
         $d = $this->api('GET', "new-employees/$id")->assertOk()->json('data');
         $this->assertSame('Open', $d['status']);
         $x = $d['data'];
-        $this->assertSame(['', 'Yes', '2019-06-01', 'Fakultas Contoh'], [$x['lists']['family'][0]['kes'], $x['lists']['family'][1]['kes'], $x['lists']['family'][1]['tgl_nikah'], $x['lists']['education'][0]['fakultas']]);
+        $this->assertSame(['No', 'Yes', 'Name MS004', 'Fakultas Contoh'], [$x['lists']['family'][0]['kes'], $x['lists']['family'][1]['kes'], $x['lists']['family'][1]['kawin'], $x['lists']['education'][0]['fakultas']]);
         $this->assertSame(['UMUM', 'EST', 'NT1', 'KESB', ''], [$x['tax']['pph_template'], $x['bpjs_employment']['template'], $x['bpjs_employment']['registration_code'],
             $x['bpjs_health']['template'], $x['bpjs_health']['registration_code']]);
         $this->assertSame('3171999900002222', $x['tax']['tax_number']);

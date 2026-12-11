@@ -125,7 +125,10 @@ class OrganizationTest extends HrisTestCase
         // the rules of a slot: a position, a known level group, a group inside the job level range of the position
         $slotChange = ['type_cr' => 'so_detail', 'type' => 'Create', 'id_trn_posisi' => $s['staff'], 'kode_group_tingkat_jabatan' => 'C', 'budget' => 2, 'layer' => 2, 'id_parent' => $s['slot']];
         $r = $this->api('POST', 'organization/change_request', ['id_so' => self::SO, 'change_so' => $slotChange])->assertStatus(400);
-        $this->assertStringContainsString('tidak sesuai dengan jabatan Test Staff (level B1–B3)', (string) $r->json('message'));
+        $this->assertStringContainsString('tidak sesuai dengan jabatan Test Staff (grup B)', (string) $r->json('message'));
+        // the position picker gives the level groups of the job level range of the job title (the user, 12-12-2026)
+        $pick = $this->api('GET', 'organization/trn_posisi?page=1&limit=20&aktif=1&text=staff')->assertOk();
+        $this->assertSame([['id' => $s['staff'], 'kode_posisi' => 'J2', 'nama_posisi' => 'Test Staff', 'kode_department' => 'D1', 'nama_department' => null, 'level_groups' => ['B']]], $pick->json('data'));
         $this->assertSame('Posisi wajib dipilih', $this->api('POST', 'organization/change_request', ['id_so' => self::SO,
             'change_so' => ['id_trn_posisi' => null] + $slotChange])->json('message'));
         $this->assertSame('Tingkat Jabatan tidak dikenal', $this->api('POST', 'organization/change_request', ['id_so' => self::SO,

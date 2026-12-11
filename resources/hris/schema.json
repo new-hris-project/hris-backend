@@ -511,6 +511,11 @@
     "negara": {
      "type": "text",
      "required": false
+    },
+    "kode_bpjs_tk": {
+     "type": "ref",
+     "required": false,
+     "ref": "/bpjs_tk"
     }
    },
    "extra": [],
@@ -2254,6 +2259,11 @@
      "type": "bool",
      "required": false
     },
+    "companies": {
+     "type": "refs",
+     "ref": "/perusahaan",
+     "required": false
+    },
     "pph_items": {
      "type": "area",
      "required": false
@@ -2613,6 +2623,23 @@
       "No",
       "Yes"
      ]
+    },
+    "r_day": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Any day",
+      "First day of the month"
+     ]
+    },
+    "r_closed": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Default",
+      "Allowed",
+      "Not allowed"
+     ]
     }
    },
    "extra": [
@@ -2726,6 +2753,7 @@
       "F",
       "G",
       "H",
+      "I",
       "J"
      ],
      "required": false
@@ -2920,6 +2948,254 @@
     "uom": {
      "type": "text",
      "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/bank_account_type": {
+   "title": "Bank Account Type",
+   "menus": {
+    "open": [
+     "/bank_account_type"
+    ],
+    "edit": [
+     "/bank_account_type"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/golongan_darah": {
+   "title": "Blood Type",
+   "menus": {
+    "open": [
+     "/golongan_darah"
+    ],
+    "edit": [
+     "/golongan_darah"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/family_work_status": {
+   "title": "Family Employment Status",
+   "menus": {
+    "open": [
+     "/family_work_status"
+    ],
+    "edit": [
+     "/family_work_status"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/education_result": {
+   "title": "Education Result",
+   "menus": {
+    "open": [
+     "/education_result"
+    ],
+    "edit": [
+     "/education_result"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/language": {
+   "title": "Language",
+   "menus": {
+    "open": [
+     "/language"
+    ],
+    "edit": [
+     "/language"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/language_level": {
+   "title": "Language Proficiency Level",
+   "menus": {
+    "open": [
+     "/language_level"
+    ],
+    "edit": [
+     "/language_level"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/skill_group": {
+   "title": "Skill Group",
+   "menus": {
+    "open": [
+     "/skill_group"
+    ],
+    "edit": [
+     "/skill_group"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/skill_grade": {
+   "title": "Skill Grade",
+   "menus": {
+    "open": [
+     "/skill_grade"
+    ],
+    "edit": [
+     "/skill_grade"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
     }
    },
    "extra": [],
@@ -3180,6 +3456,10 @@
       "Death",
       "Other"
      ]
+    },
+    "tipe_karyawan": {
+     "type": "text",
+     "required": false
     },
     "deskripsi": {
      "type": "area",
@@ -6885,7 +7165,7 @@
       "KPP",
       "NPP BPJS TK",
       "NPP BPJS Kesehatan",
-      "PPh Template",
+      "PPh 21 Template",
       "BPJS TK Template"
      ]
     },
@@ -7036,10 +7316,15 @@
      "required": false,
      "type": "sel",
      "options": [
-      "Tunjangan Prestasi",
+      "Salary item",
       "Basic salary",
       "Basic salary + fixed allowances"
      ]
+    },
+    "add_base_code": {
+     "required": false,
+     "type": "ref",
+     "ref": "/komponen_gaji"
     },
     "add_kali": {
      "required": false,

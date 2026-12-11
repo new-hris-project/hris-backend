@@ -342,8 +342,9 @@ class HRTransaksiController extends BaseController
         })->paginate($input["limit"] ?? 10);
 
         /** @var \Illuminate\Pagination\LengthAwarePaginator $data */
+        $range = new \App\Services\Hris\JobLevelRange;
         $data->setCollection(
-            $data->getCollection()->map(function ($item) {
+            $data->getCollection()->map(function ($item) use ($range) {
                 $createdRaw = $item->getRawOriginal('created_at');
                 $updatedRaw = $item->getRawOriginal('updated_at');
 
@@ -354,6 +355,8 @@ class HRTransaksiController extends BaseController
                     "nama_department" => $item->trn_department?->department?->nama,
                     "kode_posisi" => $item->posisi?->kode,
                     "nama_posisi" => $item->posisi?->nama,
+                    // the level groups a slot of this position may have: the job level range of the job title (the user, 12-12-2026)
+                    "level_groups" => $range->jobTitleGroups($item->posisi?->kode),
                     "created_at" => $item->created_at && $createdRaw != '0000-00-00 00:00:00' ? $item->created_at->format('Y-m-d H:i:s') : null,
                     "updated_at" => $item->updated_at && $updatedRaw != '0000-00-00 00:00:00' ? $item->updated_at->format('Y-m-d H:i:s') : null,
                 ];

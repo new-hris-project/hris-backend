@@ -154,7 +154,8 @@ class ModuleTest extends HrisTestCase
         $this->assertGreaterThan(15, count($this->api('GET', 'modules')->assertOk()->json('data')));
         $post = fn (string $collection, array $data, ?string $no = null, ?string $request = null) => $this->api('POST', 'modules/records',
             ['collection' => $collection, 'request_id' => $request ?? (string) Str::uuid(), 'data' => $data] + ($no ? ['employee_no' => $no] : []));
-        $this->master('/komponen_gaji', 'I12', []);
+        // a C&B Diary exception is for items by criteria or by schedule (UAT 11-12-2026)
+        $this->master('/komponen_gaji', 'I12', ['metode' => 'Items by Criteria']);
         $data = ['code' => 'I12', 'type' => 'Fixed amount', 'amount' => '7319555', 'from' => '2026-11-01', 'reason' => 'Rahasia pribadi'];
         $post('/cnb_exception', $data)->assertStatus(422);
         $post('/cnb_exception', ['type' => 'Other'] + $data, 'E1')->assertStatus(422);

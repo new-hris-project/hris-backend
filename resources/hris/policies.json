@@ -54,6 +54,9 @@
    "pcn_kpp_close": {
     "type": "num"
    },
+   "pcn_no_len": {
+    "type": "num"
+   },
    "pcn_bpjstk": {
     "type": "sel",
     "options": [
