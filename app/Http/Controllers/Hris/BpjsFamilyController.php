@@ -7,6 +7,7 @@ use App\Services\Hris\AuditService;
 use App\Services\Hris\EmployeeScope;
 use App\Services\Hris\FieldRules;
 use App\Services\Hris\HrisTime;
+use App\Services\Hris\PdcChange;
 use App\Services\Hris\SchemaService;
 use App\Services\Hris\SessionService;
 use Illuminate\Http\Request;
@@ -52,47 +53,96 @@ class BpjsFamilyController extends HrisController
             ->groupBy('e.employee_no')->selectRaw('e.employee_no, count(*) as n')->pluck('n', 'employee_no')->map(fn ($n) => (int) $n)->all());
     }
 
+    /** A new member, as a Personal Data Change (the user, 11-12-2026): added when the request is approved and posted. */
     public function store(Request $request, string $id)
     {
         $v = $request->validate(['data' => ['required', 'array', 'max:10']]);
         $this->may($request, 'Add');
-        $me = $this->user($request);
 
-        return $this->ok($this->atomic(function () use ($request, $id, $v, $me) {
-            $e = $this->employee($request, (int) $id, true);
-            $cols = $this->columns($e, $v['data'], null);
-            // a processed or posted payroll keeps the data it used (findings 11-12-2026)
-            app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, null, $cols, 'add this member');
-            $new = $this->db()->table(self::TABLE)->insertGetId($cols + ['employee_id' => $e->id, 'is_active' => true, 'created_at' => HrisTime::now(), 'created_by' => $me->id]);
-            $view = $this->view($this->db()->table(self::TABLE)->where('id', $new)->first());
-            $this->log($me, 'Add', $e->employee_no, null, $view);
-
-            return $view;
-        }), 201);
+        return $this->asRequest($request, $id, 'add', null, null, $v['data']);
     }
 
-    /** With is_active = false the member does not count any more (Delete). */
+    /** With is_active = false the member does not count any more (Delete). As a Personal Data Change (the user, 11-12-2026). */
     public function update(Request $request, string $id, string $member)
     {
         $v = $request->validate(['version' => ['required', 'integer', 'min:1'], 'is_active' => ['required', 'boolean'], 'data' => ['present', 'array', 'max:10']]);
         $this->may($request, 'Edit');
+        if (! $v['is_active'] && $v['data']) {
+            throw new HrisStop(422, 'DATA', 'Do not change the data of a member that you remove.');
+        }
+
+        return $this->asRequest($request, $id, $v['is_active'] ? 'edit' : 'remove', (int) $member, $v['version'], $v['data']);
+    }
+
+    private function asRequest(Request $request, string $id, string $op, ?int $member, ?int $version, array $data)
+    {
         $me = $this->user($request);
 
-        return $this->ok($this->atomic(function () use ($request, $id, $member, $v, $me) {
+        return $this->ok($this->atomic(function () use ($request, $id, $op, $member, $version, $data, $me) {
             $e = $this->employee($request, (int) $id, true);
-            $old = $this->db()->table(self::TABLE)->where('employee_id', $e->id)->where('id', (int) $member)->where('is_active', true)->lockForUpdate()->first()
-                ?? throw new HrisStop(404, 'NOT_FOUND', 'This member is not found.');
-            if (! $v['is_active'] && $v['data']) {
-                throw new HrisStop(422, 'DATA', 'Do not change the data of a member that you remove.');
-            }
-            $save = $v['is_active'] ? $this->columns($e, $v['data'], $old) : ['is_active' => false];
-            app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, (array) $old, $save, $v['is_active'] ? 'change this member' : 'remove this member');
-            $this->saveVersion(self::TABLE, $old->id, $v['version'], $save, $me);
-            $after = $this->view($this->db()->table(self::TABLE)->where('id', $old->id)->first());
-            $this->log($me, $v['is_active'] ? 'Edit' : 'Delete', $e->employee_no, $this->view($old), $after);
+            $r = app(PdcChange::class)->request($e, [$this->pdcItem($e, 'BPJS_FAMILY', $op, $member, $version, $data)], $me, 'Changed in BPJS Kesehatan Membership.', HrisTime::today());
 
-            return $after;
-        }));
+            return ['pending' => true, 'id' => $r->id, 'number' => $r->number, 'message' => "Saved as Personal Data Change {$r->number}, waiting for approval."];
+        }), 201);
+    }
+
+    /** A change of a member as an item of a Personal Data Change: checked as the form, nothing written; also at Approve and Post. */
+    public function pdcItem(object $e, string $kind, string $op, ?int $member, ?int $version, array $data): array
+    {
+        $old = $member ? $this->member($e, $member) : null;
+        if ($old && $version !== null && (int) $old->version !== $version) {
+            throw new HrisStop(409, 'CHANGED', 'Someone else changed this record. Reload it and try again.');
+        }
+        $save = $op === 'remove' ? ['is_active' => false] : $this->columns($e, $data, $old);
+        app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, $old ? (array) $old : null, $save, $op.' this member');
+        $text = fn (?array $r) => $r ? implode(' · ', array_filter([$r['name'] ?? '', $r['relation_code'] ?? '', $r['effective_from'] ?? '', $r['effective_to'] ?? ''])) : '';
+
+        return ['field' => '__row', 'source' => 'bpjs_family', 'kind' => 'BPJS_FAMILY', 'op' => $op, 'row_id' => $member, 'version' => $old?->version, 'data' => $data,
+            'menu' => 'BPJS Kesehatan Membership', 'label' => 'BPJS Kesehatan additional member ('.['add' => 'new', 'edit' => 'change', 'remove' => 'removed'][$op].')',
+            'from' => $text($old ? (array) $old : null), 'to' => $op === 'remove' ? '' : $text($save)];
+    }
+
+    /** Posts or takes back one item. Data that was changed in another way since is not overwritten. */
+    public function pdcApply(object $e, array $c, bool $post, object $me): array
+    {
+        $now = HrisTime::now();
+        $lock = app(\App\Services\Hris\PayrollMonthLock::class);
+        if ($post) {
+            if ($c['op'] === 'add') {
+                $cols = $this->columns($e, $c['data'], null);
+                $lock->refuseRecord((int) $e->id, null, $cols, 'add this member');
+                $id = $this->db()->table(self::TABLE)->insertGetId($cols + ['employee_id' => $e->id, 'is_active' => true, 'created_at' => $now, 'created_by' => $me->id]);
+
+                return $c + ['posted' => ['id' => $id, 'version' => 1]];
+            }
+            $old = $this->member($e, (int) $c['row_id']);
+            if ((int) $old->version !== (int) $c['version']) {
+                throw new HrisStop(409, 'CHANGED', 'This BPJS Kesehatan member was changed in another way. Make a new request.');
+            }
+            $save = $c['op'] === 'remove' ? ['is_active' => false] : $this->columns($e, $c['data'], $old);
+            $lock->refuseRecord((int) $e->id, (array) $old, $save, $c['op'].' this member');
+            $before = array_intersect_key((array) $old, $save);
+            $this->db()->table(self::TABLE)->where('id', $old->id)->update($save + ['version' => $old->version + 1, 'updated_at' => $now, 'updated_by' => $me->id]);
+
+            return $c + ['posted' => ['id' => $old->id, 'version' => $old->version + 1, 'before' => $before]];
+        }
+        $p = $c['posted'] ?? throw new HrisStop(409, 'CHANGED', 'This request cannot be unposted.');
+        $row = $this->db()->table(self::TABLE)->where('employee_id', $e->id)->where('id', $p['id'])->lockForUpdate()->first();
+        if (! $row || (int) $row->version !== (int) $p['version']) {
+            throw new HrisStop(409, 'CHANGED', 'This BPJS Kesehatan member was changed in another way after posting. It cannot be unposted.');
+        }
+        $back = $c['op'] === 'add' ? ['is_active' => false] : $p['before'];
+        $lock->refuseRecord((int) $e->id, (array) $row, $back + (array) $row, 'unpost this member');
+        $this->db()->table(self::TABLE)->where('id', $row->id)->update($back + ['version' => $row->version + 1, 'updated_at' => $now, 'updated_by' => $me->id]);
+        unset($c['posted']);
+
+        return $c;
+    }
+
+    private function member(object $e, int $id): object
+    {
+        return $this->db()->table(self::TABLE)->where('employee_id', $e->id)->where('id', $id)->where('is_active', true)->lockForUpdate()->first()
+            ?? throw new HrisStop(404, 'NOT_FOUND', 'This member is not found.');
     }
 
     private function columns(object $e, array $in, ?object $old): array

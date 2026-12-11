@@ -31,6 +31,11 @@ class HrisServiceProvider extends ServiceProvider
         // ESS asks who holds a role (the readers of an OM email), server to server with a shared secret (the user, 10-12-2026)
         Route::prefix('hris-ess')->middleware(\App\Http\Middleware\Hris\ServiceKey::class)
             ->get('role-holders', [\App\Http\Controllers\Hris\Bridge\EssRoleHoldersController::class, 'show']);
+        // profile changes from ESS as Personal Data Change requests, approved and posted by HR (the user, 11-12-2026, option A)
+        Route::prefix('hris-ess')->middleware(\App\Http\Middleware\Hris\ServiceKey::class)->group(function () {
+            Route::get('personal-data-changes', [\App\Http\Controllers\Hris\Bridge\EssPersonalDataChangeController::class, 'index']);
+            Route::post('personal-data-changes', [\App\Http\Controllers\Hris\Bridge\EssPersonalDataChangeController::class, 'store']);
+        });
         Route::prefix('hris-ess')->middleware(\App\Http\Middleware\Hris\BridgeToken::class.':ess')->group(base_path('routes/ess.php'));
         // the leave approved in ESS, every 5 minutes (needs the scheduler cron line of the server)
         $this->callAfterResolving(\Illuminate\Console\Scheduling\Schedule::class, function ($schedule) {

@@ -8,6 +8,7 @@ use App\Services\Hris\EmployeeDetails;
 use App\Services\Hris\EmployeeScope;
 use App\Services\Hris\FieldRules;
 use App\Services\Hris\HrisTime;
+use App\Services\Hris\PdcChange;
 use App\Services\Hris\SchemaService;
 use App\Services\Hris\SensitiveData;
 use App\Services\Hris\SessionService;
@@ -126,8 +127,16 @@ class PersonalDataChangeController extends HrisController
                 'post' => ['posted_at' => $now, 'posted_by' => $me->id],
                 'unpost' => ['posted_at' => null, 'posted_by' => null],
             };
+            // the rules again before Approve and Post (the user, 11-12-2026): masters, rules and other employees can have changed
+            if ($action === 'approve' || $action === 'post') {
+                app(PdcChange::class)->recheck($e, $this->open($row));
+            }
             if ($action === 'post' || $action === 'unpost') {
-                $this->apply($e, $this->open($row), $action === 'post', $me);
+                $items = $this->open($row);
+                $this->apply($e, $items, $action === 'post', $me);
+                // the edits of Personal Data Center (employee fields and rows of the lists); Unpost needs what posting did
+                $e = $this->db()->table('employees')->where('id', $e->id)->first();
+                $save['changes_encrypted'] = app(PdcChange::class)->seal($e->id, app(PdcChange::class)->apply($e, $items, $action === 'post', $me));
             }
             $this->saveVersion('personal_data_changes', $row->id, $v['version'], $save, $me);
             $view = $this->view($this->row($row->id));
@@ -185,6 +194,9 @@ class PersonalDataChangeController extends HrisController
     {
         $set = [];
         foreach ($changes as $c) {
+            if (in_array($c['field'], ['__employee', '__detail', '__row'], true)) {
+                continue; // PdcChange
+            }
             [$was, $now] = $post ? [$c['from'], $c['to']] : [$c['to'], $c['from']];
             if ($c['field'] === '__idcard') {
                 $card = $this->card($e->id, $c['type']);
@@ -235,6 +247,8 @@ class PersonalDataChangeController extends HrisController
     {
         // numbers are shown whole; they are encrypted in the database (decision of the user, 03-12-2026)
         $changes = request()->isMethod('GET') ? $this->open($r) : array_map(fn ($c) => $c['field'] === '__idcard' ? ['from' => SensitiveData::mask(substr($c['from'], -4), true), 'to' => SensitiveData::mask(substr($c['to'], -4), true)] + $c : $c, $this->open($r));
+        // the edits of Personal Data Center are shown with a label; their numbers masked
+        $changes = array_map(fn ($c) => in_array($c['field'], ['__employee', '__detail', '__row'], true) ? app(PdcChange::class)->shown($c) : $c, $changes);
 
         return ['id' => $r->id, 'number' => $r->number, 'employee_no' => $r->employee_no, 'full_name' => $r->full_name, 'status' => $r->status, 'version' => $r->version,
             'request_date' => $r->request_date, 'effective_date' => $r->effective_date, 'reason' => $r->reason, 'document' => $r->document, 'changes' => $changes,

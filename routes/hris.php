@@ -139,6 +139,7 @@ Route::middleware('hris.session')->group(function () {
             Route::post('employees/{id}/reveal', [EmployeeController::class, 'reveal']);
             Route::post('employees/{id}/details', [EmployeeController::class, 'addDetail']);
             Route::post('employees/{id}/check-card', [EmployeeController::class, 'checkCard']);
+            Route::post('employees/{id}/changes', [EmployeeController::class, 'saveChanges']);
             Route::put('employees/{id}/details/{detail}', [EmployeeController::class, 'updateDetail']);
             Route::post('employees/{id}/details/{detail}/reveal', [EmployeeController::class, 'reveal']);
         });

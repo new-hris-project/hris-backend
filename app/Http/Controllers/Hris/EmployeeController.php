@@ -16,6 +16,7 @@ use App\Services\Hris\SchemaService;
 use App\Services\Hris\SensitiveData;
 use App\Services\Hris\SessionService;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Personal Data Center. An employee outside the data scope of the user is answered as "not found", so the answer does not
@@ -195,40 +196,76 @@ class EmployeeController extends HrisController
             'details' => (object) $details->map(fn ($d) => $this->detailView($d))->groupBy('section')->all()]);
     }
 
+    /**
+     * Saves the employee fields as a Personal Data Change (the user, 11-12-2026): the employee changes only when the request
+     * is approved and posted. The same as changes() with only the fields.
+     */
     public function update(Request $request, string $id)
     {
         $v = $request->validate(['version' => ['required', 'integer', 'min:1'], 'data' => ['required', 'array', 'max:100']]);
+
+        return $this->changes($request, $id, ['version' => $v['version'], 'data' => $v['data'], 'details' => []]);
+    }
+
+    /**
+     * One save of Personal Data Center as one Personal Data Change: the changed employee fields and the rows of the lists that
+     * are added, changed or removed. Everything is checked now and again at Approve and Post; nothing of the employee changes
+     * until the request is posted. Only one request per employee waits at a time.
+     */
+    public function saveChanges(Request $request, string $id)
+    {
+        $v = $request->validate(['version' => ['required', 'integer', 'min:1'], 'data' => ['present', 'array', 'max:100'], 'details' => ['present', 'array', 'max:100'],
+            'details.*.op' => ['required', 'in:add,edit,remove'], 'details.*.section' => ['required_if:details.*.op,add', 'nullable', 'string', 'max:50'],
+            'details.*.detail' => ['required_unless:details.*.op,add', 'nullable', 'integer'], 'details.*.version' => ['required_unless:details.*.op,add', 'nullable', 'integer'],
+            'details.*.data' => ['present', 'array', 'max:100']]);
+
+        return $this->changes($request, $id, $v);
+    }
+
+    private function changes(Request $request, string $id, array $v)
+    {
         $this->mayEdit($request);
         $me = $this->user($request);
+        $pdc = app(\App\Services\Hris\PdcChange::class);
 
-        return $this->ok($this->atomic(function () use ($request, $id, $v, $me) {
+        return $this->ok($this->atomic(function () use ($request, $id, $v, $me, $pdc) {
             $row = $this->employee($request, (int) $id, true);
-            $fields = config('hris_employee.fields');
-            $old = array_intersect_key((array) $row, $fields);
-            $old['is_foreign_worker'] = $row->is_foreign_worker ? 'Yes' : 'No';
-            $old['tax_number'] = $row->tax_number_encrypted;
-            $data = $this->rules->check($fields, $v['data'], $old);
-            $save = array_map(fn ($x) => $x === '' ? null : $x, $data);
-            // Foreign Worker follows the nationality (the user, 10-12-2026); without a nationality the entered value stays
-            $save['is_foreign_worker'] = \App\Services\Hris\Nationality::isForeign($data['nationality_code'] ?? '', $data['is_foreign_worker'] === 'Yes');
-            // a payroll field (birth date, religion, nationality) waits while a month is processed and not posted (findings 11-12-2026)
-            foreach (\App\Services\Hris\PayrollMonthLock::EMPLOYEE_FIELDS as $k) {
-                if (array_key_exists($k, $save) && (string) ($k === 'is_foreign_worker' ? (int) $save[$k] : $save[$k]) !== (string) ($k === 'is_foreign_worker' ? (int) $row->is_foreign_worker : $row->{$k})) {
-                    app(\App\Services\Hris\PayrollMonthLock::class)->refuseEmployeeUndated((int) $row->id, 'save this change');
-                    break;
+            if ((int) $row->version !== (int) $v['version']) {
+                throw new HrisStop(409, 'CHANGED', 'Someone else changed this record. Reload it and try again.');
+            }
+            $items = [];
+            $errors = [];
+            if ($v['data']) {
+                try {
+                    $items = $pdc->employeeItems($row, $v['data']);
+                } catch (ValidationException $e) {
+                    $errors += $e->errors();
                 }
             }
-            unset($save['tax_number']);
-            if (array_key_exists('tax_number', $data)) {
-                $save += $this->lists->sealed('tax_number', 'employee:tax_number', $data['tax_number']);
+            foreach ($v['details'] as $i => $x) {
+                $d = $x['op'] === 'add' ? null : $this->detail($row->id, (int) $x['detail']);
+                if ($d && ((int) $d->version !== (int) $x['version'] || ! $d->is_active)) {
+                    throw new HrisStop(409, 'CHANGED', 'Someone else changed this record. Reload it and try again.');
+                }
+                $section = $d ? $d->section : $x['section'];
+                $this->section($section);
+                try {
+                    $items[] = $pdc->detailItem($row, $x['op'], $section, $d, $x['data']);
+                } catch (ValidationException $e) {
+                    foreach ($e->errors() as $k => $m) {
+                        $errors["details.$i.$k"] = $m;
+                    }
+                }
             }
-            $this->saveVersion('employees', $row->id, $v['version'], $save, $me);
-            $new = $this->employee($request, $row->id, true);
-            $this->log($me, 'Edit', $row->employee_no, $this->view($row), $this->view($new),
-                $row->tax_number_hash !== $new->tax_number_hash ? 'The tax number was changed' : null);
+            if ($errors) {
+                throw ValidationException::withMessages($errors);
+            }
+            $r = $pdc->request($row, $items, $me, 'Changed in Personal Data Center.', HrisTime::today());
+            $this->audit->add(['action' => 'Add', 'route' => \App\Services\Hris\PdcChange::MENU, 'record' => $r->number.' '.$row->employee_no,
+                'detail' => 'Personal Data Center: '.implode(', ', array_map(fn ($c) => $c['field'] === '__employee' ? $c['column'] : $c['section'].' '.$c['op'], $items))], $me);
 
-            return $this->view($new);
-        }));
+            return ['pending' => true, 'id' => $r->id, 'number' => $r->number, 'message' => "Saved as Personal Data Change {$r->number}, waiting for approval."];
+        }), 201);
     }
 
     /**
@@ -248,59 +285,23 @@ class EmployeeController extends HrisController
         return $this->ok(['problem' => $problem]);
     }
 
+    /** A new row of a list, as a Personal Data Change (the user, 11-12-2026). */
     public function addDetail(Request $request, string $id)
     {
         $v = $request->validate(['section' => ['required', 'string', 'max:50'], 'data' => ['required', 'array', 'max:100']]);
-        $this->mayEdit($request);
-        $s = $this->section($v['section']);
-        $me = $this->user($request);
+        $row = $this->employee($request, (int) $id);
 
-        return $this->ok($this->atomic(function () use ($request, $id, $v, $s, $me) {
-            // the lock on the employee keeps the numbering and the "only one" rule correct
-            $row = $this->employee($request, (int) $id, true);
-            $data = $this->rules->check($s['fields'], $v['data']);
-            $cols = $this->lists->columns($row->id, null, $v['section'], $data);
-            $last = $this->db()->table('employee_details')->where('employee_id', $row->id)->where('section', $v['section'])->lockForUpdate()->max('sequence');
-            $new = $this->db()->table('employee_details')->insertGetId($cols + ['employee_id' => $row->id, 'section' => $v['section'],
-                'sequence' => (int) $last + 1, 'is_active' => true, 'created_at' => HrisTime::now(), 'created_by' => $me->id]);
-            $view = $this->detailView($this->detail($row->id, $new));
-            $this->log($me, 'Add', $row->employee_no, null, $view, $v['section']);
-
-            return $view;
-        }), 201);
+        return $this->changes($request, $id, ['version' => $row->version, 'data' => [], 'details' => [['op' => 'add', 'section' => $v['section'], 'data' => $v['data']]]]);
     }
 
-    /** With is_active = false the row is removed from the screens; it stays in the database. */
+    /** A changed row of a list, or with is_active = false a removed row, as a Personal Data Change (the user, 11-12-2026). */
     public function updateDetail(Request $request, string $id, string $detail)
     {
         $v = $request->validate(['version' => ['required', 'integer', 'min:1'], 'is_active' => ['required', 'boolean'], 'data' => ['present', 'array', 'max:100']]);
-        $this->mayEdit($request);
-        $me = $this->user($request);
+        $row = $this->employee($request, (int) $id);
 
-        return $this->ok($this->atomic(function () use ($request, $id, $detail, $v, $me) {
-            $row = $this->employee($request, (int) $id, true);
-            $d = $this->detail($row->id, (int) $detail);
-            $s = $this->section($d->section);
-            $active = (bool) $v['is_active'];
-            if ($active) {
-                $old = json_decode($d->data ?? '{}', true);
-                $known = isset($s['number']) ? [$s['number'] => $d->number_encrypted] + $old : $old;
-                $number = isset($s['number']) ? array_intersect_key((array) $d, array_flip(['number_encrypted', 'number_hash', 'number_last4'])) : null;
-                $save = $this->lists->columns($row->id, $d->id, $d->section, $this->rules->check($s['fields'], $v['data'], $known), $old, $number) + ['is_active' => true];
-            } else {
-                // a row that is removed does not have to follow the rules of today
-                if ($v['data']) {
-                    throw new HrisStop(422, 'DATA', 'Do not change the data of a row that you remove.');
-                }
-                $save = ['is_active' => false];
-            }
-            $this->saveVersion('employee_details', $d->id, $v['version'], $save, $me);
-            $new = $this->detail($row->id, $d->id);
-            $this->log($me, $active ? 'Edit' : 'Delete', $row->employee_no, $this->detailView($d), $this->detailView($new),
-                $d->section.($d->number_hash !== $new->number_hash ? ': the number was changed' : ''));
-
-            return $this->detailView($new);
-        }));
+        return $this->changes($request, $id, ['version' => $row->version, 'data' => [],
+            'details' => [['op' => $v['is_active'] ? 'edit' : 'remove', 'detail' => (int) $detail, 'version' => $v['version'], 'data' => $v['data']]]]);
     }
 
     /** Shows the tax number, or the number of a card. It is written in the audit. */

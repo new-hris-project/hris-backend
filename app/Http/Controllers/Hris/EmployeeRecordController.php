@@ -8,6 +8,7 @@ use App\Services\Hris\EmployeeDetails;
 use App\Services\Hris\EmployeeScope;
 use App\Services\Hris\FieldRules;
 use App\Services\Hris\HrisTime;
+use App\Services\Hris\PdcChange;
 use App\Services\Hris\SchemaService;
 use App\Services\Hris\SensitiveData;
 use App\Services\Hris\SessionService;
@@ -22,6 +23,9 @@ use Illuminate\Validation\ValidationException;
 class EmployeeRecordController extends HrisController
 {
     private const BANK = 'BANK';
+
+    /** the user who posts a Personal Data Change */
+    private ?object $actor = null;
 
     private const READ_ONLY = ['SALARY_TEMPLATE' => '/current_salary', 'LOCATION' => '/personal_data_center'];
 
@@ -131,58 +135,33 @@ class EmployeeRecordController extends HrisController
         return $this->ok($out);
     }
 
+    /** A new record, as a Personal Data Change (the user, 11-12-2026): it is added when the request is approved and posted. */
     public function store(Request $request, string $id, string $kind)
     {
         $v = $request->validate(['data' => ['required', 'array', 'max:20']]);
         $this->may($request, $kind, 'Add');
-        $me = $this->user($request);
 
-        return $this->ok($this->atomic(function () use ($request, $id, $kind, $v, $me) {
-            $e = $this->employee($request, (int) $id, true);
-            $cols = $this->columns($e, $kind, $v['data'], null);
-            // a processed or posted payroll keeps the data it used (findings 11-12-2026)
-            app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, null, $cols, 'add this record');
-            $new = $this->db()->table($this->table($kind))->insertGetId($cols + ['employee_id' => $e->id, 'is_active' => true, 'created_at' => HrisTime::now(), 'created_by' => $me->id]
-                + ($kind === self::BANK ? [] : ['type' => $kind]));
-            $view = $this->view($kind, $this->records($e->id, $kind)->where('id', $new)->first());
-            $this->log($me, 'Add', $kind, $e->employee_no, null, $view);
-
-            return $view;
-        }), 201);
+        return $this->asRequest($request, $id, $kind, 'add', null, null, $v['data']);
     }
 
-    /** With is_active = false the record does not count any more; it stays in the database. */
+    /** A changed record, or with is_active = false a removed one, as a Personal Data Change (the user, 11-12-2026). */
     public function update(Request $request, string $id, string $kind, string $record)
     {
         $v = $request->validate(['version' => ['required', 'integer', 'min:1'], 'is_active' => ['required', 'boolean'], 'data' => ['present', 'array', 'max:20']]);
         $this->may($request, $kind, 'Edit');
-        $me = $this->user($request);
+        if (! $v['is_active'] && $v['data']) {
+            throw new HrisStop(422, 'DATA', 'Do not change the data of a record that you remove.');
+        }
 
-        return $this->ok($this->atomic(function () use ($request, $id, $kind, $record, $v, $me) {
-            $e = $this->employee($request, (int) $id, true);
-            $old = $this->record($e->id, $kind, (int) $record);
-            if (! $v['is_active'] && $v['data']) {
-                throw new HrisStop(422, 'DATA', 'Do not change the data of a record that you remove.');
-            }
-            $save = $v['is_active'] ? $this->columns($e, $kind, $v['data'], $old) + ['is_active' => true] : ['is_active' => false];
-            app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, (array) $old, $save, $v['is_active'] ? 'change this record' : 'remove this record');
-            $this->saveVersion($this->table($kind), $old->id, $v['version'], $save, $me);
-            $new = $this->record($e->id, $kind, $old->id);
-            $before = $this->view($kind, $old);
-            $after = $this->view($kind, $new);
-            $secret = $this->secret($kind).'_hash';
-            $this->log($me, $v['is_active'] ? 'Edit' : 'Delete', $kind, $e->employee_no, $before, $after,
-                property_exists($old, $secret) && $old->{$secret} !== $new->{$secret} ? 'The number was changed' : null);
-
-            return $after;
-        }));
+        return $this->asRequest($request, $id, $kind, $v['is_active'] ? 'edit' : 'remove', (int) $record, $v['version'], $v['data']);
     }
 
     /**
-     * Deletes a bank account that was entered by mistake (UAT 11-12-2026: Delete in Employee Bank Account). The row is marked
-     * deleted and inactive (the application account may not remove rows of this table) and no list shows it any more. The
-     * payments keep their own copy of the account, so a paid salary does not change; a transfer that is prepared and not paid
-     * yet with this account stops the delete. Only bank accounts: the other records stay in the history (Remove).
+     * Deletes a bank account that was entered by mistake (UAT 11-12-2026: Delete in Employee Bank Account), as a Personal Data
+     * Change. At posting the row is marked deleted and inactive (the application account may not remove rows of this table)
+     * and no list shows it any more. The payments keep their own copy of the account, so a paid salary does not change; a
+     * transfer that is prepared and not paid yet with this account stops the delete. Only bank accounts: the other records
+     * stay in the history (Remove).
      */
     public function destroy(Request $request, string $id, string $kind, string $record)
     {
@@ -191,23 +170,136 @@ class EmployeeRecordController extends HrisController
             throw new HrisStop(409, 'READ_ONLY', 'Only a bank account can be deleted. Remove the record instead: it stays in the history.');
         }
         $this->may($request, $kind, 'Delete');
+
+        return $this->asRequest($request, $id, $kind, 'delete', (int) $record, $v['version'], []);
+    }
+
+    private function asRequest(Request $request, string $id, string $kind, string $op, ?int $record, ?int $version, array $data)
+    {
         $me = $this->user($request);
 
-        return $this->ok($this->atomic(function () use ($request, $id, $kind, $record, $v, $me) {
+        return $this->ok($this->atomic(function () use ($request, $id, $kind, $op, $record, $version, $data, $me) {
             $e = $this->employee($request, (int) $id, true);
-            $old = $this->record($e->id, $kind, (int) $record);
-            $prepared = $old->account_hash !== null && $this->db()->table('payroll_payments as p')->join('payroll_results as r', 'r.id', '=', 'p.result_id')
-                ->where('r.employee_id', $e->id)->where('p.status', 'Prepared')->where('p.account_hash', $old->account_hash)->exists();
-            if ($prepared) {
-                throw new HrisStop(409, 'IN_USE', 'A prepared transfer uses this account. Confirm or cancel that transfer first, or make the account inactive.');
-            }
-            app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, (array) $old, ['is_active' => false], 'delete this record');
-            $before = $this->view($kind, $old);
-            $this->saveVersion($this->table($kind), $old->id, $v['version'], ['is_active' => false, 'deleted_at' => HrisTime::now(), 'deleted_by' => $me->id], $me);
-            $this->log($me, 'Delete', $kind, $e->employee_no, $before, null, 'Deleted');
+            $r = app(PdcChange::class)->request($e, [$this->pdcItem($e, $kind, $op, $record, $version, $data)], $me, 'Changed in '.$this->menuName($kind).'.', HrisTime::today());
 
-            return ['deleted' => true];
-        }));
+            return ['pending' => true, 'id' => $r->id, 'number' => $r->number, 'message' => "Saved as Personal Data Change {$r->number}, waiting for approval."];
+        }), 201);
+    }
+
+    /**
+     * A change of a record as an item of a Personal Data Change: checked as the form (rules, overlap, payroll lock) and
+     * nothing written. Also the check again at Approve and Post.
+     */
+    public function pdcItem(object $e, string $kind, string $op, ?int $record, ?int $version, array $data): array
+    {
+        $this->fieldsOf($kind) ?? throw new HrisStop(404, 'NOT_FOUND', 'This kind of record is not known.');
+        $old = $record ? $this->record($e->id, $kind, $record) : null;
+        if ($old && ($version !== null && (int) $old->version !== $version || ! $old->is_active)) {
+            throw new HrisStop(409, 'CHANGED', 'Someone else changed this record. Reload it and try again.');
+        }
+        $close = null;
+        if ($op === 'add' || $op === 'edit') {
+            $cols = $this->columns($e, $kind, $data, $old, $close, false);
+            app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, $old ? (array) $old : null, $cols, $op === 'add' ? 'add this record' : 'change this record');
+        } else {
+            app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, (array) $old, ['is_active' => false], $op.' this record');
+            if ($op === 'delete') {
+                $this->notPrepared($e, $old);
+            }
+        }
+
+        return ['field' => '__row', 'source' => 'record', 'kind' => $kind, 'op' => $op, 'row_id' => $record, 'version' => $old?->version, 'data' => $data,
+            'menu' => $this->menuName($kind), 'label' => $this->menuName($kind).' ('.['add' => 'new', 'edit' => 'change', 'remove' => 'removed', 'delete' => 'deleted'][$op].')',
+            'from' => $old ? $this->summary($kind, (array) $old) : '', 'to' => in_array($op, ['add', 'edit'], true) ? $this->summary($kind, $cols ?? []) : ''];
+    }
+
+    /** Posts or takes back one item. Data that was changed in another way since is not overwritten. */
+    public function pdcApply(object $e, array $c, bool $post, object $me): array
+    {
+        $this->actor = $me;
+        $kind = $c['kind'];
+        $table = $this->table($kind);
+        $now = HrisTime::now();
+        $lock = app(\App\Services\Hris\PayrollMonthLock::class);
+        if ($post) {
+            $close = null;
+            if ($c['op'] === 'add') {
+                $cols = $this->columns($e, $kind, $c['data'], null, $close, true);
+                $lock->refuseRecord((int) $e->id, null, $cols, 'add this record');
+                $id = $this->db()->table($table)->insertGetId($cols + ['employee_id' => $e->id, 'is_active' => true, 'created_at' => $now, 'created_by' => $me->id] + ($kind === self::BANK ? [] : ['type' => $kind]));
+
+                return $c + ['posted' => ['id' => $id, 'version' => 1, 'close' => $close]];
+            }
+            $old = $this->record($e->id, $kind, (int) $c['row_id']);
+            if ((int) $old->version !== (int) $c['version'] || ! $old->is_active) {
+                throw new HrisStop(409, 'CHANGED', 'This '.$this->menuName($kind).' record was changed in another way. Make a new request.');
+            }
+            $save = match ($c['op']) {
+                'edit' => $this->columns($e, $kind, $c['data'], $old, $close, true) + ['is_active' => true],
+                'remove' => ['is_active' => false],
+                'delete' => ['is_active' => false, 'deleted_at' => $now, 'deleted_by' => $me->id],
+            };
+            if ($c['op'] === 'delete') {
+                $this->notPrepared($e, $old);
+            }
+            $lock->refuseRecord((int) $e->id, (array) $old, $c['op'] === 'edit' ? $save : ['is_active' => false], $c['op'].' this record');
+            $before = array_intersect_key((array) $old, $save);
+            $this->db()->table($table)->where('id', $old->id)->update($save + ['version' => $old->version + 1, 'updated_at' => $now, 'updated_by' => $me->id]);
+
+            return $c + ['posted' => ['id' => $old->id, 'version' => $old->version + 1, 'before' => $before]];
+        }
+        $p = $c['posted'] ?? throw new HrisStop(409, 'CHANGED', 'This request cannot be unposted.');
+        $row = $this->db()->table($table)->where('employee_id', $e->id)->where('id', $p['id'])->lockForUpdate()->first();
+        if (! $row || (int) $row->version !== (int) $p['version']) {
+            throw new HrisStop(409, 'CHANGED', 'This '.$this->menuName($kind).' record was changed in another way after posting. It cannot be unposted.');
+        }
+        $back = $c['op'] === 'add' ? ['is_active' => false] : $p['before'];
+        $lock->refuseRecord((int) $e->id, (array) $row, $c['op'] === 'add' ? ['is_active' => false] : $back + (array) $row, 'unpost this record');
+        $this->db()->table($table)->where('id', $row->id)->update($back + ['version' => $row->version + 1, 'updated_at' => $now, 'updated_by' => $me->id]);
+        // the record that the new one had ended runs again as before
+        if (! empty($p['close'])) {
+            $n = $this->db()->table($table)->where('id', $p['close']['id'])->where('version', $p['close']['version'] + 1)
+                ->update(['effective_to' => $p['close']['was'], 'version' => $p['close']['version'] + 2, 'updated_at' => $now, 'updated_by' => $me->id]);
+            if ($n !== 1) {
+                throw new HrisStop(409, 'CHANGED', 'The record before this one was changed after posting. It cannot be unposted.');
+            }
+        }
+        unset($c['posted']);
+
+        return $c;
+    }
+
+    private function notPrepared(object $e, object $old): void
+    {
+        $prepared = ($old->account_hash ?? null) !== null && $this->db()->table('payroll_payments as p')->join('payroll_results as r', 'r.id', '=', 'p.result_id')
+            ->where('r.employee_id', $e->id)->where('p.status', 'Prepared')->where('p.account_hash', $old->account_hash)->exists();
+        if ($prepared) {
+            throw new HrisStop(409, 'IN_USE', 'A prepared transfer uses this account. Confirm or cancel that transfer first, or make the account inactive.');
+        }
+    }
+
+    private function menuName(string $kind): string
+    {
+        return ['BANK' => 'Employee Bank Account', 'PTKP' => 'Employee PTKP', 'KPP' => 'Employee KPP', 'PPH_TEMPLATE' => 'Employee PPh 21 Template',
+            'BPJS_HEALTH' => 'BPJS Kesehatan Membership', 'BPJS_EMPLOYMENT' => 'BPJS Ketenagakerjaan Membership'][$kind] ?? $kind;
+    }
+
+    /** A short text of a record, the number masked. */
+    private function summary(string $kind, array $r): string
+    {
+        $secret = $this->secret($kind);
+        $out = [];
+        foreach (array_keys($this->fieldsOf($kind) + config('hris_new_employee.period')) as $k) {
+            if ($k === $secret) {
+                if (($r[$secret.'_encrypted'] ?? null) !== null) {
+                    $out[] = SensitiveData::mask($r[$secret.'_last4'] ?? null, true);
+                }
+            } elseif (($r[$k] ?? null) !== null && $r[$k] !== '') {
+                $out[] = $k === 'is_member' ? ($r[$k] ? 'Member' : 'Not a member') : (string) $r[$k];
+            }
+        }
+
+        return mb_substr(implode(' · ', $out), 0, 300);
     }
 
     /** Shows an account or member number. It is written in the audit. */
@@ -240,7 +332,8 @@ class EmployeeRecordController extends HrisController
         $this->allow($request, $menu, $this->schema->menus($menu)[$button === null ? 'open' : 'edit'], $button);
     }
 
-    private function columns(object $e, string $kind, array $in, ?object $old): array
+    /** @param  ?array  $close  the record that a new one ends: written only with $write (at posting) */
+    private function columns(object $e, string $kind, array $in, ?object $old, ?array &$close = null, bool $write = true): array
     {
         $fields = $this->fieldsOf($kind) + config('hris_new_employee.period');
         $secret = $this->secret($kind);
@@ -285,13 +378,17 @@ class EmployeeRecordController extends HrisController
                     $data['effective_to'] = $prev->effective_to;
                     $end = $prev->effective_to;
                 }
-                $this->db()->table($this->table($kind))->where('id', $prev->id)->update(['effective_to' => $close, 'version' => $prev->version + 1,
-                    'updated_at' => HrisTime::now(), 'updated_by' => $this->user(request())->id]);
-                $this->log($this->user(request()), 'Edit', $kind, $e->employee_no, ['id' => $prev->id, 'effective_to' => $prev->effective_to], ['id' => $prev->id, 'effective_to' => $close],
-                    'Ended by the new record from '.$data['effective_from']);
+                $ends = $close;
+                $close = ['id' => $prev->id, 'version' => $prev->version, 'was' => $prev->effective_to];
+                if ($write) {
+                    $this->db()->table($this->table($kind))->where('id', $prev->id)->update(['effective_to' => $ends, 'version' => $prev->version + 1,
+                        'updated_at' => HrisTime::now(), 'updated_by' => ($this->actor ?? $this->user(request()))->id]);
+                    $this->log(($this->actor ?? $this->user(request())), 'Edit', $kind, $e->employee_no, ['id' => $prev->id, 'effective_to' => $prev->effective_to], ['id' => $prev->id, 'effective_to' => $ends],
+                        'Ended by the new record from '.$data['effective_from']);
+                }
             }
         }
-        $overlap = $this->records($e->id, $kind)->where('is_active', true)->when($old, fn ($q) => $q->where('id', '<>', $old->id))->where('effective_from', '<=', $end)
+        $overlap = $this->records($e->id, $kind)->where('is_active', true)->when($old, fn ($q) => $q->where('id', '<>', $old->id))->when($close, fn ($q) => $q->where('id', '<>', $close['id']))->where('effective_from', '<=', $end)
             ->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $data['effective_from']))->lockForUpdate()->value('effective_from');
         if ($overlap !== null) {
             $errors['effective_from'] = "This period overlaps the record from $overlap. Fill the end date of that record first.";
