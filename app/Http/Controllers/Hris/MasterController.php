@@ -6,6 +6,7 @@ use App\Services\Hris\AccessService;
 use App\Services\Hris\AuditService;
 use App\Services\Hris\FieldRules;
 use App\Services\Hris\HrisTime;
+use App\Services\Hris\Payroll\Q;
 use App\Services\Hris\RecruitmentSetup;
 use App\Services\Hris\SalaryVault;
 use App\Services\Hris\SchemaService;
@@ -123,6 +124,7 @@ class MasterController extends HrisController
             $this->inScope($me, $c, $data);
             $key = $this->key($c, $data);
             $cols = $this->columns($name, $c, $data, $key);
+            $this->noOverlap($name, $data, 0, $v['status'] ?? 'Active');
             $id = $this->db()->table('master_records')->insertGetId($cols + [
                 'collection' => $name, 'record_key' => $key, 'status' => $v['status'] ?? 'Active',
                 'data' => $this->sealed($name, $key, $this->seal($name, $c, $data, [])), 'created_at' => HrisTime::now(), 'created_by' => $me->id,
@@ -151,6 +153,10 @@ class MasterController extends HrisController
                     throw ValidationException::withMessages([$k => ['The key of a record does not change. Make this record inactive and add a new one.']]);
                 }
             }
+            if ($name === '/bpjs_tk') {
+                $this->ratesKept($data, $old);
+            }
+            $this->noOverlap($name, $data + $old, (int) $row->id, $v['status']);
             $cols = $this->columns($name, $c, $data, $row->record_key, $old);
             // fields that only the import knows stay as they are
             $this->saveVersion('master_records', $row->id, $v['version'],
@@ -216,6 +222,89 @@ class MasterController extends HrisController
 
             return ['value' => $value];
         }));
+    }
+
+    /** The rates of BPJS TK in force from a later start date (the user, 11-12-2026): the rates saved before stay in the history. */
+    public function newRates(Request $request, string $id)
+    {
+        $pct = ['required', 'numeric', 'min:0', 'max:100'];
+        $v = $request->validate(['version' => ['required', 'integer', 'min:1'], 'start_date' => ['required', 'date_format:Y-m-d'],
+            'jkk' => $pct, 'jk' => $pct, 'jpk' => $pct, 'jht_p' => $pct, 'jht_tk' => $pct, 'jp_p' => $pct, 'jp_tk' => $pct]);
+        $me = $this->user($request);
+        [$name, $c] = $this->openOne($request, (int) $id, 'Edit');
+        if ($name !== '/bpjs_tk') {
+            throw new HrisStop(404, 'NOT_FOUND', 'This record has no rates.');
+        }
+
+        return $this->ok($this->atomic(function () use ($v, $id, $name, $c, $me) {
+            $row = $this->row((int) $id);
+            $old = $this->opened($row);
+            if ($row->status !== 'Active') {
+                throw new HrisStop(409, 'STATUS', 'Only an active setting gets new rates.');
+            }
+            $start = $v['start_date'];
+            if ($start <= (string) ($old['start_date'] ?? '')) {
+                throw ValidationException::withMessages(['start_date' => ['Choose a date after '.($old['start_date'] ?? '').', the start of the rates now.']]);
+            }
+            $posted = $this->db()->table('payroll_runs')->where('status', 'Posted')->where('period', '>=', substr($start, 0, 7))->orderBy('period')->limit(3)->pluck('period')->all();
+            if ($posted) {
+                throw new HrisStop(409, 'PAID', 'Payroll '.implode(', ', $posted).' is already posted. Choose a start after it, or unpost that payroll first.');
+            }
+            $hist = json_decode((string) ($old['rate_hist'] ?? ''), true);
+            $hist = is_array($hist) ? $hist : [];
+            $was = ['start_date' => (string) ($old['start_date'] ?? ''), 'end_date' => date('Y-m-d', strtotime($start.' -1 day'))];
+            foreach (self::RATES as $k) {
+                $was[$k] = (string) ($old[$k] ?? '0');
+            }
+            $hist[] = $was;
+            $data = ['start_date' => $start, 'effective_date' => $start, 'rate_hist' => json_encode($hist, JSON_UNESCAPED_SLASHES)];
+            foreach (self::RATES as $k) {
+                $data[$k] = trim((string) $v[$k]);
+            }
+            $cols = $this->columns($name, $c, $data, $row->record_key, $old);
+            $this->saveVersion('master_records', $row->id, $v['version'], $cols + ['data' => $this->sealed($name, $row->record_key, array_merge($old, $data))], $me);
+            $new = $this->view($this->row($row->id), $c);
+            $this->audit->add(['action' => 'New Rates', 'route' => $name, 'record' => $row->record_key, 'before' => $this->view($row, $c), 'after' => $new], $me);
+
+            return $new;
+        }));
+    }
+
+    private const RATES = ['jkk', 'jk', 'jpk', 'jht_p', 'jht_tk', 'jp_p', 'jp_tk'];
+
+    /** Saved rates are not edited (the user, 11-12-2026): new rates get their own start date, so the months paid keep theirs. */
+    private function ratesKept(array $data, array $old): void
+    {
+        $errors = [];
+        foreach ([...self::RATES, 'start_date', 'effective_date', 'rate_hist'] as $k) {
+            if (! array_key_exists($k, $data)) {
+                continue;
+            }
+            $a = (string) ($data[$k] ?? '');
+            $b = (string) ($old[$k] ?? '');
+            $same = in_array($k, self::RATES, true) && is_numeric($a) && is_numeric($b) ? Q::cmp(Q::n($a), Q::n($b)) === 0 : $a === $b;
+            if (! $same) {
+                $errors[$k][] = 'Saved rates cannot be changed. Use New Rates with a later start date.';
+            }
+        }
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+    }
+
+    /** Two active JP Wage Caps never cover the same month. */
+    private function noOverlap(string $name, array $data, int $id, string $status): void
+    {
+        if ($name !== '/jp_wage_cap' || $status !== 'Active') {
+            return;
+        }
+        $from = (string) ($data['start_date'] ?? '');
+        $to = (string) ($data['end_date'] ?? '') ?: '9999-12-31';
+        $hit = $this->db()->table('master_records')->where('collection', $name)->where('status', 'Active')->where('id', '<>', $id)
+            ->where('effective_from', '<=', $to)->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $from))->value('record_key');
+        if ($hit !== null) {
+            throw ValidationException::withMessages(['start_date' => ['This period overlaps the JP Wage Cap from '.$hit.'.']]);
+        }
     }
 
     private function known(string $name): array

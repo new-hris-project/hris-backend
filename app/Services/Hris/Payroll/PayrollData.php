@@ -66,7 +66,7 @@ class PayrollData
             $this->employees[$e->id] = [
                 'id' => (int) $e->id, 'no' => $e->employee_no, // a posted termination not in force yet still ends the pay at the resign date (prorate), the user 05-12-2026
                 'active' => $e->employment_status === 'Active' && ($e->resign_date === null || $e->resign_date < $e->join_date), 'join' => $e->join_date, 'start' => $e->start_date, 'resign' => $e->resign_date, 'birth' => $e->birth_date,
-                'foreign' => \App\Services\Hris\Nationality::isForeign($e->nationality_code, (bool) $e->is_foreign_worker), // follows the nationality (10-12-2026) 'poh' => (string) $e->point_of_hire_code, 'religion' => (string) $e->religion_code, 'nationality' => (string) $e->nationality_code,
+                'foreign' => \App\Services\Hris\Nationality::isForeign($e->nationality_code, (bool) $e->is_foreign_worker), 'poh' => (string) $e->point_of_hire_code, 'religion' => (string) $e->religion_code, 'nationality' => (string) $e->nationality_code,  // foreign follows the nationality (10-12-2026)
                 'company' => $e->company_code, 'location' => $e->physical_location_code, 'payroll_location' => $e->payroll_location_code, 'department' => $e->department_code,
                 'title' => $e->job_title_code, 'level' => $e->job_level_code, 'type' => $e->employee_type_code, 'cost_center' => $e->cost_center_code,
                 'opening' => Q::n($this->vault->open(SalaryVault::purpose('employees.base_salary', $e->id), $e->base_salary_encrypted)),
@@ -529,6 +529,44 @@ class PayrollData
         return ($code === null ? $this->taxPolicy['def'] : ($this->master('/pph_template', $code)['metode'] ?? $code)) === 'PPh Borne by Company';
     }
 
+    /** The JP Wage Cap of a month from the tab JP Wage Cap (the user, 11-12-2026); null = none there, the cap of the setting is used. */
+    public function jpWageCap(string $p): ?BigRational
+    {
+        $best = null;
+        foreach ($this->masters['/jp_wage_cap'] ?? [] as $r) {
+            $from = (string) ($r['start_date'] ?? '');
+            $to = (string) ($r['end_date'] ?? '');
+            if ($from !== '' && $from <= Rules::last($p) && ($to === '' || $to >= Rules::first($p)) && ($best === null || $from > $best['start_date'])) {
+                $best = $r;
+            }
+        }
+
+        return $best === null ? null : Q::n($best['amount'] ?? 0);
+    }
+
+    /** The BPJS TK rates in force in a month: rates saved before a later start date stay in rate_hist (the user, 11-12-2026). */
+    public static function ratesAt(array $t, string $p): array
+    {
+        $hist = json_decode((string) ($t['rate_hist'] ?? ''), true);
+        if (! is_array($hist) || $hist === [] || (string) ($t['start_date'] ?? '') <= Rules::last($p)) {
+            return $t;
+        }
+        $best = null;
+        foreach ($hist as $h) {
+            if (is_array($h) && (string) ($h['start_date'] ?? '') <= Rules::last($p) && ($best === null || $h['start_date'] > $best['start_date'])) {
+                $best = $h;
+            }
+        }
+        // a month before the first rates: the oldest rates, as before there was a history
+        foreach ($best === null ? $hist : [] as $h) {
+            if (is_array($h) && ($best === null || (string) ($h['start_date'] ?? '') < $best['start_date'])) {
+                $best = $h;
+            }
+        }
+
+        return $best === null ? $t : array_intersect_key($best, array_flip(['jkk', 'jk', 'jpk', 'jht_p', 'jht_tk', 'jp_p', 'jp_tk'])) + $t;
+    }
+
     /** @return array{template:array, member:bool} */
     public function employment(int $id, string $p): array
     {
@@ -701,7 +739,7 @@ class PayrollData
     private function masters(): void
     {
         $names = ['/komponen_gaji', '/bpjs_tk', '/bpjs_kesehatan', '/pph_ter', '/pph_pajak', '/ptkp', '/biaya_jabatan', '/pph_pesangon', '/pph_template', '/kriteria_gaji', '/lokasi', '/umr', '/perusahaan',
-            '/group_bisnis', '/tingkat_peringatan', '/trn_hari_libur', '/template_gaji', '/bpc_rate', '/__terminasi', '/kota', '/provinsi', '/pinjaman_komponen_gaji', '/tipe_pinjaman'];
+            '/group_bisnis', '/tingkat_peringatan', '/trn_hari_libur', '/template_gaji', '/bpc_rate', '/__terminasi', '/kota', '/provinsi', '/pinjaman_komponen_gaji', '/tipe_pinjaman', '/jp_wage_cap'];
         $this->masters = array_fill_keys($names, []);
         // codes of old records are still needed, but their rates are not used
         $any = ['/komponen_gaji', '/lokasi', '/perusahaan', '/group_bisnis', '/tingkat_peringatan', '/pph_template', '/template_gaji', '/__terminasi', '/kota', '/provinsi', '/pph_ter', '/pph_pesangon',
@@ -882,6 +920,9 @@ class PayrollData
         $r = $this->assignment($id, $type, Rules::last($p));
         $templates = $this->masters[$collection];
         $template = $templates[$r['code'] ?? ''] ?? array_values($templates)[0] ?? null;
+        if ($template !== null && $collection === '/bpjs_tk') {
+            $template = self::ratesAt($template, $p);
+        }
         // no membership row: not a member, nothing is charged (as the old HRIS; the user, 08-12-2026). A new employee always gets the rows.
         $member = $r && $r['member'] && $r['from'] <= Rules::last($p) && (! $r['to'] || $r['to'] >= Rules::first($p));
 

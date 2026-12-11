@@ -530,7 +530,7 @@ class Engine
             $wage = ($k['tipe_bpjs'] ?? '') === 'by UMR' ? $this->data->minimumWage($e['payroll_location'], $p) : Q::n(0);
             $kb = ($k['tipe_bpjs'] ?? '') === 'by UMR' ? (Q::zero($wage) ? $full : $wage) : Q::min($max, $full);
         }
-        $cap = self::jpCap($t, $p);
+        $cap = $this->data->jpWageCap($p) ?? self::jpCap($t, $p);
         // the pension contribution stops after the month of the pension age
         $old = $e['birth'] && Rules::months($e['birth'], $p) > ((int) ($t['maks_umur_jp'] ?? 0) ?: 59) * 12;
         // the pension program is only for Indonesian citizens: a foreign worker (TKA) or another nationality pays no JP (the user, 04-12-2026),

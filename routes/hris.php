@@ -108,6 +108,7 @@ Route::middleware('hris.session')->group(function () {
         Route::post('masters', [MasterController::class, 'store']);
         Route::put('masters/{id}', [MasterController::class, 'update'])->whereNumber('id');
         Route::post('masters/{id}/delete', [MasterController::class, 'destroy'])->whereNumber('id');
+        Route::post('masters/{id}/rates', [MasterController::class, 'newRates'])->whereNumber('id');
         Route::post('masters/{id}/reveal', [MasterController::class, 'reveal'])->whereNumber('id');
 
         // menu, button and data scope are checked in EmployeeController

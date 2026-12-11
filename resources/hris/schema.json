@@ -1852,14 +1852,24 @@
      "required": false
     },
     "formula": {
-     "type": "text",
-     "required": false
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Salary Template",
+      "Job Level",
+      "Highest UMP vs Salary",
+      "Minimum Wage (UMK)"
+     ]
     },
     "level_base": {
      "type": "area",
      "required": false
     },
     "jp_cap_hist": {
+     "type": "area",
+     "required": false
+    },
+    "rate_hist": {
      "type": "area",
      "required": false
     }
@@ -1869,6 +1879,41 @@
    "parent": null,
    "from": "start_date",
    "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/jp_wage_cap": {
+   "title": "JP Wage Cap",
+   "menus": {
+    "open": [
+     "/bpjs_tk"
+    ],
+    "edit": [
+     "/bpjs_tk"
+    ]
+   },
+   "key": [
+    "start_date"
+   ],
+   "fields": {
+    "start_date": {
+     "type": "date",
+     "required": true
+    },
+    "end_date": {
+     "type": "date",
+     "required": false
+    },
+    "amount": {
+     "type": "money",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": "start_date",
+   "to": "end_date",
    "company": false,
    "lookup": false
   },
