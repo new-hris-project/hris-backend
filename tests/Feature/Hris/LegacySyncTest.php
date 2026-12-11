@@ -126,4 +126,50 @@ class LegacySyncTest extends HrisTestCase
             $db->statement("DROP DATABASE IF EXISTS $tr");
         }
     }
+
+    public function test_superiors_and_the_position_of_each_employee_are_written_for_ess(): void
+    {
+        $db = DB::connection('hris');
+        $db->statement('ALTER TABLE '.self::M.'.mst_biodata ADD nik_superior_01 varchar(10) NULL, ADD nik_superior_02 varchar(10) NULL');
+        $db->statement('CREATE TABLE '.self::T.'.trn_riwayat_posisi (id bigint PRIMARY KEY, nik varchar(10) NOT NULL, id_posisi bigint NOT NULL, tanggal_awal date NOT NULL, tanggal_akhir date, tanggal_akhir_kontrak date)');
+        $db->statement('CREATE TABLE '.self::T.'.trn_struktur_organisasi (id bigint PRIMARY KEY, id_so_detail bigint NOT NULL, nik varchar(10) NOT NULL, start_date date NOT NULL, end_date date)');
+        $slot = fn (string $dept, string $loc, string $job, string $status = 'Active') => $db->table('master_records')->insertGetId(['collection' => '/trn_posisi', 'record_key' => "$dept|$loc|$job|$status",
+            'name' => $job, 'status' => $status, 'data' => json_encode(['kode_department' => $dept, 'kode_lokasi' => $loc, 'kode_posisi' => $job, 'id_trn_department' => 7]), 'created_at' => HrisTime::now()]);
+        $slot('D1', 'OF1', 'J1', 'Inactive');           // an inactive slot is never chosen, though it comes first
+        $atOffice = $slot('D1', 'OF1', 'J1');          // J1 in D1 at OF1, where E1 and E2 work (the slot at L9 of setUp is another one)
+        $held = $slot('D9', 'L1', 'J5');                // the slot B2 holds in the structure, though B2 has another job title
+        foreach (['B1' => 'J0', 'B2' => 'J0'] as $no => $job) {
+            $db->table('employees')->insert(['employee_no' => $no, 'full_name' => 'Boss '.$no, 'employment_status' => 'Active', 'company_code' => 'O01', 'department_code' => 'D1',
+                'job_title_code' => $job, 'job_level_code' => 'C2', 'employee_type_code' => 'PMN', 'physical_location_code' => 'OF1', 'payroll_location_code' => 'OF1',
+                'join_date' => '2019-01-01', 'birth_date' => '1980-01-01', 'religion_code' => 'R1', 'created_at' => HrisTime::now()]);
+        }
+        $id = $db->table('employees')->pluck('id', 'employee_no');
+        // B1 <- B2 <- E1 <- E2; B1 is his own manager (left out)
+        foreach (['B1' => 'B1', 'B2' => 'B1', 'E1' => 'B2', 'E2' => 'E1'] as $no => $mgr) {
+            $db->table('employees')->where('employee_no', $no)->update(['manager_employee_id' => $id[$mgr]]);
+        }
+        $db->table(self::M.'.mst_struktur_organisasi_detail')->insert([['id' => 50, 'id_trn_posisi' => $held, 'kode_group_tingkat_jabatan' => 'MGR', 'start_date' => '2020-01-01', 'end_date' => null],
+            ['id' => 51, 'id_trn_posisi' => $held, 'kode_group_tingkat_jabatan' => 'MGR', 'start_date' => '2020-01-01', 'end_date' => null]]);
+        $db->table(self::T.'.trn_struktur_organisasi')->insert([['id' => 1, 'id_so_detail' => 50, 'nik' => 'B2', 'start_date' => '2021-01-01', 'end_date' => null],
+            ['id' => 2, 'id_so_detail' => 51, 'nik' => 'B1', 'start_date' => '2020-01-01', 'end_date' => '2020-12-31'],   // B1 left that seat
+            ['id' => 3, 'id_so_detail' => 52, 'nik' => 'E1', 'start_date' => '2026-12-01', 'end_date' => null]]);   // a newer seat of E1 ...
+        // ... on an org position made in the old database only: the sync removes it, so the job title decides for E1
+        $db->table(self::M.'.mst_struktur_organisasi_detail')->insert(['id' => 52, 'id_trn_posisi' => 999999, 'kode_group_tingkat_jabatan' => 'STF', 'start_date' => '2026-12-01', 'end_date' => null]);
+
+        $count = app(LegacySync::class)->run();
+
+        $sup = $db->table(self::M.'.mst_biodata')->orderBy('nik')->get()->mapWithKeys(fn ($b) => [$b->nik => [$b->nik_superior_01, $b->nik_superior_02]])->all();
+        $this->assertSame(['B1' => [null, null], 'B2' => ['B1', null], 'E1' => ['B2', 'B1'], 'E2' => ['E1', 'B2']], $sup);
+        // the slot in the structure first, then the job title in the department at the location; B1 holds no slot and J0 has none
+        $this->assertSame(3, $count[self::T.'.trn_riwayat_posisi']);
+        $this->assertSame(['B2' => $held, 'E1' => $atOffice, 'E2' => $atOffice], $db->table(self::T.'.trn_riwayat_posisi')->orderBy('nik')->pluck('id_posisi', 'nik')->map(fn ($v) => (int) $v)->all());
+        $e2 = $db->table(self::T.'.trn_riwayat_posisi')->where('nik', 'E2')->first();
+        $this->assertSame([(int) $id['E2'], '2020-01-15', '2026-10-31'], [(int) $e2->id, $e2->tanggal_awal, $e2->tanggal_akhir]);
+
+        // HRIS changes the manager: the next run follows it
+        $db->table('employees')->where('employee_no', 'E2')->update(['manager_employee_id' => $id['B2']]);
+        app(LegacySync::class)->run();
+        $e2 = $db->table(self::M.'.mst_biodata')->where('nik', 'E2')->first();
+        $this->assertSame(['B2', 'B1'], [$e2->nik_superior_01, $e2->nik_superior_02]);
+    }
 }

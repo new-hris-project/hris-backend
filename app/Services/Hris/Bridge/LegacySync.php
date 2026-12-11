@@ -11,7 +11,9 @@ use RuntimeException;
  * other team read HRIS without being changed (the user, 04-12-2026). HRIS stays the only place where the data is changed:
  * each run replaces the rows of the tables below. The ids are the HRIS ids, so they stay the same between runs.
  * Only the columns that exist in the old table are written; a required column HRIS has no value for gets an empty text, 0, or 1900-01-01 for a date.
- * Not filled (HRIS has no such data): the organization chart above an employee (superiors), company bank accounts,
+ * The superiors of an employee (mst_biodata.nik_superior_01/02) are the HRIS manager and the manager of that manager, and the
+ * position (trn_riwayat_posisi) is the org position (trn_posisi) of the employee (the user, 11-12-2026): ESS reads both.
+ * Not filled (HRIS has no such data): company bank accounts,
  * tax numbers (kept encrypted in HRIS) and logins (api-users-new).
  */
 class LegacySync
@@ -88,16 +90,34 @@ class LegacySync
         // written: it is made in HRIS SO Setup on those tables, with the concept of the old app (the user, 10-12-2026). Before,
         // each run replaced it with one slot per employee, which would wipe the structure HR builds.
         $rows["$m.mst_biodata"] = [];
-        foreach (['trn_riwayat_detail_perusahaan', 'trn_riwayat_tipe_karyawan', 'trn_riwayat_tingkat_jabatan'] as $x) {
+        foreach (['trn_riwayat_detail_perusahaan', 'trn_riwayat_tipe_karyawan', 'trn_riwayat_tingkat_jabatan', 'trn_riwayat_posisi'] as $x) {
             $rows["$t.$x"] = [];
         }
+        // the superiors: ESS approves with nik_superior_01 or nik_superior_02 and builds the team from both; in the old data 01 is
+        // the direct superior and 02 the superior of that superior (156 of 156 local rows, 11-12-2026)
+        $no = $employees->pluck('employee_no', 'id')->map(fn ($n) => (string) $n)->all();
+        $manager = $employees->pluck('manager_employee_id', 'id')->all();
+        $boss = function (?int $id, int $self) use ($no) {
+            $n = $id !== null ? ($no[$id] ?? null) : null;
+
+            return $n !== null && $n !== ($no[$self] ?? null) ? $n : null;
+        };
+        $slot = $this->positions($m, $t, $masters['/trn_posisi'] ?? []);
         foreach ($employees as $e) {
             $period = ['tanggal_awal' => $e->start_date ?? $e->join_date, 'tanggal_akhir' => $e->resign_date, 'tanggal_akhir_kontrak' => $e->contract_end];
             $rows["$m.mst_biodata"][] = ['nik' => $e->employee_no, 'nama' => $e->full_name, 'tanggal_lahir' => $e->birth_date, 'tempat_lahir' => $e->birth_place,
-                'tanggal_bergabung' => $e->join_date, 'tanggal_resign' => $e->resign_date, 'jenis_kelamin' => match ($e->gender) { 'Male' => 'L', 'Female' => 'P', default => null },
+                'tanggal_bergabung' => $e->join_date, 'tanggal_resign' => $e->resign_date, 'jenis_kelamin' => match ($e->gender) {
+                    'Male' => 'L', 'Female' => 'P', default => null
+                },
                 'kode_status_pernikahan' => $e->marital_status_code, 'kode_agama' => $e->religion_code, 'kode_etnis' => $e->ethnicity_code, 'kewarganegaraan' => $e->nationality_code,
                 'email_kantor' => $e->work_email, 'email_pribadi' => $e->personal_email, 'no_telp_01' => $e->phone_1, 'no_telp_02' => $e->phone_2,
-                'alamat_ktp' => $e->id_card_address, 'alamat_domisili' => $e->domicile_address];
+                'alamat_ktp' => $e->id_card_address, 'alamat_domisili' => $e->domicile_address,
+                'nik_superior_01' => $sup1 = $boss($manager[$e->id] ?? null, $e->id)];
+            $sup2 = $sup1 !== null ? $boss($manager[$manager[$e->id]] ?? null, $e->id) : null;
+            $rows["$m.mst_biodata"][array_key_last($rows["$m.mst_biodata"])]['nik_superior_02'] = $sup2 !== $sup1 ? $sup2 : null;
+            if (($position = $slot($e)) !== null) {
+                $rows["$t.trn_riwayat_posisi"][] = ['id' => $e->id, 'nik' => $e->employee_no, 'id_posisi' => $position] + $period;
+            }
             $rows["$t.trn_riwayat_detail_perusahaan"][] = ['id' => $e->id, 'nik' => $e->employee_no,
                 'id_detail_perusahaan' => $detail[$e->company_code.'|'.$e->physical_location_code] ?? 0] + $period;
             $rows["$t.trn_riwayat_tipe_karyawan"][] = ['id' => $e->id, 'nik' => $e->employee_no, 'kode_tipe_karyawan' => $e->employee_type_code] + $period;
@@ -125,7 +145,54 @@ class LegacySync
         return DB::connection('hris')->table('employees')->orderBy('id')->get(['id', 'employee_no', 'full_name', 'birth_date', 'birth_place', 'join_date', 'start_date',
             'resign_date', 'contract_end', 'gender', 'marital_status_code', 'religion_code', 'ethnicity_code', 'nationality_code', 'work_email', 'personal_email',
             'phone_1', 'phone_2', 'id_card_address', 'domicile_address', 'company_code', 'department_code', 'job_title_code', 'job_level_code',
-            'employee_type_code', 'physical_location_code']);
+            'employee_type_code', 'physical_location_code', 'manager_employee_id']);
+    }
+
+    /**
+     * The org position (trn_posisi id) of an employee: the slot that holds the employee in the organization structure of SO Setup
+     * (the final structure: mst_struktur_organisasi_detail + trn_struktur_organisasi, now); otherwise the org position of the job
+     * title in the department of the employee (at the location, when there are more), or of the job title alone; null: none.
+     */
+    private function positions(string $m, string $t, array $orgPositions): \Closure
+    {
+        $today = substr($this->now, 0, 10);
+        $held = [];
+        try {
+            $held = DB::connection(config('hris_legacy.connection'))->table("$t.trn_struktur_organisasi as p")
+                ->join("$m.mst_struktur_organisasi_detail as d", 'd.id', '=', 'p.id_so_detail')
+                ->where(fn ($q) => $q->whereNull('p.end_date')->orWhere('p.end_date', '>=', $today))
+                ->where(fn ($q) => $q->whereNull('d.end_date')->orWhere('d.end_date', '>=', $today))
+                ->orderByDesc('p.start_date')->orderByDesc('p.id')->get(['p.nik', 'd.id_trn_posisi'])
+                ->groupBy('nik')->map(fn ($seats) => $seats->pluck('id_trn_posisi')->map(fn ($id) => (int) $id)->all())->all();
+        } catch (\Throwable) {
+            // an old database without the structure tables: the job title decides
+        }
+        $byJob = [];
+        foreach ($orgPositions as $r) {
+            if ($r->status !== 'Active') {
+                continue;
+            }
+            $byJob[(string) ($r->data['kode_posisi'] ?? '')][] = ['id' => (int) $r->id, 'department' => (string) ($r->data['kode_department'] ?? ''),
+                'location' => (string) ($r->data['kode_lokasi'] ?? '')];
+        }
+
+        // a slot of the structure counts only when its org position is in HRIS: the sync writes trn_posisi from HRIS, so an org
+        // position made in the old database alone is gone after the run (found 11-12-2026: three made by test scripts)
+        $known = array_flip(array_map(fn ($r) => (int) $r->id, $orgPositions));
+
+        return function ($e) use ($held, $byJob, $known): ?int {
+            // the newest seat of the employee in the structure
+            foreach ($held[(string) $e->employee_no] ?? [] as $id) {
+                if (isset($known[$id])) {
+                    return $id;
+                }
+            }
+            $all = $byJob[(string) $e->job_title_code] ?? [];
+            $dept = array_values(array_filter($all, fn ($p) => $p['department'] === (string) $e->department_code));
+            $here = array_values(array_filter($dept, fn ($p) => $p['location'] === (string) $e->physical_location_code));
+
+            return ($here[0] ?? $dept[0] ?? $all[0] ?? null)['id'] ?? null;
+        };
     }
 
     /** replaces the rows of each table, all tables at once */
@@ -178,7 +245,9 @@ class LegacySync
                 'defaults' => collect($c)->filter(fn ($r) => $r->n === 'NO' && $r->d !== null && strtoupper((string) $r->d) !== 'CURRENT_TIMESTAMP()')
                     ->mapWithKeys(fn ($r) => [$r->c => trim((string) $r->d, "'")])->all(),
                 'required' => collect($c)->filter(fn ($r) => $r->n === 'NO' && $r->d === null && ! str_contains((string) $r->x, 'auto_increment'))
-                    ->mapWithKeys(fn ($r) => [$r->c => match (true) { str_contains($r->t, 'int') || in_array($r->t, ['decimal', 'double', 'float'], true) => 0, in_array($r->t, ['date', 'datetime', 'timestamp'], true) => '1900-01-01', default => '' }])->all()];
+                    ->mapWithKeys(fn ($r) => [$r->c => match (true) {
+                        str_contains($r->t, 'int') || in_array($r->t, ['decimal', 'double', 'float'], true) => 0, in_array($r->t, ['date', 'datetime', 'timestamp'], true) => '1900-01-01', default => ''
+                    }])->all()];
         }
 
         return $this->columns["$schema.$table"];
