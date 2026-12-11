@@ -45,4 +45,19 @@ class JobLevelRangeTest extends HrisTestCase
         $this->assertSame(['C', 'D'], $titles['JD1']->level_groups);
         $this->assertSame([], $titles['JD3']->level_groups);
     }
+
+    public function test_a_level_without_points_can_still_start_or_end_a_range_and_its_group_comes_last(): void
+    {
+        // data to complete (12-12-2026): a level without points is not in the order, but a job title on it still gets its group
+        $this->master('/tingkat_jabatan', 'C1', ['kode_jl_group' => 'C', 'lower_point' => 400, 'upper_point' => 449]);
+        $this->master('/tingkat_jabatan', 'D1', ['kode_jl_group' => 'D', 'lower_point' => 600]);
+        $this->master('/tingkat_jabatan', 'J', ['kode_jl_group' => 'J', 'lower_point' => '']);
+        $this->master('/posisi', 'JD9', ['nama' => 'Director', 'level_start' => 'C1', 'level_end' => 'J']);
+
+        $range = new JobLevelRange;
+        $this->assertSame(['C' => 1, 'D' => 2, 'J' => 3], $range->groupOrder());
+        $this->assertSame(['J'], $range->titleGroups('J', null));
+        $this->assertSame(['C', 'J'], $range->jobTitleGroups('JD9'));
+        $this->assertFalse($range->jobTitleKnown('NOPE'));
+    }
 }

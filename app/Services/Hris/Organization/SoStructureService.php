@@ -134,6 +134,8 @@ class SoStructureService
             'kode_group_tingkat_posisi' => $item->kode_group_tingkat_jabatan,
             // the level groups this slot may have: the job level range of its job title
             'level_groups' => $this->range()->jobTitleGroups($item->jabatan->posisi->kode ?? null),
+            // a slot whose position has no job title in the master: kept, marked to be mapped (12-12-2026)
+            'needs_mapping' => ! isset($item->jabatan->posisi),
             'allow_request_ptk' => (int) $item->allow_request_ptk,
             'nama_posisi' => $this->nameOf($item),
             'kode_posisi' => (string) $item->id_trn_posisi,
