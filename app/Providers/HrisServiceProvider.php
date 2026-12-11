@@ -43,6 +43,10 @@ class HrisServiceProvider extends ServiceProvider
         $this->callAfterResolving(\Illuminate\Console\Scheduling\Schedule::class, function ($schedule) {
             // the reminders that came due go to their reviewers by email (Reminder Setup › Reviewed by, the user, 05-12-2026)
             $schedule->command('hris:reminders-send')->dailyAt('07:00')->timezone('Asia/Jakarta')->withoutOverlapping();
+            // API v1 webhooks (full-api): find the events and send the due ones, when HRIS_WEBHOOKS=on
+            if (config('hris_api.webhooks')) {
+                $schedule->command('hris:webhooks')->everyMinute()->withoutOverlapping();
+            }
             if (config('hris_ess.enabled')) {
                 $schedule->command('hris:ess-pull')->everyFiveMinutes()->withoutOverlapping();
             }
