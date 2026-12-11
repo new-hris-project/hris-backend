@@ -4,6 +4,8 @@
 
 namespace App\Models;
 
+use App\Models\Compat\BiodataModel;
+
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 // One row per approval decision (step superior / om) per revision.

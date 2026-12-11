@@ -4,6 +4,9 @@
 
 namespace App\Models;
 
+use App\Models\Compat\LokasiModel;
+use App\Models\Compat\PerusahaanModel;
+
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 

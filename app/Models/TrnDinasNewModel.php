@@ -4,6 +4,10 @@
 
 namespace App\Models;
 
+use App\Models\Compat\BiodataModel;
+use App\Models\Compat\KotaModel;
+use App\Models\Compat\PerusahaanModel;
+
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;

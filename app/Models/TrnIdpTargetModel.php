@@ -42,7 +42,7 @@ class TrnIdpTargetModel extends ParentModel
 
     public function pic(): \Illuminate\Database\Eloquent\Relations\BelongsTo
     {
-        return $this->belongsTo('App\Models\BiodataModel', 'nik_pic', 'nik');
+        return $this->belongsTo('App\Models\Compat\BiodataModel', 'nik_pic', 'nik');
     }
 
     /**
@@ -54,5 +54,11 @@ class TrnIdpTargetModel extends ParentModel
         $query->selectRaw('('.TrnIdpModel::job_at_registration_sql('trn_idp_target.nik_pic', 'trn_idp_target.created_at').') AS pic_job');
 
         return $query;
+    }
+
+    /** full-api: the current job from HRIS (see TrnIdpModel::job_at_registration_sql) */
+    public function getPicJobAttribute($value)
+    {
+        return \App\Models\Compat\JobNow::of($this->attributes['nik_pic'] ?? null);
     }
 }

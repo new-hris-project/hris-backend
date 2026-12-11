@@ -14,9 +14,9 @@ use App\Services\GoldenTicketService;
 use App\Services\DinasSpecialAccessService;
 
 use App\Models\ActivityModel;
-use App\Models\BiodataModel;
+use App\Models\Compat\BiodataModel;
 use App\Models\HotelModel;
-use App\Models\KotaModel;
+use App\Models\Compat\KotaModel;
 use App\Models\MstDinasRequestTypeModel;
 use App\Models\MstDinasRoomTypeModel;
 use App\Models\MstDinasRouteTypeModel;
@@ -25,7 +25,7 @@ use App\Models\MstTransportLocationCityModel;
 use App\Models\MstTransportLocationModel;
 use App\Models\MstTransportOperatorModel;
 use App\Models\MstTransportTypeModel;
-use App\Models\PerusahaanModel;
+use App\Models\Compat\PerusahaanModel;
 use App\Models\TrnDinasBookingRoundModel;
 use App\Models\TrnDinasCancellationModel;
 use App\Models\TrnDinasDestinationModel;
@@ -378,7 +378,7 @@ class DinasEmployeeRequestController extends BaseController
             ->when(! empty($input['text']), function (mixed $q) use ($input): void {
                 $text = '%'.$input['text'].'%';
                 $q->where(fn (mixed $q): mixed => $q->where('id', 'like', $text)->orWhere('purpose', 'like', $text)
-                    ->orWhereHas('employee', fn (mixed $e): mixed => $e->where('nama', 'like', $text)));
+                    ->orWhereHrisHas('employee', fn (mixed $e): mixed => $e->where('nama', 'like', $text)));
             })
             // Trips overlapping from..to.
             ->when(! empty($input['from']), fn (mixed $q): mixed => $q->where('end_date', '>=', $input['from']))

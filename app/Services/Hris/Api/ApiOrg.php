@@ -14,36 +14,48 @@ class ApiOrg
     /** @var array<int, array<string, mixed>>|null */
     private ?array $slots = null;
 
+    /** @var array<int, array<string, mixed>>|null slots with history (ended slots and past holders) */
+    private ?array $history = null;
+
     private function valid($q, string $prefix, string $today)
     {
         return $q->where(fn ($w) => $w->whereNull($prefix.'end_date')->orWhere($prefix.'end_date', '>=', $today))
             ->where(fn ($w) => $w->whereNull($prefix.'start_date')->orWhere($prefix.'start_date', '<=', $today));
     }
 
-    /** @return array<int, array<string, mixed>> so_detail_id → slot */
-    public function slots(): array
+    /**
+     * @param  bool  $history  also the slots that ended and the past holders (holders then carry end_date); holder_employee_no
+     *                         and vacant still count only the holders valid today (api-ess: replacement, vacant since)
+     * @return array<int, array<string, mixed>> so_detail_id → slot
+     */
+    public function slots(bool $history = false): array
     {
-        if ($this->slots !== null) {
-            return $this->slots;
+        if (($history ? $this->history : $this->slots) !== null) {
+            return $history ? $this->history : $this->slots;
         }
         $db = DB::connection('hris');
         $today = now('Asia/Jakarta')->toDateString();
-        $rows = $this->valid($db->table('mst_struktur_organisasi_detail'), '', $today)->orderBy('id')->get();
+        $only = fn ($q) => $history ? $q : $this->valid($q, '', $today);
+        $rows = $only($db->table('mst_struktur_organisasi_detail'))->orderBy('id')->get();
         $positions = $db->table('master_records')->where('collection', '/trn_posisi')->whereIn('id', $rows->pluck('id_trn_posisi')->filter()->unique()->all())
             ->get(['id', 'data'])->mapWithKeys(fn ($r) => [(int) $r->id => json_decode((string) $r->data, true) ?: []])->all();
         $titles = $db->table('master_records')->where('collection', '/posisi')->get(['record_key', 'name', 'data'])
             ->mapWithKeys(fn ($r) => [strtoupper((string) $r->record_key) => $r])->all();
-        $holders = $this->valid($db->table('trn_struktur_organisasi'), '', $today)->whereIn('id_so_detail', $rows->pluck('id')->all())
-            ->orderBy('start_date')->orderBy('id')->get(['id_so_detail', 'nik', 'start_date'])->groupBy('id_so_detail');
+        $holders = $only($db->table('trn_struktur_organisasi'))->whereIn('id_so_detail', $rows->pluck('id')->all())
+            ->orderBy('start_date')->orderBy('id')->get(['id_so_detail', 'nik', 'start_date', 'end_date'])->groupBy('id_so_detail');
         $companies = $db->table('employees')->whereIn('employee_no', $holders->flatten()->pluck('nik')->unique()->all())->pluck('company_code', 'employee_no')->all();
-        $this->slots = [];
+        $out = [];
         foreach ($rows as $d) {
             $p = $positions[(int) $d->id_trn_posisi] ?? null;
             $job = $p ? ($titles[strtoupper((string) ($p['kode_posisi'] ?? ''))] ?? null) : null;
             $jobData = $job ? (json_decode((string) $job->data, true) ?: []) : [];
-            $hs = ($holders[$d->id] ?? collect())->map(fn ($h) => ['employee_no' => (string) $h->nik, 'start_date' => ApiEmployees::date($h->start_date)])->values()->all();
-            $first = $hs[0]['employee_no'] ?? null;
-            $this->slots[(int) $d->id] = [
+            $all = $holders[$d->id] ?? collect();
+            $now = $history ? $all->filter(fn ($h) => ($h->start_date === null || (string) $h->start_date <= $today)
+                && ($h->end_date === null || (string) $h->end_date >= $today)) : $all;
+            $hs = $all->map(fn ($h) => ['employee_no' => (string) $h->nik, 'start_date' => ApiEmployees::date($h->start_date)]
+                + ($history ? ['end_date' => ApiEmployees::date($h->end_date)] : []))->values()->all();
+            $first = $now->isNotEmpty() ? (string) $now->first()->nik : null;
+            $out[(int) $d->id] = [
                 'so_detail_id' => (int) $d->id,
                 'parent_so_detail_id' => $d->id_so_detail !== null ? (int) $d->id_so_detail : null,
                 'so_id' => $d->id_so !== null ? (int) $d->id_so : null,
@@ -58,17 +70,18 @@ class ApiOrg
                 'job_level_code' => ($jobData['kode_tingkat_jabatan'] ?? null) ?: null,
                 'job_level_group_code' => $d->kode_group_tingkat_jabatan,
                 'allow_request_ptk' => (bool) $d->allow_request_ptk,
+                'budget' => $d->budget !== null ? (int) $d->budget : null,
                 'layer' => $d->layer !== null ? (int) $d->layer : null,
                 'horizontal' => $d->horizontal !== null ? (int) $d->horizontal : null,
                 'start_date' => ApiEmployees::date($d->start_date),
                 'end_date' => ApiEmployees::date($d->end_date),
                 'holder_employee_no' => $first,
                 'holders' => $hs,
-                'vacant' => $hs === [],
+                'vacant' => $now->isEmpty(),
             ];
         }
 
-        return $this->slots;
+        return $history ? ($this->history = $out) : ($this->slots = $out);
     }
 
     /** the ids of the slots under a slot (not the slot itself) */

@@ -6,14 +6,14 @@ use App\Services\DinasProviderService;
 
 use App\Models\ActivityModel;
 use App\Models\HotelModel;
-use App\Models\KotaModel;
+use App\Models\Compat\KotaModel;
 use App\Models\MstDinasRequestTypeModel;
 use App\Models\MstDinasRouteTypeModel;
 use App\Models\MstDinasTripTypeModel;
 use App\Models\MstTransportLocationModel;
 use App\Models\MstTransportOperatorModel;
 use App\Models\MstTransportTypeModel;
-use App\Models\PerusahaanModel;
+use App\Models\Compat\PerusahaanModel;
 use App\Models\TrnDinasDestinationModel;
 use App\Models\TrnDinasHotelModel;
 use App\Models\TrnDinasHotelPassengerModel;

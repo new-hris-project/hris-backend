@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Models\Compat\AgamaModel;
+
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 

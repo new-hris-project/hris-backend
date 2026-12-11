@@ -24,22 +24,22 @@ class TrnTalentDevelopmentModel extends ParentModel
 
     public function leader(): \Illuminate\Database\Eloquent\Relations\BelongsTo
     {
-        return $this->belongsTo('App\Models\BiodataModel', 'nik_leader', 'nik');
+        return $this->belongsTo('App\Models\Compat\BiodataModel', 'nik_leader', 'nik');
     }
 
     public function staff(): \Illuminate\Database\Eloquent\Relations\BelongsTo
     {
-        return $this->belongsTo('App\Models\BiodataModel', 'nik_staff', 'nik');
+        return $this->belongsTo('App\Models\Compat\BiodataModel', 'nik_staff', 'nik');
     }
 
     public function biodata_create(): \Illuminate\Database\Eloquent\Relations\BelongsTo
     {
-        return $this->belongsTo('App\Models\BiodataModel', 'created_by', 'nik');
+        return $this->belongsTo('App\Models\Compat\BiodataModel', 'created_by', 'nik');
     }
 
     public function biodata_cancel(): \Illuminate\Database\Eloquent\Relations\BelongsTo
     {
-        return $this->belongsTo('App\Models\BiodataModel', 'canceled_by', 'nik');
+        return $this->belongsTo('App\Models\Compat\BiodataModel', 'canceled_by', 'nik');
     }
 
     public function tdTargets(): \Illuminate\Database\Eloquent\Relations\HasMany
@@ -55,5 +55,17 @@ class TrnTalentDevelopmentModel extends ParentModel
         $query->selectRaw('('.TrnIdpModel::job_at_registration_sql('trn_talent_development.nik_staff', 'trn_talent_development.created_at').') AS staff_job');
 
         return $query;
+    }
+
+    /** full-api: the current job from HRIS (see TrnIdpModel::job_at_registration_sql) */
+    public function getLeaderJobAttribute($value)
+    {
+        return \App\Models\Compat\JobNow::of($this->attributes['nik_leader'] ?? null);
+    }
+
+    /** full-api: the current job from HRIS (see TrnIdpModel::job_at_registration_sql) */
+    public function getStaffJobAttribute($value)
+    {
+        return \App\Models\Compat\JobNow::of($this->attributes['nik_staff'] ?? null);
     }
 }

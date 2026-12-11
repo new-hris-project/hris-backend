@@ -23,6 +23,9 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **full-api:** API v1 for the other applications - employees and masters with one key per application
 - **full-api:** API v1 organization structure and personal data changes
 - **full-api:** API v1 webhooks with signed deliveries and retries
+- **full-api:** employee.created webhook when a New Employee is posted; PTK approvers stay in the recruitment app
+- **so:** organization structure rewritten on the HRIS database; no connection to the old databases
+- **full-api:** Evan team modules without old databases; C&B Proposal Settings and payroll endpoints for the portal
 
 ### Fixed
 
@@ -30,6 +33,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **hris:** keep every personal data center list on the server, fix rehire and labor cost
 - **dinas:** candidate trips wait for the requester's confirmation, file responses no longer fail
 - **roles:** take OM and Special Access superiors from roles and employee data, not the structure
+- **so:** the organization paths are known in HRIS, so the screens work on 3388 without the old route file
 
 ### Other
 

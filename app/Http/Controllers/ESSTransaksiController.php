@@ -2,20 +2,20 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\BiodataModel;
+use App\Models\Compat\BiodataModel;
 use App\Models\ExpenseModel;
-use App\Models\GroupTingkatJabatanModel;
+use App\Models\Compat\GroupTingkatJabatanModel;
 use App\Models\LogGenerateMedicalModel;
 use App\Models\LogGenerateMedicalTemplateModel;
 use App\Models\MedicalTypeModel;
-use App\Models\PerusahaanModel;
+use App\Models\Compat\PerusahaanModel;
 use App\Models\SaldoMedicalModel;
 use App\Models\TemplateMedicalDetailModel;
 use App\Models\TemplateMedicalModel;
 use App\Models\TrnBatasPlafonCutiDetailModel;
 use App\Models\TrnBatasPlafonCutiModel;
 use App\Models\TrnCutiDetailModel;
-use App\Models\TrnKeluargaModel;
+use App\Models\Compat\TrnKeluargaModel;
 use App\Models\TrnActivityModel;
 use App\Models\TrnMedicalDetailModel;
 use App\Models\TrnMedicalImageModel;
@@ -976,7 +976,7 @@ class ESSTransaksiController extends BaseController
         })->when(isset($input["text"]), function ($query) use ($input) {
             $query->where(function ($query) use ($input) {
                 $query->where("kode_perusahaan", "LIKE", "%" . $input["text"] . "%")
-                    ->orWhereHas('perusahaan', function ($query) use ($input) {
+                    ->orWhereHrisHas('perusahaan', function ($query) use ($input) {
                         $query->where("nama", "LIKE", "%" . $input["text"] . "%");
                     });
             });

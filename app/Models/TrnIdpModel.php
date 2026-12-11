@@ -23,17 +23,17 @@ class TrnIdpModel extends ParentModel
 
     public function biodata_create(): \Illuminate\Database\Eloquent\Relations\BelongsTo
     {
-        return $this->belongsTo('App\Models\BiodataModel', 'created_by', 'nik');
+        return $this->belongsTo('App\Models\Compat\BiodataModel', 'created_by', 'nik');
     }
 
     public function leader(): \Illuminate\Database\Eloquent\Relations\BelongsTo
     {
-        return $this->belongsTo('App\Models\BiodataModel', 'nik_leader', 'nik');
+        return $this->belongsTo('App\Models\Compat\BiodataModel', 'nik_leader', 'nik');
     }
 
     public function staff(): \Illuminate\Database\Eloquent\Relations\BelongsTo
     {
-        return $this->belongsTo('App\Models\BiodataModel', 'nik_staff', 'nik');
+        return $this->belongsTo('App\Models\Compat\BiodataModel', 'nik_staff', 'nik');
     }
 
     public function idpTargets(): \Illuminate\Database\Eloquent\Relations\HasMany
@@ -55,43 +55,22 @@ class TrnIdpModel extends ParentModel
         return $query;
     }
 
+    /**
+     * full-api: no SQL to the hr_transaksi histories any more (no code may read the old databases). The column is NULL here
+     * and the accessors (leader_job / staff_job / pic_job) fill the current job from HRIS (Compat\JobNow).
+     */
     public static function job_at_registration_sql($nikColumn, $dateColumn = 'trn_idp.created_at')
     {
-        $hr_trn = resolve('db_prefix') . resolve('db_hr_transaksi');
-        $hr_mst = resolve('db_prefix') . resolve('db_hr_master');
-        $date = "DATE({$dateColumn})";
+        return 'SELECT NULL';
+    }
 
-        $active = function ($table, $alias) use ($hr_trn, $nikColumn, $date) {
-            return "LEFT JOIN {$hr_trn}{$table} {$alias} ON {$alias}.id = COALESCE(
-                (SELECT x.id FROM {$hr_trn}{$table} x WHERE x.nik = {$nikColumn} AND x.tanggal_awal <= {$date}
-                    AND (x.tanggal_akhir IS NULL OR x.tanggal_akhir = '0000-00-00' OR x.tanggal_akhir >= {$date})
-                    ORDER BY x.tanggal_awal DESC, x.id DESC LIMIT 1),
-                (SELECT x.id FROM {$hr_trn}{$table} x WHERE x.nik = {$nikColumn} ORDER BY x.tanggal_awal, x.id LIMIT 1)
-            )";
-        };
+    public function getLeaderJobAttribute($value)
+    {
+        return \App\Models\Compat\JobNow::of($this->attributes['nik_leader'] ?? null);
+    }
 
-        return "SELECT JSON_OBJECT(
-                'nik', {$nikColumn},
-                'nama', (SELECT b.nama FROM {$hr_mst}mst_biodata b WHERE b.nik = {$nikColumn} LIMIT 1),
-                'nama_jabatan', mp.nama,
-                'kode_lokasi', td.kode_lokasi,
-                'nama_lokasi', lok.nama,
-                'id_riwayat_posisi', rp.id,
-                'id_riwayat_tingkat_jabatan', rtj.id,
-                'kode_tingkat_jabatan', rtj.kode_tingkat_jabatan,
-                'id_riwayat_tipe_karyawan', rtk.id,
-                'kode_tipe_karyawan', rtk.kode_tipe_karyawan,
-                'id_riwayat_detail_perusahaan', rdp.id,
-                'id_detail_perusahaan', rdp.id_detail_perusahaan
-            )
-            FROM (SELECT 1) dummy
-            " . $active('trn_riwayat_posisi', 'rp') . "
-            LEFT JOIN {$hr_trn}trn_posisi tp ON tp.id = rp.id_posisi
-            LEFT JOIN {$hr_mst}mst_posisi mp ON mp.kode = tp.kode_posisi
-            LEFT JOIN {$hr_trn}trn_department td ON td.id = tp.id_trn_department
-            LEFT JOIN {$hr_mst}mst_lokasi lok ON lok.kode = td.kode_lokasi
-            " . $active('trn_riwayat_tingkat_jabatan', 'rtj') . '
-            ' . $active('trn_riwayat_tipe_karyawan', 'rtk') . '
-            ' . $active('trn_riwayat_detail_perusahaan', 'rdp');
+    public function getStaffJobAttribute($value)
+    {
+        return \App\Models\Compat\JobNow::of($this->attributes['nik_staff'] ?? null);
     }
 }

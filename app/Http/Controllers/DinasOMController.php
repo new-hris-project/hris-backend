@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\KotaModel;
+use App\Models\Compat\KotaModel;
 use App\Models\TrnDinasFileModel;
 use App\Models\TrnDinasHotelModel;
 use App\Models\TrnDinasHotelPassengerModel;
@@ -58,7 +58,7 @@ class DinasOMController extends BaseController
                     $q->where('id', 'LIKE', $text)
                         ->orWhere('nik', 'LIKE', $text)
                         ->orWhere('kode_candidate', 'LIKE', $text)
-                        ->orWhereHas('employee', fn ($e) => $e->where('nama', 'LIKE', $text))
+                        ->orWhereHrisHas('employee', fn ($e) => $e->where('nama', 'LIKE', $text))
                         ->orWhereHas('passengers', fn ($p) => $p->where('guest_name', 'LIKE', $text));
                 });
             })

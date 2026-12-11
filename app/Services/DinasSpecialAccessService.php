@@ -4,7 +4,7 @@ namespace App\Services;
 
 use Illuminate\Database\Query\Builder as QueryBuilder;
 
-use App\Models\BiodataModel;
+use App\Models\Compat\BiodataModel;
 use App\Models\GoldenTicketModel;
 use App\Models\DinasSpecialAccessModel;
 use Carbon\Carbon;
@@ -57,13 +57,10 @@ class DinasSpecialAccessService
 
     protected function active_niks(array $niks): array
     {
-        $biodata = (new BiodataModel())->getTable();
-        $termination = resolve('db_prefix').resolve('db_hr_transaksi').'trn_terminasi';
+        // full-api: the termination comes from HRIS (Compat\TrnTerminasiModel on the same hris connection)
         $active = BiodataModel::whereIn('nik', $niks)
             ->where(static fn (Builder $q): Builder => $q->whereNull('tanggal_resign')->orWhere('tanggal_resign', '0000-00-00'))
-            ->whereNotExists(static function (QueryBuilder $q) use ($termination, $biodata): void {
-                $q->selectRaw('1')->from($termination.' as dt')->whereColumn('dt.nik', $biodata.'.nik')->whereNotNull('dt.approved_at');
-            })->pluck('nik')->map(static fn (mixed $value): string => (string) $value)->all();
+            ->whereDoesntHave('trn_terminasi', static fn (Builder $q): Builder => $q->whereNotNull('approved_at'))->pluck('nik')->map(static fn (mixed $value): string => (string) $value)->all();
 
         return array_values(array_intersect($niks, $active));
     }

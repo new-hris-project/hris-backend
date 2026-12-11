@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Models\Compat\GroupTingkatJabatanModel;
+
 class MedicalPlafonModel extends ParentModel
 {
     public function __construct()

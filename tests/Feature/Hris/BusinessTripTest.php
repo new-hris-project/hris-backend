@@ -10,6 +10,8 @@ use Illuminate\Support\Facades\DB;
  */
 class BusinessTripTest extends HrisTestCase
 {
+    use Concerns\SeedsHrisData;
+
     protected function setUp(): void
     {
         // the routes are loaded when the application starts
@@ -21,6 +23,7 @@ class BusinessTripTest extends HrisTestCase
 
     protected function tearDown(): void
     {
+        $this->clearHrisManagers();
         unset($_ENV['HRIS_BUSINESS_TRIP'], $_SERVER['HRIS_BUSINESS_TRIP']);
         putenv('HRIS_BUSINESS_TRIP');
         parent::tearDown();
@@ -119,6 +122,19 @@ class BusinessTripTest extends HrisTestCase
         $this->signIn('req')->assertOk();
         $this->api('POST', 'business-trip/trn_dinas', $guest)->assertStatus(403);
 
+        // full-api: the employee, provinces and cities are HRIS data (hris_test)
+        $this->hrisEmployee('9969863458', 'Superior Test');
+        $this->hrisEmployee('9959542361', 'Requester Test', ['manager_employee_id' => DB::connection('hris')->table('employees')->where('employee_no', '9969863458')->value('id')]);
+        $this->hrisMaster('/perusahaan', 'O01', 'Company Test');
+        $this->hrisMaster('/lokasi', 'LOC01', 'Location Test');
+        $this->hrisMaster('/detail_perusahaan', 'O01|LOC01', 'Company Test - Location Test', ['kode_perusahaan' => 'O01', 'kode_lokasi' => 'LOC01']);
+        $this->hrisMaster('/provinsi', 'RIAU', 'Riau', ['kode_negara' => 'INA']);
+        $this->hrisMaster('/provinsi', 'SUMUT', 'Sumatera Utara', ['kode_negara' => 'INA']);
+        $this->hrisMaster('/provinsi', 'SGP', 'Singapore', ['kode_negara' => 'SGP']);
+        $this->hrisMaster('/kota', 'MEDAN', 'Medan', ['kode_provinsi' => 'SUMUT', 'is_kota_besar' => 'Yes', 'tampil_regional' => 'Yes']);
+        $this->hrisMaster('/kota', 'DUMAI', 'Dumai', ['kode_provinsi' => 'RIAU', 'is_kota_besar' => 'No', 'tampil_regional' => 'Yes']);
+        $this->hrisMaster('/kota', 'PEKANBARU', 'Pekanbaru', ['kode_provinsi' => 'RIAU', 'is_kota_besar' => 'Yes', 'tampil_regional' => 'Yes']);
+        $this->hrisMaster('/kota', 'SINGAPORE', 'Singapore', ['kode_provinsi' => 'SGP', 'is_kota_besar' => 'Yes', 'tampil_regional' => 'No']);
         $this->signIn('add')->assertOk();
         // the province of a Regional trip and the city lists by area
         $this->api('GET', 'business-trip/provinsi?page=1&limit=100&text=RIAU')->assertOk()->assertJsonPath('success', true);
@@ -128,10 +144,10 @@ class BusinessTripTest extends HrisTestCase
             $this->assertSame('RIAU', $r['kode_provinsi']);
         }
         // national = the big cities of Indonesia only; international = the big cities of every country
-        $big = fn (bool $domestic) => \App\Models\KotaModel::query()->where('aktif', 1)->where('is_kota_besar', 1)
+        $big = fn (bool $domestic) => \App\Models\Compat\KotaModel::query()->where('aktif', 1)->where('is_kota_besar', 1)
             ->when($domestic, fn ($q) => $q->whereHas('provinsi', fn ($q) => $q->where('kode_negara', config('dinas.domestic_negara'))))->count();
         $this->assertCount(min($big(true), 50), $this->api('GET', 'business-trip/kota?area=national&limit=50')->json('data'));
-        $isBig = fn (string $kode) => \App\Models\KotaModel::query()->where('kode', $kode)->where('aktif', 1)->where('is_kota_besar', 1)->exists();
+        $isBig = fn (string $kode) => \App\Models\Compat\KotaModel::query()->where('kode', $kode)->where('aktif', 1)->where('is_kota_besar', 1)->exists();
         $this->assertCount(min($big(false), 50), $this->api('GET', 'business-trip/kota?area=international&limit=50')->json('data'));
 
         // Add = the guest key too; the Regional rule refuses cities of two provinces (nothing is saved)

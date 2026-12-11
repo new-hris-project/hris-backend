@@ -5382,6 +5382,419 @@
    "to": null,
    "company": false,
    "lookup": true
+  },
+  "/cnb_setting/item": {
+   "title": "C&B Salary Item",
+   "menus": {
+    "open": [
+     "/recruitment_cnb_settings"
+    ],
+    "edit": [
+     "/recruitment_cnb_settings"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "ref",
+     "required": true,
+     "ref": "/komponen_gaji"
+    },
+    "jenis": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Individual",
+      "Editable",
+      "Items by Criteria",
+      "Items by Schedule",
+      "BPJS Ketenagakerjaan",
+      "BPJS Kesehatan by Employee",
+      "BPJS Kesehatan by Company",
+      "PPh-21"
+     ]
+    },
+    "tampil": {
+     "type": "bool",
+     "required": false
+    },
+    "kategori": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "gross",
+      "net",
+      "annual"
+     ]
+    },
+    "rumus": {
+     "type": "text",
+     "required": false
+    },
+    "tampil_awal": {
+     "type": "bool",
+     "required": false
+    },
+    "bpjs": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "jht_tk",
+      "jp_tk"
+     ]
+    },
+    "urutan": {
+     "type": "num",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/cnb_setting/company_template": {
+   "title": "C&B Company Salary Template",
+   "menus": {
+    "open": [
+     "/recruitment_cnb_settings"
+    ],
+    "edit": [
+     "/recruitment_cnb_settings"
+    ]
+   },
+   "key": [
+    "kode_perusahaan",
+    "kode_template_gaji"
+   ],
+   "fields": {
+    "kode_perusahaan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/perusahaan"
+    },
+    "kode_template_gaji": {
+     "type": "ref",
+     "required": true,
+     "ref": "/template_gaji"
+    },
+    "is_default": {
+     "type": "bool",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/cnb_setting/bpjs_formula": {
+   "title": "C&B BPJS Base Formula",
+   "menus": {
+    "open": [
+     "/recruitment_cnb_settings"
+    ],
+    "edit": [
+     "/recruitment_cnb_settings"
+    ]
+   },
+   "key": [
+    "kode_template_gaji",
+    "jenis",
+    "kode_bpjs"
+   ],
+   "fields": {
+    "kode_template_gaji": {
+     "type": "ref",
+     "required": true,
+     "ref": "/template_gaji"
+    },
+    "jenis": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "BPJS TK",
+      "BPJS Kesehatan"
+     ]
+    },
+    "kode_bpjs": {
+     "type": "text",
+     "required": true
+    },
+    "rumus": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/cnb_setting/bpjs_tk_map": {
+   "title": "C&B BPJS TK Mapping",
+   "menus": {
+    "open": [
+     "/recruitment_cnb_settings"
+    ],
+    "edit": [
+     "/recruitment_cnb_settings"
+    ]
+   },
+   "key": [
+    "kode_perusahaan",
+    "kode_lokasi",
+    "kode_tipe_karyawan",
+    "kode_bpjs_tk"
+   ],
+   "fields": {
+    "kode_perusahaan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/perusahaan"
+    },
+    "kode_lokasi": {
+     "type": "ref",
+     "required": true,
+     "ref": "/lokasi"
+    },
+    "kode_tipe_karyawan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tipe_karyawan"
+    },
+    "kode_bpjs_tk": {
+     "type": "ref",
+     "required": true,
+     "ref": "/bpjs_tk"
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/cnb_setting/bpjs_kes_map": {
+   "title": "C&B BPJS Kesehatan Mapping",
+   "menus": {
+    "open": [
+     "/recruitment_cnb_settings"
+    ],
+    "edit": [
+     "/recruitment_cnb_settings"
+    ]
+   },
+   "key": [
+    "kode_tingkat_jabatan",
+    "kode_bpjs_kes"
+   ],
+   "fields": {
+    "kode_tingkat_jabatan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tingkat_jabatan"
+    },
+    "kode_bpjs_kes": {
+     "type": "ref",
+     "required": true,
+     "ref": "/bpjs_kesehatan"
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/cnb_setting/npp_tk_map": {
+   "title": "C&B NPP BPJS TK Mapping",
+   "menus": {
+    "open": [
+     "/recruitment_cnb_settings"
+    ],
+    "edit": [
+     "/recruitment_cnb_settings"
+    ]
+   },
+   "key": [
+    "kode_perusahaan",
+    "kode_lokasi",
+    "kode_tingkat_jabatan"
+   ],
+   "fields": {
+    "kode_perusahaan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/perusahaan"
+    },
+    "kode_lokasi": {
+     "type": "ref",
+     "required": true,
+     "ref": "/lokasi"
+    },
+    "kode_tingkat_jabatan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tingkat_jabatan"
+    },
+    "kode_npp": {
+     "type": "ref",
+     "required": true,
+     "ref": "/npp_bpjs_tk"
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/cnb_setting/npp_kes_map": {
+   "title": "C&B NPP BPJS Kesehatan Mapping",
+   "menus": {
+    "open": [
+     "/recruitment_cnb_settings"
+    ],
+    "edit": [
+     "/recruitment_cnb_settings"
+    ]
+   },
+   "key": [
+    "kode_perusahaan",
+    "kode_tingkat_jabatan"
+   ],
+   "fields": {
+    "kode_perusahaan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/perusahaan"
+    },
+    "kode_tingkat_jabatan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tingkat_jabatan"
+    },
+    "kode_npp": {
+     "type": "ref",
+     "required": true,
+     "ref": "/npp_bpjs_kes"
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/cnb_setting/kpp_map": {
+   "title": "C&B KPP Mapping",
+   "menus": {
+    "open": [
+     "/recruitment_cnb_settings"
+    ],
+    "edit": [
+     "/recruitment_cnb_settings"
+    ]
+   },
+   "key": [
+    "kode_perusahaan",
+    "kode_lokasi",
+    "kode_tingkat_jabatan"
+   ],
+   "fields": {
+    "kode_perusahaan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/perusahaan"
+    },
+    "kode_lokasi": {
+     "type": "ref",
+     "required": true,
+     "ref": "/lokasi"
+    },
+    "kode_tingkat_jabatan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tingkat_jabatan"
+    },
+    "kode_kpp": {
+     "type": "ref",
+     "required": true,
+     "ref": "/kpp"
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/cnb_setting/pph_template_map": {
+   "title": "C&B PPh Template Mapping",
+   "menus": {
+    "open": [
+     "/recruitment_cnb_settings"
+    ],
+    "edit": [
+     "/recruitment_cnb_settings"
+    ]
+   },
+   "key": [
+    "kode_perusahaan",
+    "kode_lokasi",
+    "kode_tipe_karyawan"
+   ],
+   "fields": {
+    "kode_perusahaan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/perusahaan"
+    },
+    "kode_lokasi": {
+     "type": "ref",
+     "required": true,
+     "ref": "/lokasi"
+    },
+    "kode_tipe_karyawan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tipe_karyawan"
+    },
+    "kode_pph_template": {
+     "type": "ref",
+     "required": true,
+     "ref": "/pph_template"
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
   }
  },
  "transactions": {

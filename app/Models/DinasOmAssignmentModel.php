@@ -9,13 +9,11 @@ use Illuminate\Database\Eloquent\Builder;
 // The same live organization seat predicate in both APIs; avoids depending on application-specific SO model names.
 class DinasOmAssignmentModel extends ParentModel
 {
-    protected $connection = 'ess_transaction';
+    // full-api: the SO tables are in hris_api; the position title comes from the HRIS masters (Compat views).
+    // Not used by the app any more (Office Management = User Group, RoleHolders); kept for the old e2e scripts.
+    protected $connection = 'hris';
 
-    public function __construct()
-    {
-        parent::__construct();
-        $this->table = $this->hr_trn.'trn_struktur_organisasi';
-    }
+    protected $table = 'trn_struktur_organisasi';
 
     public function scopeOfficeManagement(Builder $query, string $nik, string $today): Builder
     {
@@ -26,9 +24,11 @@ class DinasOmAssignmentModel extends ParentModel
     {
         $table = $this->getTable();
 
-        return $query->join($this->hr_mst.'mst_struktur_organisasi_detail as dinas_so', 'dinas_so.id', '=', $table.'.id_so_detail')
-            ->join($this->hr_trn.'trn_posisi as dinas_position', 'dinas_position.id', '=', 'dinas_so.id_trn_posisi')
-            ->join($this->hr_mst.'mst_posisi as dinas_title', 'dinas_title.kode', '=', 'dinas_position.kode_posisi')
+        return $query->join('mst_struktur_organisasi_detail as dinas_so', 'dinas_so.id', '=', $table.'.id_so_detail')
+            // id_trn_posisi = the id of the HRIS master record /trn_posisi
+            ->join('master_records as dinas_position', fn ($j) => $j->on('dinas_position.id', '=', 'dinas_so.id_trn_posisi')->where('dinas_position.collection', '/trn_posisi'))
+            ->joinSub(\App\Models\Compat\PosisiModel::sub(), 'dinas_title', 'dinas_title.kode', '=',
+                \Illuminate\Support\Facades\DB::raw("JSON_UNQUOTE(JSON_EXTRACT(dinas_position.data, '$.kode_posisi'))"))
             ->where($table.'.start_date', '<=', $today)
             ->where(fn ($q) => $q->whereNull($table.'.end_date')->orWhere($table.'.end_date', '>=', $today))
             ->where('dinas_title.nama', 'like', 'OM %')->where('dinas_title.aktif', 1);

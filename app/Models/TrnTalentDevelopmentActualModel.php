@@ -34,6 +34,6 @@ class TrnTalentDevelopmentActualModel extends ParentModel
 
     public function created_nik(): \Illuminate\Database\Eloquent\Relations\BelongsTo
     {
-        return $this->belongsTo('App\Models\BiodataModel', 'created_by', 'nik');
+        return $this->belongsTo('App\Models\Compat\BiodataModel', 'created_by', 'nik');
     }
 }

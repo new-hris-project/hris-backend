@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Compat;
+
 use App\Models\MstMassLeaveDetailModel;
 use App\Models\MstMassLeaveExceptionModel;
 use App\Models\MstMassLeaveModel;
@@ -89,9 +91,10 @@ class MassLeaveController extends BaseController
     {
         $this->respond(function () use ($request): array {
             $kode = trim((string)$request->query('kode_perusahaan', ''));
-            $query = DB::table($this->hrTrn() . 'trn_detail_perusahaan as d')
-                ->join($this->hrMst() . 'mst_perusahaan as p', 'p.kode', '=', 'd.kode_perusahaan')
-                ->leftJoin($this->hrMst() . 'mst_lokasi as l', 'l.kode', '=', 'd.kode_lokasi')
+            // full-api: companies, locations and their pairs from hris_api (Compat views), not hr_master / hr_transaksi
+            $query = $this->hris()->query()->fromSub(Compat\TrnDetailPerusahaanModel::sub(), 'd')
+                ->joinSub(Compat\PerusahaanModel::sub(), 'p', 'p.kode', '=', 'd.kode_perusahaan')
+                ->leftJoinSub(Compat\LokasiModel::sub(), 'l', 'l.kode', '=', 'd.kode_lokasi')
                 ->where('p.aktif', 1)
                 ->select('d.kode_perusahaan', 'p.nama as nama_perusahaan', 'd.kode_lokasi', 'l.nama as nama_lokasi')
                 ->distinct()
@@ -242,7 +245,7 @@ class MassLeaveController extends BaseController
         $pairs = array_map(fn(array $d): array => [$d['kode_perusahaan'], $d['kode_lokasi']], $input['detail']);
         $errors = [];
 
-        $known = DB::table($this->hrTrn() . 'trn_detail_perusahaan as d')
+        $known = $this->hris()->query()->fromSub(Compat\TrnDetailPerusahaanModel::sub(), 'd')
             ->where(fn(Builder $q) => $this->wherePairs($q, $pairs))
             ->get(['d.kode_perusahaan', 'd.kode_lokasi'])
             ->map(fn($r) => $r->kode_perusahaan . '|' . $r->kode_lokasi)->flip();
@@ -338,15 +341,10 @@ class MassLeaveController extends BaseController
      */
     private function employeeQuery(array $pairs): Builder
     {
-        $latest = DB::table($this->hrTrn() . 'trn_riwayat_detail_perusahaan')->selectRaw('nik, MAX(id) AS id')->groupBy('nik');
-
-        return DB::table($this->hrTrn() . 'trn_riwayat_detail_perusahaan as r')
-            ->joinSub($latest, 'lr', 'lr.id', '=', 'r.id')
-            ->join($this->hrTrn() . 'trn_detail_perusahaan as d', 'd.id', '=', 'r.id_detail_perusahaan')
-            ->join($this->hrMst() . 'mst_biodata as b', 'b.nik', '=', 'r.nik')
+        // full-api: the current workplace per employee from hris_api.employees (Compat views); a resign date = terminated, as before
+        return $this->hris()->query()->fromSub(Compat\TrnRiwayatDetailPerusahaanModel::sub(), 'd')
+            ->joinSub(Compat\BiodataModel::sub(), 'b', 'b.nik', '=', 'd.nik')
             ->whereNull('b.tanggal_resign')
-            ->whereNotExists(fn(Builder $q) => $q->selectRaw('1')->from($this->hrTrn() . 'trn_terminasi as t')
-                ->whereColumn('t.nik', 'b.nik')->whereNotNull('t.approved_at'))
             ->where(fn(Builder $q) => $this->wherePairs($q, $pairs))
             ->select('b.nik', 'b.nama', 'd.kode_perusahaan', 'd.kode_lokasi');
     }
@@ -438,14 +436,9 @@ class MassLeaveController extends BaseController
         return $nik;
     }
 
-    private function hrTrn(): string
+    private function hris(): \Illuminate\Database\Connection
     {
-        return resolve('db_prefix') . resolve('db_hr_transaksi');
-    }
-
-    private function hrMst(): string
-    {
-        return resolve('db_prefix') . resolve('db_hr_master');
+        return DB::connection('hris');
     }
 
     private function essTrn(): string

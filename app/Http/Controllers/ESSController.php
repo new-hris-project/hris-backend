@@ -3,12 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\ActivityModel;
-use App\Models\BiodataModel;
+use App\Models\Compat\BiodataModel;
 use App\Models\ExpenseModel;
-use App\Models\GroupTingkatJabatanModel;
+use App\Models\Compat\GroupTingkatJabatanModel;
 use App\Models\HotelModel;
 use App\Models\KelasKamarModel;
-use App\Models\LokasiModel;
+use App\Models\Compat\LokasiModel;
 use App\Models\MedicalPlafonModel;
 use App\Models\MedicalTypeModel;
 use App\Models\MstDinasKelasMaskapaiModel;
@@ -23,15 +23,15 @@ use App\Models\MstTransportLocationModel;
 use App\Models\MstTransportLocationTypeModel;
 use App\Models\MstTransportOperatorModel;
 use App\Models\MstTransportTypeModel;
-use App\Models\ProvinsiModel;
+use App\Models\Compat\ProvinsiModel;
 use App\Models\ShiftDetailModel;
 use App\Models\ShiftModel;
-use App\Models\StatusPernikahanModel;
+use App\Models\Compat\StatusPernikahanModel;
 use App\Models\SaldoMedicalUsageModel;
 use App\Models\TemplateMedicalDetailModel;
 use App\Models\TemplateMedicalKaryawanModel;
 use App\Models\TemplateMedicalModel;
-use App\Models\TipeKaryawanModel;
+use App\Models\Compat\TipeKaryawanModel;
 use App\Models\TrnAkomodasiModel;
 use App\Models\TrnMedicalDetailModel;
 use App\Models\TrnMedicalModel;
@@ -923,7 +923,7 @@ class ESSController extends BaseController
             ->whereBetween('created_at', [$from, $to])
             ->when($text !== '', function ($q) use ($text) {
                 $like = '%'.$text.'%';
-                $q->where(fn ($q) => $q->where('nik', 'like', $like)->orWhereHas('biodata', fn ($b) => $b->where('nama', 'like', $like)));
+                $q->where(fn ($q) => $q->where('nik', 'like', $like)->orWhereHrisHas('biodata', fn ($b) => $b->where('nama', 'like', $like)));
             })
             ->with([
                 'biodata.riwayat_detail_perusahaan.detail_perusahaan.perusahaan',
@@ -1048,7 +1048,7 @@ class ESSController extends BaseController
             ->when($text !== '', function ($q) use ($text) {
                 $like = '%'.$text.'%';
                 $q->where(fn ($q) => $q->where('id', 'like', $like)->orWhere('nik', 'like', $like)
-                    ->orWhereHas('biodata', fn ($b) => $b->where('nama', 'like', $like)));
+                    ->orWhereHrisHas('biodata', fn ($b) => $b->where('nama', 'like', $like)));
             });
 
         $data = $this->medical_status_scope($base(), $status)->with([

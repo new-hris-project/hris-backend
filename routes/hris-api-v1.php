@@ -7,6 +7,11 @@ use Illuminate\Support\Facades\Route;
 // API v1 for the other applications (docs/KONTRAK-API-FULL-API.md). One key per application; the scope is named per route.
 $no = '[A-Za-z0-9._-]{1,30}';
 Route::post('employees/batch', [V1::class, 'batch'])->middleware(K::class.':employees.batch');
+// Evan team (12-12-2026): general data the public applications need (PublicDataController)
+Route::post('employees/by-id-card', [\App\Http\Controllers\Hris\Api\PublicDataController::class, 'byIdCard'])->middleware(K::class.':employees.id-card');
+Route::get('payroll/periods', [\App\Http\Controllers\Hris\Api\PublicDataController::class, 'payrollPeriods'])->middleware(K::class.':payroll.periods');
+Route::get('payroll/cutoff', [\App\Http\Controllers\Hris\Api\PublicDataController::class, 'payrollCutoff'])->middleware(K::class.':payroll.periods');
+Route::post('payroll/criteria-amounts', [\App\Http\Controllers\Hris\Api\PublicDataController::class, 'criteriaAmounts'])->middleware(K::class.':payroll.criteria');
 Route::get('employees', [V1::class, 'search'])->middleware(K::class.':employees.search');
 Route::get('employees/{no}', [V1::class, 'employee'])->where('no', $no)->middleware(K::class.':employees.read');
 Route::get('employees/{no}/status', [V1::class, 'status'])->where('no', $no)->middleware(K::class.':employees.status');
