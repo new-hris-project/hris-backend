@@ -13,18 +13,20 @@ use Throwable;
 /**
  * Webhooks of API v1 (docs/KONTRAK-API-FULL-API.md part 6).
  * scan() finds the events by comparing with what it saw last time (webhook_watch), so no screen of HRIS has to call it:
+ * - employee.created: a new employee record appeared (a New Employee was posted); api-users-new makes the login
+ *   (Evan, 11-12-2026);
  * - employee.deactivated / employee.reactivated: the login state (part 2.2) of an employee changed (a posted termination
  *   whose date passed, an unposted one, or the day after the resign date);
  * - employee.changed: the employee record changed (PCN, Personal Data Change, any save);
  * - master.changed: a master of the API changed (one event per master name);
  * - payslip.published: a payroll run became Posted or Paid.
- * The first scan only remembers the present state. employee.created is not sent until it is decided (open item).
+ * The first scan only remembers the present state.
  * send() posts the due deliveries with an HMAC signature and tries again after 1, 5, 30, 120 and 720 minutes.
  * The body holds keys only (NIK, master name, period), never sensitive data.
  */
 class Webhooks
 {
-    public const EVENTS = ['employee.deactivated', 'employee.reactivated', 'employee.changed', 'master.changed', 'payslip.published'];
+    public const EVENTS = ['employee.created', 'employee.deactivated', 'employee.reactivated', 'employee.changed', 'master.changed', 'payslip.published'];
 
     public function __construct(private SensitiveData $sensitive, private ApiEmployees $employees)
     {
@@ -85,11 +87,16 @@ class Webhooks
         // login state per employee
         $seen = $this->watched('login:');
         $changed = [];
+        $created = [];
         foreach ($this->db()->table('employees')->orderBy('id')->cursor(['employee_no', 'employment_status', 'resign_date']) as $e) {
             $now = $this->employees->status($e)['can_login'] ? '1' : '0';
             $k = 'login:'.$e->employee_no;
             if (($seen[$k] ?? null) !== $now) {
-                if (! $first && isset($seen[$k])) {
+                if (! $first && ! isset($seen[$k])) {
+                    $this->emit('employee.created', ['employee_no' => (string) $e->employee_no]);
+                    $out['employee.created']++;
+                    $created[(string) $e->employee_no] = true;
+                } elseif (! $first) {
                     $ev = $now === '1' ? 'employee.reactivated' : 'employee.deactivated';
                     $this->emit($ev, ['employee_no' => (string) $e->employee_no]);
                     $out[$ev]++;
@@ -104,6 +111,9 @@ class Webhooks
         $top = (string) $this->db()->table('employees')->max('updated_at');
         if (! $first && isset($marks['mark:employees']) && $top > $marks['mark:employees']) {
             foreach ($this->db()->table('employees')->where('updated_at', '>', $marks['mark:employees'])->orderBy('id')->pluck('employee_no') as $no) {
+                if (isset($created[(string) $no])) {
+                    continue; // a new employee is sent as employee.created only
+                }
                 $out['employee.changed'] += $this->emit('employee.changed', ['employee_no' => (string) $no]) > 0 ? 1 : 0;
             }
         }

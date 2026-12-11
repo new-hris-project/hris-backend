@@ -185,7 +185,7 @@ Master kecil dari `hr_master_2026` (`mst_kop_surat`, `mst_tipe_ptkp`, `mst_termi
 |---|---|---|
 | GET | `/org/structure?company_code=` | Pohon SO |
 | GET | `/org/slots?department_code=&position_code=&vacant=1&under=` | Slot dan pemegangnya. `vacant=1` untuk PTK. `under=<so_detail_id>` untuk daftar recruiter (slot di bawah `recruiter_root_so_detail_id`). |
-| GET | `/org/ptk-approvers?employee_no=&company_code=` | Approver PTK berjenjang menurut `ptk-rules` (atasan kotak) |
+| — | (tidak ada `ptk-approvers`) | Approver PTK tetap dihitung aplikasi rekrutmen seperti sebelumnya (Evan, 11-12-2026). HRIS memberi datanya: `masters/ptk-rules` (`attributes.approvers_needed`, `levels_above_requester`, `lowest_requester_group`), `org/slots` dan `employees`. |
 | GET | `/org/report-to?employee_no=` | Report-to menurut SO |
 | GET | `/org/role-holders?role=` | Pemegang peran. Bentuk sama dengan `hris-ess/role-holders` yang sudah ada. |
 
@@ -218,7 +218,7 @@ HRIS mengirim `POST` ke alamat yang didaftarkan tiap aplikasi.
 |---|---|---|
 | `employee.deactivated` | Karyawan menjadi Inactive: pukul 00:00 sehari setelah tanggal resign, atau langsung saat Post kalau tanggalnya sudah lewat | api-users-new: cabut semua token NIK itu dan tolak login berikutnya (wajib, karena token `ess_mobile` tidak kedaluwarsa) |
 | `employee.reactivated` | Terminasi di-Unpost, atau karyawan Inactive kembali Active | api-users-new: buka login |
-| `employee.created` | New Employee di-Post | **Belum diputuskan:** apakah api-users-new membuat akun otomatis? (menunggu Evan) |
+| `employee.created` | New Employee di-Post (record karyawan baru muncul) | api-users-new membuat akun login (keputusan Evan, 11-12-2026). Karyawan baru tidak dikirim lagi sebagai `employee.changed`. |
 | `employee.changed` | PCN atau Personal Data Change di-Post | api-ess |
 | `master.changed` | Master berubah | api-ess, portal |
 | `payslip.published` | Payroll di-Post / slip dikirim | api-ess (notifikasi) |
@@ -262,7 +262,7 @@ HRIS mengirim `POST` ke alamat yang didaftarkan tiap aplikasi.
 |---|---|
 | api-users-new | `employees/{no}/status`, `employees/{no}`, `employees/batch`, `employees/{no}/superiors` |
 | api-ess | semua `employees/*`, `masters/*`, `org/*`, `personal-data-changes`, `offboarding/*` |
-| portal | `employees` (cari), `masters/*`, `org/slots`, `org/ptk-approvers`, `org/report-to`, `new-employees` |
+| portal | `employees` (cari), `masters/*`, `org/slots`, `org/report-to`, `new-employees` |
 | psikotes | `employees/{no}`, `masters/companies`, `masters/locations` |
 | web-career | `masters/*` (master publik saja) |
 
@@ -281,7 +281,7 @@ HRIS mengirim `POST` ke alamat yang didaftarkan tiap aplikasi.
 
 ## 11. Yang masih terbuka
 
-1. `employee.created`: apakah api-users-new membuat akun otomatis saat New Employee di-Post? (Evan)
+1. ~~`employee.created`~~: dijawab Evan 11-12-2026, akun login dibuat saat karyawan di-Post.
 2. Inventaris field per aplikasi dari tim Evan, untuk melengkapi bagian 1.2 dan 9.
 3. Daftar field medical dan dinas yang dibutuhkan payroll dan laporan biaya tiket (tim HRIS mengirim ke Evan).
 4. Alamat webhook tiap aplikasi (diberikan saat endpoint penerimanya dibuat).

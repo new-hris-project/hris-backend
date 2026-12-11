@@ -55,6 +55,13 @@ class ApiWebhookTest extends HrisTestCase
         $this->assertSame([1, 1, 1], [$found['employee.deactivated'], $found['employee.changed'], $found['master.changed']]);
         // nothing new on the next scan
         $this->assertSame(0, array_sum($hooks->scan()));
+        // a posted New Employee: employee.created only (api-users-new makes the login), not employee.changed
+        $row = (array) DB::connection('hris_owner')->table('employees')->where('employee_no', '9900000001')->first();
+        unset($row['id']);
+        DB::connection('hris_owner')->table('employees')->insert(['employee_no' => '9900000002', 'resign_date' => null, 'updated_at' => now()->addSeconds(2)->format('Y-m-d H:i:s')] + $row);
+        $new = $hooks->scan();
+        $this->assertSame([1, 0], [$new['employee.created'], $new['employee.changed']]);
+        DB::connection('hris_owner')->table('webhook_deliveries')->where('event', 'employee.created')->delete();
 
         Http::fake(['hooks.test/*' => Http::response('', 204)]);
         $this->assertSame(['sent' => 3, 'retry' => 0, 'failed' => 0], $hooks->send());
