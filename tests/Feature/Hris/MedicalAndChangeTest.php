@@ -91,11 +91,12 @@ class MedicalAndChangeTest extends HrisTestCase
         $add = fn (array $changes) => $this->api('POST', 'data-changes', ['employee_no' => '0012', 'effective_date' => '2026-12-01', 'reason' => 'Koreksi', 'document' => 'KK.pdf', 'changes' => $changes]);
         $add([['field' => 'kode_agama', 'to' => 'R1']])->assertStatus(422);
         $add([['field' => 'base_salary', 'to' => '1']])->assertStatus(422);
-        $add([['field' => '__idcard', 'type' => 'KTP', 'to' => '3171000000000013']])->assertStatus(201);
+        // a KTP of another active employee is refused at once (11-12-2026), not only when the change is posted
+        $this->assertSame('KTP: this number is used by another active employee.', $add([['field' => '__idcard', 'type' => 'KTP', 'to' => '3171000000000013']])->assertStatus(422)->json('errors')['changes.0.to'][0]);
+        $add([['field' => '__idcard', 'type' => 'KTP', 'to' => '3171000000000015']])->assertStatus(201);
         $r = $this->api('GET', 'data-changes')->json('data.0');
-        $this->assertSame('3171000000000013', $r['changes'][0]['to']);
+        $this->assertSame('3171000000000015', $r['changes'][0]['to']);
         $this->api('POST', "data-changes/{$r['id']}/approve", ['version' => 1])->assertOk();
-        $this->api('POST', "data-changes/{$r['id']}/post", ['version' => 2])->assertStatus(409);
         $this->api('POST', "data-changes/{$r['id']}/cancel", ['version' => 2])->assertOk();
 
         $x = $add([['field' => 'kode_agama', 'to' => 'Agama Dua'], ['field' => 'nama', 'to' => ' person  baru '], ['field' => '__idcard', 'type' => 'KTP', 'to' => '3171 0000 0000 9999']])->assertStatus(201)->json('data');
