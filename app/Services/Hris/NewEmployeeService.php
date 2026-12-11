@@ -575,8 +575,10 @@ class NewEmployeeService
                 $d[$part][$k] = $code;
             }
         }
-        $template = (string) ($this->master('/lokasi', $e['location'])['kode_bpjs_tk'] ?? '');
-        if ($template !== '') {
+        // the template of the payroll location is the default; an expatriate, aviation or consultant template stays when chosen
+        // (data of 11-12-2026: those differ per employee, not per location)
+        $template = (string) ($this->master('/lokasi', (string) $p['payroll_location_code'])['kode_bpjs_tk'] ?? '');
+        if ($template !== '' && $d['bpjs_employment']['template'] === '') {
             $d['bpjs_employment']['template'] = $template;
         }
     }
