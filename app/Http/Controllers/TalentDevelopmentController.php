@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\BiodataModel;
+use App\Models\Compat\BiodataModel;
 use App\Models\TrnTalentDevelopmentModel;
 use App\Models\TrnTalentDevelopmentTargetModel;
 use Carbon\Carbon;
@@ -43,8 +43,8 @@ class TalentDevelopmentController extends BaseController
                 $query->where('trn_talent_development.id', 'like', "%$text%")
                     ->orWhere('trn_talent_development.nik_staff', 'like', "%$text%")
                     ->orWhere('trn_talent_development.nik_leader', 'like', "%$text%")
-                    ->orWhereHas('staff', fn ($q) => $q->where('nama', 'like', "%$text%"))
-                    ->orWhereHas('leader', fn ($q) => $q->where('nama', 'like', "%$text%"));
+                    ->orWhereHrisHas('staff', fn ($q) => $q->where('nama', 'like', "%$text%"))
+                    ->orWhereHrisHas('leader', fn ($q) => $q->where('nama', 'like', "%$text%"));
             });
         }
 

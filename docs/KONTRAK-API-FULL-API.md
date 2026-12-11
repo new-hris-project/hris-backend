@@ -175,6 +175,8 @@ Isi satu record master: `code` (string), `name` (string), `active` (boolean), `u
 | `trn_cutoff_period` | `payroll-cutoffs?year=` |
 | `mst_talent_request_rule` | `ptk-rules` |
 
+**Master payroll (scope `masters.payroll`, dibuat tim Evan 12-12-2026, untuk C&B portal):** `bpjs-employment`, `bpjs-health`, `bpjs-employment-npp`, `bpjs-health-npp`, `salary-templates`, `salary-criteria`, `salary-item-groups`, `tax-templates`, `tax-ter-rates`, `ptkp`, `job-allowance-rates`, `minimum-wages`. Nominal ikut dikirim; nilai yang disegel kunci gaji (`s1:...`) tidak. `masters.read` saja tidak membuka master ini.
+
 Master kecil dari `hr_master_2026` (`mst_kop_surat`, `mst_tipe_ptkp`, `mst_terminasi`, `mst_pelanggaran`, `mst_tingkat_peringatan*`, `mst_penomoran`, dan lain-lain) menjadi koleksi di `master_records` HRIS. Nama `{name}`-nya ditambahkan ke tabel ini bila ada aplikasi lain yang membutuhkannya.
 
 ---
@@ -189,7 +191,7 @@ Master kecil dari `hr_master_2026` (`mst_kop_surat`, `mst_tipe_ptkp`, `mst_termi
 | GET | `/org/report-to?employee_no=` | Report-to menurut SO |
 | GET | `/org/role-holders?role=` | Pemegang peran. Bentuk sama dengan `hris-ess/role-holders` yang sudah ada. |
 
-Isi slot: `so_detail_id`, `parent_so_detail_id`, `company_code`, `department_code`, `position_code`, `job_title_code`, `job_level_code`, `holder_employee_no` (null bila vacant), `vacant` (boolean).
+Isi slot: `so_detail_id`, `parent_so_detail_id`, `company_code`, `department_code`, `position_code`, `job_title_code`, `job_level_code`, `holder_employee_no` (null bila vacant), `vacant` (boolean). Tambahan 11-12-2026 (api-ess, full-api): `budget` (jumlah kursi slot; kursi kosong = `budget` − jumlah `holders`). `?history=1` (tambahan 11-12-2026, api-ess): ikut slot yang sudah berakhir dan pemegang lama; tiap `holders[]` lalu punya `end_date`. `holder_employee_no` dan `vacant` tetap hanya dari pemegang yang berlaku hari ini. Tanpa `history` isi tidak berubah.
 
 ---
 
@@ -224,6 +226,43 @@ HRIS mengirim `POST` ke alamat yang didaftarkan tiap aplikasi.
 | `payslip.published` | Payroll di-Post / slip dikirim | api-ess (notifikasi) |
 
 ---
+
+### 2.3 Cari karyawan lewat nomor kartu (tim Evan, 12-12-2026)
+
+| Method | Endpoint | Isi |
+|---|---|---|
+| POST | `/employees/by-id-card` body `{type, number}` | `data: [{employee_no, full_name, active, termination_date}]` dari kartu aktif yang hash nomornya cocok. Nomor tidak dikirim balik; POST agar nomor tidak masuk URL/log. Scope `employees.id-card`. |
+
+### 7.1 Periode payroll yang sudah diposting (tim Evan, 12-12-2026)
+
+| Method | Endpoint | Isi |
+|---|---|---|
+| GET | `/payroll/periods?employee_no=&company_code=&type=&from=YYYY-MM&to=YYYY-MM` | Run payroll Posted/Transferred/Paid tanpa nominal: `code, type, period, status, cutoff_date, transfer_date, payment_date`. Dengan `employee_no`/`company_code`: hanya run yang punya hasil Posted karyawan/perusahaan itu. Scope `payroll.periods`. Dipakai api-ess untuk mengunci koreksi absensi bulan yang sudah diposting. |
+
+### 7.2 Cut-off dan Salary by Criteria untuk calon karyawan (tim Evan, 12-12-2026)
+
+| Method | Endpoint | Isi |
+|---|---|---|
+| GET | `/payroll/cutoff?month=YYYY-MM` | Cut-off Payroll Policy (`pay.cutoff`, default 16): `{month, cutoff_day, cutoff_date}`. `cutoff_date` = tanggal bergabung terakhir yang masih dibayar bulan itu (hari cut-off − 1, maks akhir bulan). Scope `payroll.periods`. Portal: tanggal mulai PPh/BPJS di kiriman Onboarding → New Employee (dulu `payroll_2026.trn_cutoff_period`). |
+| POST | `/payroll/criteria-amounts` | Body `{date: YYYY-MM-DD, salary_items: [kode], job: {company_code, location_code, payroll_location_code, department_code, job_title_code, job_level_code, employee_type_code, point_of_hire}}`. HRIS mencocokkan Salary by Criteria dengan aturan payroll/New Employee (`Engine::criteriaOfJob`). Jawaban `{date, items: [{code, amount (teks), prorate, matched: [{criterion, value}]}], no_criteria: [kode], not_for_new_hire: [kode]}`. `no_criteria` = tidak ada kriteria aktif yang berlaku; `not_for_new_hire` = "Paid from Salary Decision". Kode yang tidak cocok tidak muncul. Scope baru `payroll.criteria` (hanya portal). 400 + `fields` bila input salah. |
+
+### 7.3 Pengaturan C&B Proposal (master, tim Evan, 12-12-2026)
+
+Pengaturan yang hanya dipakai C&B Proposal portal (dulu kolom/tabel `payroll_2026`), sekarang master HRIS dengan layar **Recruitment › Configuration › C&B Proposal Settings** (`/recruitment_cnb_settings`, 9 tab). Dibaca lewat `GET /masters/{name}` (scope `masters.payroll`).
+
+| Nama v1 | Koleksi | Kunci | Isi | Dulu |
+|---|---|---|---|---|
+| `cnb-salary-items` | `/cnb_setting/item` | kode | `jenis` (Individual, Editable, Items by Criteria, Items by Schedule, BPJS Ketenagakerjaan, BPJS Kesehatan by Employee/Company, PPh-21), `tampil`, `kategori` (gross/net/annual), `rumus`, `tampil_awal`, `bpjs` (jht_tk/jp_tk), `urutan` | `mst_komponen_gaji.type`, `is_cnb`, `kategori`, `formula_cnb`, `init_show_cnb_proposal`; `mst_bpjs_komponen_gaji`; urutan `mst_template_gaji_detail` |
+| `cnb-company-templates` | `/cnb_setting/company_template` | perusahaan + template | `is_default` | `trn_template_gaji_perusahaan` |
+| `cnb-bpjs-formulas` | `/cnb_setting/bpjs_formula` | template + jenis (BPJS TK/BPJS Kesehatan) + kode BPJS | `rumus` (kode dijumlah `+`) | `mst_bpjs_tk_formula`, `mst_bpjs_kes_formula` |
+| `cnb-bpjs-employment-map` | `/cnb_setting/bpjs_tk_map` | perusahaan + lokasi + tipe karyawan + BPJS TK | | `mst_bpjs_tk_detail` |
+| `cnb-bpjs-health-map` | `/cnb_setting/bpjs_kes_map` | tingkat jabatan + BPJS Kes | | `mst_bpjs_kes_detail` |
+| `cnb-npp-employment-map` | `/cnb_setting/npp_tk_map` | perusahaan + lokasi + tingkat jabatan | `kode_npp` | `mst_npp_bpjs_tk_detail` |
+| `cnb-npp-health-map` | `/cnb_setting/npp_kes_map` | perusahaan + tingkat jabatan | `kode_npp` | `mst_npp_bpjs_kes_detail` |
+| `cnb-tax-office-map` | `/cnb_setting/kpp_map` | perusahaan + lokasi + tingkat jabatan | `kode_kpp` | `mst_kpp_detail` |
+| `cnb-tax-template-map` | `/cnb_setting/pph_template_map` | perusahaan + lokasi + tipe karyawan | `kode_pph_template` (kode PPh 21 Template HRIS) | `mst_template_pph_detail_kriteria` |
+
+Juga ditambah ke master payroll: `tax-offices` (`/kpp`), `tax-rates` (`/pph_pajak`). Pengisian awal sekali dari `payroll_2026`: `database/full-api/cnb-settings-from-payroll.sql` (INSERT IGNORE, `legacy_table`/`legacy_id`).
 
 ## 7. Slip gaji
 
@@ -261,8 +300,8 @@ HRIS mengirim `POST` ke alamat yang didaftarkan tiap aplikasi.
 | Key | Endpoint |
 |---|---|
 | api-users-new | `employees/{no}/status`, `employees/{no}`, `employees/batch`, `employees/{no}/superiors` |
-| api-ess | semua `employees/*`, `masters/*`, `org/*`, `personal-data-changes`, `offboarding/*` |
-| portal | `employees` (cari), `masters/*`, `org/slots`, `org/report-to`, `new-employees` |
+| api-ess | semua `employees/*` (termasuk `by-id-card`), `masters/*` (tanpa master payroll), `org/*`, `payroll/periods`, `personal-data-changes`, `offboarding/*` |
+| portal | `employees` (cari), `masters/*` termasuk master payroll + pengaturan C&B (`masters.payroll`), `org/slots`, `org/report-to`, `payroll/periods`, `payroll/cutoff`, `payroll/criteria-amounts` (`payroll.criteria`), `new-employees` |
 | psikotes | `employees/{no}`, `masters/companies`, `masters/locations` |
 | web-career | `masters/*` (master publik saja) |
 

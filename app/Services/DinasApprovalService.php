@@ -4,7 +4,7 @@
 
 namespace App\Services;
 
-use App\Models\BiodataModel;
+use App\Models\Compat\BiodataModel;
 use App\Models\TrnDinasNewApprovalModel;
 use App\Models\TrnDinasNewModel;
 use Carbon\Carbon;

@@ -171,7 +171,9 @@ class V1Controller extends Controller
 
     public function masterList(Request $r): JsonResponse
     {
-        return $this->cached($r, ['data' => $this->masters->catalog(ApiClients::masterNames($r))]);
+        $payroll = in_array('masters.payroll', (array) ($r->attributes->get('api_client')['scopes'] ?? []), true);
+
+        return $this->cached($r, ['data' => $this->masters->catalog(ApiClients::masterNames($r), $payroll)]);
     }
 
     public function master(Request $r, string $name): JsonResponse
@@ -206,7 +208,9 @@ class V1Controller extends Controller
             $rows = $q->forPage($p[0], $p[1])->get();
         }
 
-        return $this->cached($r, ['data' => $rows->map(fn ($x) => $this->masters->present($x))->values()->all(),
+        $amounts = ApiMasters::isPayroll($name);
+
+        return $this->cached($r, ['data' => $rows->map(fn ($x) => $this->masters->present($x, $amounts))->values()->all(),
             'meta' => ['page' => $p[0], 'per_page' => $p[1], 'total' => $total]]);
     }
 
@@ -215,6 +219,6 @@ class V1Controller extends Controller
         $c = ApiMasters::collection($name);
         $row = $c ? $this->masters->query($c)->whereRaw('UPPER(record_key) = ?', [strtoupper($code)])->first() : null;
 
-        return $row ? $this->cached($r, ['data' => $this->masters->present($row)]) : ApiClients::error(404, 'master_not_found', 'Master not found');
+        return $row ? $this->cached($r, ['data' => $this->masters->present($row, ApiMasters::isPayroll($name))]) : ApiClients::error(404, 'master_not_found', 'Master not found');
     }
 }

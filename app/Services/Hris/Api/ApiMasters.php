@@ -23,21 +23,46 @@ class ApiMasters
         'family-relations' => '/family_relation', 'id-card-types' => '/id_card_type', 'education-levels' => '/jenjang_pendidikan',
     ];
 
+    /**
+     * Payroll masters (rates, ceilings, tax tables) for the C&B proposal of the recruitment portal (Evan team, 12-12-2026). Read only
+     * with the scope masters.payroll (masters.read alone does not open them), and only these keep their amounts. A sealed value
+     * (salary key, "s1:...") is never sent.
+     */
+    public const PAYROLL = [
+        'bpjs-employment' => '/bpjs_tk', 'bpjs-health' => '/bpjs_kesehatan',
+        'bpjs-employment-npp' => '/npp_bpjs_tk', 'bpjs-health-npp' => '/npp_bpjs_kes',
+        'salary-templates' => '/template_gaji', 'salary-criteria' => '/kriteria_gaji', 'salary-item-groups' => '/group_komponen_gaji',
+        'tax-templates' => '/pph_template', 'tax-ter-rates' => '/pph_ter', 'ptkp' => '/ptkp',
+        'job-allowance-rates' => '/biaya_jabatan', 'minimum-wages' => '/umr', 'tax-offices' => '/kpp', 'tax-rates' => '/pph_pajak',
+        // the C&B proposal settings (Recruitment > C&B Proposal Settings), copied once from the old payroll database
+        'cnb-salary-items' => '/cnb_setting/item', 'cnb-company-templates' => '/cnb_setting/company_template',
+        'cnb-bpjs-formulas' => '/cnb_setting/bpjs_formula', 'cnb-bpjs-employment-map' => '/cnb_setting/bpjs_tk_map',
+        'cnb-bpjs-health-map' => '/cnb_setting/bpjs_kes_map', 'cnb-npp-employment-map' => '/cnb_setting/npp_tk_map',
+        'cnb-npp-health-map' => '/cnb_setting/npp_kes_map', 'cnb-tax-office-map' => '/cnb_setting/kpp_map',
+        'cnb-tax-template-map' => '/cnb_setting/pph_template_map',
+    ];
+
     /** fields of a record that are never sent (amounts) */
     private const HIDDEN = ['nominal', 'amount', 'upah', 'gaji', 'nilai'];
 
     public static function collection(string $name): ?string
     {
-        return self::NAMES[strtolower($name)] ?? null;
+        return self::NAMES[strtolower($name)] ?? self::PAYROLL[strtolower($name)] ?? null;
     }
 
-    public function catalog(?array $only): array
+    public static function isPayroll(string $name): bool
     {
-        $times = DB::connection('hris')->table('master_records')->whereIn('collection', array_values(self::NAMES))
+        return isset(self::PAYROLL[strtolower($name)]);
+    }
+
+    public function catalog(?array $only, bool $payroll = false): array
+    {
+        $names = $payroll ? self::NAMES + self::PAYROLL : self::NAMES;
+        $times = DB::connection('hris')->table('master_records')->whereIn('collection', array_values($names))
             ->groupBy('collection')->selectRaw('collection, MAX(updated_at) AS t')->pluck('t', 'collection');
         $out = [];
-        foreach (self::NAMES as $name => $c) {
-            if ($only === null || in_array($name, $only, true)) {
+        foreach ($names as $name => $c) {
+            if ($only === null || in_array($name, $only, true) || isset(self::PAYROLL[$name])) {
                 $out[] = ['name' => $name, 'updated_at' => ApiEmployees::time($times[$c] ?? null)];
             }
         }
@@ -51,22 +76,40 @@ class ApiMasters
             ->select(['id', 'record_key', 'name', 'parent_key', 'status', 'effective_from', 'effective_to', 'data', 'updated_at']);
     }
 
-    public function present(object $r): array
+    /** @param  bool  $amounts  a payroll master (PAYROLL): the amounts are sent, sealed values are not */
+    public function present(object $r, bool $amounts = false): array
     {
         $data = json_decode((string) $r->data, true) ?: [];
         foreach (['kode', 'nama'] as $k) {
             unset($data[$k]);
         }
         foreach (array_keys($data) as $k) {
-            foreach (self::HIDDEN as $h) {
+            foreach ($amounts ? [] : self::HIDDEN as $h) {
                 if (str_contains(strtolower((string) $k), $h)) {
                     unset($data[$k]);
                 }
             }
         }
+        if ($amounts) {
+            $data = self::unsealed($data);
+        }
 
         return ['code' => (string) $r->record_key, 'name' => $r->name, 'parent_code' => $r->parent_key, 'active' => $r->status === 'Active',
             'effective_from' => ApiEmployees::date($r->effective_from), 'effective_to' => ApiEmployees::date($r->effective_to),
             'attributes' => (object) $data, 'updated_at' => ApiEmployees::time($r->updated_at)];
+    }
+
+    /** drops values sealed with a HRIS key (strings "s1:..."), at any depth */
+    private static function unsealed(array $data): array
+    {
+        foreach ($data as $k => $v) {
+            if (is_array($v)) {
+                $data[$k] = self::unsealed($v);
+            } elseif (is_string($v) && preg_match('/^s\d+:[0-9a-f]{8}:/', $v)) {
+                unset($data[$k]);
+            }
+        }
+
+        return $data;
     }
 }

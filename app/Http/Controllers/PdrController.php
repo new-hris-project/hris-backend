@@ -2,9 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\BiodataModel;
-use App\Models\LokasiGrupModel;
-use App\Models\LokasiModel;
+use App\Models\Compat\BiodataModel;
+use App\Models\Compat\LokasiGrupModel;
+use App\Models\Compat\LokasiModel;
 use App\Models\MstKompetensiPdrModel;
 use App\Models\TrnPdrDetailModel;
 use App\Models\TrnPdrModel;

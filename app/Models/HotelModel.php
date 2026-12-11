@@ -2,6 +2,9 @@
 
 namespace App\Models;
 
+use App\Models\Compat\KotaModel;
+use App\Models\Compat\TingkatJabatanModel;
+
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 

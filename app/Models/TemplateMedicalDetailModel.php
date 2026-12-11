@@ -2,6 +2,10 @@
 
 namespace App\Models;
 
+use App\Models\Compat\StatusPernikahanModel;
+use App\Models\Compat\TipeKaryawanModel;
+use App\Models\Compat\TrnRiwayatTipeKaryawanModel;
+
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;

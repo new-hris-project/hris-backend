@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Models\Compat\BiodataModel;
+
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class TrnActivityModel extends ParentModel

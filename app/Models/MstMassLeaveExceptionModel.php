@@ -4,6 +4,8 @@
 
 namespace App\Models;
 
+use App\Models\Compat\BiodataModel;
+
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /** Table mst_mass_leave_exception in ess_master: an employee who still works on the dates of a potong_cuti = 0 mass leave row. */

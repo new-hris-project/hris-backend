@@ -163,6 +163,14 @@ abstract class LegacyModuleController extends HrisController
     /** runs the route: by default the old route of routes/api.php in this process; a module rewritten on HRIS answers itself */
     protected function run(string $name, Request $sub, array $params, string $nik)
     {
+        \App\Models\Compat\CompatRelations::register();
+        // full-api: the old master lists come from hris_api.master_records, never from hr_master / payroll (same answer)
+        if (isset(\App\Services\Hris\LegacyMasterLists::ROUTES[$name])) {
+            [$status, $body] = app(\App\Services\Hris\LegacyMasterLists::class)->answer($name, $sub->query());
+
+            return response()->json($body, $status);
+        }
+
         return $this->dispatch($sub);
     }
 

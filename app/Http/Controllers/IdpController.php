@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\BiodataModel;
+use App\Models\Compat\BiodataModel;
 use App\Models\MstDevelopmentTypeModel;
 use App\Models\MstKompetensiModel;
 use App\Models\TrnIdpModel;
@@ -145,20 +145,20 @@ class IdpController extends BaseController
 
         if ($text !== '') {
             $builder->where(function ($query) use ($text) {
-                $query->whereHas('staff', function ($query) use ($text) {
+                $query->whereHrisHas('staff', function ($query) use ($text) {
                     $query->where('nama', 'like', "%$text%");
-                })->orWhereHas('leader', function ($query) use ($text) {
+                })->orWhereHrisHas('leader', function ($query) use ($text) {
                     $query->where('nama', 'like', "%$text%");
                 })->orWhere('tipe_idp', 'like', "%$text%");
             });
         }
         if ($mentor !== '') {
-            $builder->whereHas('leader', function ($query) use ($mentor) {
+            $builder->whereHrisHas('leader', function ($query) use ($mentor) {
                 $query->where('nama', 'like', "%$mentor%");
             });
         }
         if ($mentee !== '') {
-            $builder->whereHas('staff', function ($query) use ($mentee) {
+            $builder->whereHrisHas('staff', function ($query) use ($mentee) {
                 $query->where('nama', 'like', "%$mentee%");
             });
         }
@@ -506,7 +506,7 @@ class IdpController extends BaseController
     private function idp_builder()
     {
         return TrnIdpModel::whereNull('canceled_at')
-            ->whereHas('staff', function ($query) {
+            ->whereHrisHas('staff', function ($query) {
                 $query->where(function ($query) {
                     $query->whereNull('tanggal_resign')->orWhere('tanggal_resign', '0000-00-00');
                 });
@@ -829,7 +829,7 @@ class IdpController extends BaseController
             };
             $builder->whereHas('idp', function ($query) use ($name_filter) {
                 $query->where(function ($query) use ($name_filter) {
-                    $query->whereHas('leader', $name_filter)->orWhereHas('staff', $name_filter);
+                    $query->whereHrisHas('leader', $name_filter)->orWhereHrisHas('staff', $name_filter);
                 });
             });
         }

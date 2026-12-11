@@ -8,7 +8,7 @@ use App\Models\MstDinasMetodePembayaranModel;
 use App\Models\MstDinasRoomTypeModel;
 use App\Models\MstHotelRoomTypeModel;
 use App\Models\MstTransportOperatorModel;
-use App\Models\PerusahaanModel;
+use App\Models\Compat\PerusahaanModel;
 use App\Models\TrnDinasHotelModel;
 use App\Models\TrnDinasHotelRoomModel;
 use App\Models\TrnDinasNewModel;

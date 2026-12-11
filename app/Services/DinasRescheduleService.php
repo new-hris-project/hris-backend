@@ -4,7 +4,7 @@
 
 namespace App\Services;
 
-use App\Models\BiodataModel;
+use App\Models\Compat\BiodataModel;
 use App\Models\TrnDinasHotelModel;
 use App\Models\TrnDinasRescheduleRequestModel;
 use App\Models\TrnDinasRescheduleItemModel;

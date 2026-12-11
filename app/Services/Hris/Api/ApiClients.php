@@ -18,8 +18,8 @@ class ApiClients
     public const PRESETS = [
         'api-users-new' => [['employees.status', 'employees.read', 'employees.batch', 'employees.superiors'], 6000],
         'api-ess' => [['employees.read', 'employees.batch', 'employees.search', 'employees.status', 'employees.superiors', 'employees.subordinates',
-            'employees.details', 'masters.read', 'fields.personal', 'org.read', 'pdc.read', 'pdc.write'], 6000],
-        'portal' => [['employees.search', 'masters.read', 'org.read'], 1200],
+            'employees.details', 'employees.id-card', 'masters.read', 'fields.personal', 'org.read', 'pdc.read', 'pdc.write', 'payroll.periods'], 6000],
+        'portal' => [['employees.search', 'masters.read', 'masters.payroll', 'org.read', 'payroll.periods', 'payroll.criteria'], 1200],
         'psikotes' => [['employees.read', 'masters.read:companies|locations'], 600],
         'web-career' => [['masters.read:companies|locations|countries|provinces|cities|religions|schools|majors'], 1200],
     ];
@@ -52,6 +52,10 @@ class ApiClients
     {
         if ($scope === 'masters.read') {
             $name = strtolower((string) $request->route('name'));
+            // payroll masters keep their amounts: only for a key with masters.payroll
+            if ($name !== '' && ApiMasters::isPayroll($name)) {
+                return in_array('masters.payroll', $client['scopes'], true);
+            }
             foreach ($client['scopes'] as $s) {
                 if ($s === 'masters.read' || ($name !== '' && str_starts_with($s, 'masters.read:') && in_array($name, explode('|', substr($s, 13)), true))) {
                     return true;

@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\ActivityModel;
-use App\Models\KotaModel;
+use App\Models\Compat\KotaModel;
 use App\Models\MstDinasRouteTypeModel;
 use App\Models\TrnCandidateModel;
 use App\Models\TrnDinasHotelModel;

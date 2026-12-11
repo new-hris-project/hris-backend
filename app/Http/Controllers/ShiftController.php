@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\LokasiModel;
+use App\Models\Compat\LokasiModel;
 use App\Models\ShiftAssignmentModel;
 use App\Models\ShiftDetailModel;
 use App\Models\ShiftModel;
@@ -39,7 +39,7 @@ class ShiftController extends BaseController
                     $query->where(fn(Builder $q) => $q->where('kode', 'like', $like)
                         ->orWhere('nama', 'like', $like)
                         ->orWhereHas('shift_assignment', fn(Builder $a) => $a->where('kode_lokasi', 'like', $like)
-                            ->orWhereHas('lokasi', fn(Builder $l) => $l->where('nama', 'like', $like))));
+                            ->orWhereHrisHas('lokasi', fn(Builder $l) => $l->where('nama', 'like', $like))));
                 })
                 ->orderBy('kode')
                 ->paginate($limit);

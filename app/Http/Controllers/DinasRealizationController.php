@@ -59,7 +59,7 @@ class DinasRealizationController extends DinasOMController
                         ->orWhereHas($relation.'.leg', fn ($leg) => $leg->where('id_dinas', 'like', $like))
                         ->orWhereHas('passenger', fn ($p) => $p->where('nik', 'like', $like)
                             ->orWhere('guest_name', 'like', $like)
-                            ->orWhereHas('biodata', fn ($b) => $b->where('nama', 'like', $like)));
+                            ->orWhereHrisHas('biodata', fn ($b) => $b->where('nama', 'like', $like)));
                 });
             })
             ->with(array_merge(

@@ -436,12 +436,12 @@ class DinasDashboardController extends BaseController
             return [];
         }
 
-        return \App\Models\PerusahaanModel::query()->whereIn('kode', $codes)->pluck('nama', 'kode')->all();
+        return \App\Models\Compat\PerusahaanModel::query()->whereIn('kode', $codes)->pluck('nama', 'kode')->all();
     }
 
     private function companies(): array
     {
-        return \App\Models\PerusahaanModel::query()->orderBy('nama')->get(['kode', 'nama'])
+        return \App\Models\Compat\PerusahaanModel::query()->orderBy('nama')->get(['kode', 'nama'])
             ->map(fn ($p) => ['kode' => (string) $p->kode, 'nama' => $p->nama])->values()->all();
     }
 
@@ -452,6 +452,6 @@ class DinasDashboardController extends BaseController
             return [];
         }
 
-        return \App\Models\BiodataModel::query()->whereIn('nik', $niks)->pluck('nama', 'nik')->all();
+        return \App\Models\Compat\BiodataModel::query()->whereIn('nik', $niks)->pluck('nama', 'nik')->all();
     }
 }

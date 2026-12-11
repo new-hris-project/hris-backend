@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Models\Compat\LokasiModel;
+
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /** Table mst_shift_assignment in ess_master: the location that uses a shift. One location has at most one shift (unique kode_lokasi). */

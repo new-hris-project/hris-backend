@@ -4,14 +4,13 @@
 
 namespace App\Services;
 
-use App\Models\BiodataModel;
+use App\Models\Compat\BiodataModel;
 use App\Models\HotelModel;
-use App\Models\KotaModel;
+use App\Models\Compat\KotaModel;
 use App\Models\MstTransportLocationCityModel;
 use App\Models\MstTransportLocationModel;
 use App\Models\MstTransportOperatorModel;
 use App\Models\TrnDinasNewModel;
-use App\Models\TrnKartuTandaPengenalModel;
 use App\Models\TrnDinasTransportModel;
 use App\Models\TrnDinasHotelModel;
 use Carbon\Carbon;
@@ -123,9 +122,12 @@ class DinasRuleService
         if ($ktp === '') {
             return false;
         }
-        return TrnKartuTandaPengenalModel::where('tipe_kartu', 'KTP')->where('nomor_kartu', $ktp)
-            ->whereHas('biodata', fn($q) => $q->where(fn($q) => $q->whereNull('tanggal_resign')->orWhere('tanggal_resign', '0000-00-00')))
-            ->exists();
+        // full-api: the KTP of HRIS (employee_details id_card, number kept as a hash), employee not resigned
+        $hash = app(\App\Services\Hris\SensitiveData::class)->hash('employee:id_card', $ktp);
+
+        return \Illuminate\Support\Facades\DB::connection('hris')->table('employee_details as d')->join('employees as e', 'e.id', '=', 'd.employee_id')
+            ->where('d.section', 'id_card')->where('d.is_active', true)->where('d.number_hash', $hash)->whereRaw('LOWER(d.type_code) = ?', ['ktp'])
+            ->whereNull('e.resign_date')->exists();
     }
 
     /** Job level as a number, same math as ESS get_hotel: A1 = 101, C5 = 305, J = 1000. */

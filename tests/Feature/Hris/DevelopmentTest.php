@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\DB;
  */
 class DevelopmentTest extends HrisTestCase
 {
+    use Concerns\SeedsHrisData;
+
     protected function setUp(): void
     {
         $_ENV['HRIS_BUSINESS_TRIP'] = $_SERVER['HRIS_BUSINESS_TRIP'] = 'on';
@@ -63,11 +65,15 @@ class DevelopmentTest extends HrisTestCase
 
     public function test_talent_development_is_its_own_program_and_a_target_with_progress_is_locked(): void
     {
-        $leader = DB::table(config('database.connections.'.config('database.default').'.database').'.mst_biodata')->whereNull('tanggal_resign')->value('nik');
-        $staff = DB::table(config('database.connections.'.config('database.default').'.database').'.mst_biodata')->whereNull('tanggal_resign')->where('nik', '!=', $leader)->value('nik');
+        // the local talent_development of the test still has its foreign keys to mst_biodata (dropped in talent_development_api):
+        // the NIKs are taken from there and made HRIS employees (hris_test), which the code reads (full-api)
+        $bio = config('database.connections.'.config('database.default').'.database').'.mst_biodata';
+        [$leader, $staff] = array_pad(DB::table($bio)->whereNull('tanggal_resign')->orderBy('nik')->limit(2)->pluck('nik')->map(fn ($n) => (string) $n)->all(), 2, null);
         if (! $leader || ! $staff) {
             $this->markTestSkipped('The local hr_master has no two active employees.');
         }
+        $this->hrisEmployee($leader, 'Leader Test');
+        $this->hrisEmployee($staff, 'Staff Test');
         $this->account('td', $this->group('TD', 'Ordinary', ['/talent_development' => ['Add', 'Edit', 'Delete']]), ['employee_no' => 'E221']);
         $this->signIn('td')->assertOk();
         $t = fn (array $more = []) => $more + ['target' => 'Daily report', 'deskripsi' => 'Fill the log', 'periode' => 'daily', 'due_date' => '2027-12-31'];
@@ -108,16 +114,26 @@ class DevelopmentTest extends HrisTestCase
 
     public function test_pdr_is_kept_in_trn_pdr_with_a_score_for_every_competency_once_per_staff_per_year(): void
     {
+        // the local talent_development of the test still has its foreign keys to mst_biodata (dropped in talent_development_api):
+        // the NIKs are taken from there and made HRIS employees (hris_test), which the code reads (full-api)
         $bio = config('database.connections.'.config('database.default').'.database').'.mst_biodata';
-        [$leader, $staff] = array_pad(DB::table($bio)->whereNull('tanggal_resign')->limit(2)->pluck('nik')->all(), 2, null);
-        $place = DB::table('mst_lokasi')->join('mst_lokasi_grup', 'mst_lokasi_grup.kode', '=', 'mst_lokasi.kode_lokasi_grup')->value('mst_lokasi.kode');
+        [$leader, $staff] = array_pad(DB::table($bio)->whereNull('tanggal_resign')->orderBy('nik')->limit(2)->pluck('nik')->map(fn ($n) => (string) $n)->all(), 2, null);
+        if (! $leader || ! $staff) {
+            $this->markTestSkipped('The local hr_master has no two active employees.');
+        }
+        // the location (foreign key of trn_pdr in the local test database) and its group, made HRIS masters too
+        $loc = DB::table('mst_lokasi')->join('mst_lokasi_grup', 'mst_lokasi_grup.kode', '=', 'mst_lokasi.kode_lokasi_grup')->first(['mst_lokasi.kode', 'mst_lokasi.kode_lokasi_grup']);
+        $place = $loc?->kode;
+        if ($loc) {
+            $this->hrisMaster('/lokasi_group', (string) $loc->kode_lokasi_grup, 'Group Test');
+            $this->hrisMaster('/lokasi', (string) $place, 'Location Test', ['kode_lokasi_grup' => (string) $loc->kode_lokasi_grup]);
+        }
         $codes = DB::table('talent_development.mst_kompetensi_pdr')->pluck('kode')->all();
         if (! $leader || ! $staff || ! $place || ! $codes) {
             $this->markTestSkipped('The local databases have no two active employees, no location with a group or no PDR competency.');
         }
         foreach ([$leader, $staff] as $no) {
-            DB::connection('hris')->table('employees')->insert(['employee_no' => $no, 'full_name' => 'Person '.$no, 'employment_status' => 'Active', 'company_code' => 'O01',
-                'department_code' => 'D01', 'job_title_code' => 'J01', 'job_level_code' => 'L01', 'employee_type_code' => 'PERM', 'physical_location_code' => $place, 'payroll_location_code' => $place, 'join_date' => '2020-01-01', 'created_at' => \App\Services\Hris\HrisTime::now()]);
+            $this->hrisEmployee($no, 'Person '.$no, ['physical_location_code' => $place, 'payroll_location_code' => $place]);
         }
         $this->account('pdr', $this->group('PDR', 'Ordinary', ['/pdr_result' => ['Add', 'Edit', 'Delete']]), ['employee_no' => 'E231']);
         $this->account('pdrview', $this->group('PDV', 'Ordinary', ['/pdr_result' => []]), ['employee_no' => 'E232']);

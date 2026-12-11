@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\BiodataModel;
+use App\Models\Compat\BiodataModel;
 use App\Models\GoldenTicketModel;
 use App\Models\DinasSpecialAccessModel;
 use Illuminate\Database\Eloquent\Builder;

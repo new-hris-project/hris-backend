@@ -24,10 +24,11 @@ class OrgController extends Controller
     public function slots(Request $r): JsonResponse
     {
         $under = $r->query('under');
-        if (($under !== null && ! ctype_digit((string) $under)) || ! in_array((string) $r->query('vacant', ''), ['', '0', '1'], true)) {
-            return ApiClients::error(400, 'bad_request', 'under must be a slot id and vacant 0 or 1');
+        if (($under !== null && ! ctype_digit((string) $under)) || ! in_array((string) $r->query('vacant', ''), ['', '0', '1'], true)
+            || ! in_array((string) $r->query('history', ''), ['', '0', '1'], true)) {
+            return ApiClients::error(400, 'bad_request', 'under must be a slot id, vacant and history 0 or 1');
         }
-        $slots = $this->org->slots();
+        $slots = $this->org->slots($r->query('history') === '1');
         if ($under !== null) {
             $slots = array_intersect_key($slots, array_flip($this->org->under((int) $under)));
         }

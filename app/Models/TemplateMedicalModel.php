@@ -2,6 +2,9 @@
 
 namespace App\Models;
 
+use App\Models\Compat\BiodataModel;
+use App\Models\Compat\TrnKeluargaModel;
+
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
@@ -264,28 +267,21 @@ class TemplateMedicalModel extends ParentModel
         ];
     }
 
-    ## [nik => upah] of the basic salary on $tanggal: komponen $komponen_gaji_pokok of the latest trn_template_gaji, $nik null = everyone
+    ## [nik => upah] of the basic salary on $tanggal, $nik null = everyone
+    ## full-api: from HRIS (SalaryService: the opening basic salary, then the posted salary SKs up to $tanggal), not payroll_2026
     public static function gaji_pokok($nik, $tanggal)
     {
-        $template_query = TrnTemplateGajiModel::where('tanggal_efektif', '<=', $tanggal)->orderByDesc('tanggal_efektif')->orderByDesc('id');
-        if (isset($nik)) {
-            $template_query->whereIn('nik', $nik);
-        }
-        $id_template = $template_query->get(['id', 'nik'])->unique('nik')->pluck('nik', 'id')->all();
-        if (empty($id_template)) {
+        $employees = \Illuminate\Support\Facades\DB::connection('hris')->table('employees')
+            ->when(isset($nik), fn ($q) => $q->whereIn('employee_no', (array) $nik))->pluck('employee_no', 'id')->all();
+        if (empty($employees)) {
             return [];
         }
 
-        $komponen = TrnKomponenGajiModel::whereIn('id_trn_template_gaji', array_keys($id_template))
-            ->where('kode_komponen_gaji', self::$komponen_gaji_pokok)
-            ->where('tanggal_efektif', '<=', $tanggal)
-            ->orderByDesc('tanggal_efektif')->orderByDesc('id')
-            ->get(['id_trn_template_gaji', 'upah'])
-            ->unique('id_trn_template_gaji');
-
         $gaji = [];
-        foreach ($komponen as $item) {
-            $gaji[$id_template[$item->id_trn_template_gaji]] = (float)$item->upah;
+        foreach (app(\App\Services\Hris\SalaryService::class)->all(array_keys($employees), (string) $tanggal) as $id => $salary) {
+            if ($salary['basic'] !== null && $salary['basic'] !== '') {
+                $gaji[(string) $employees[$id]] = (float) $salary['basic'];
+            }
         }
 
         return $gaji;

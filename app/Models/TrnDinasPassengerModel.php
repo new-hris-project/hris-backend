@@ -4,6 +4,8 @@
 
 namespace App\Models;
 
+use App\Models\Compat\BiodataModel;
+
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 

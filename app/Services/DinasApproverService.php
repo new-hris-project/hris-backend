@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\BiodataModel;
+use App\Models\Compat\BiodataModel;
 
 class DinasApproverService
 {

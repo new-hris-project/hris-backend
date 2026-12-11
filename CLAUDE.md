@@ -3,13 +3,22 @@
 Dibaca oleh AI kedua tim (tim HRIS dan tim Evan). Diperbarui di **setiap langkah**.
 Aturan commit dan changelog tetap di `AGENTS.md`.
 
-Terakhir diperbarui: 11-12-2026 (langkah 0, 1, 2 selesai; langkah 3 bagian utama selesai).
+Terakhir diperbarui: 12-12-2026 (modul tim Evan lepas dari DB lama; endpoint v1 untuk aplikasi publik; C&B portal lepas dari `payroll_2026`).
 
 ---
 
 ## 1. Ringkasan dan aturan
 
 - **full-api:** aplikasi lain (login, ESS, portal, psikotes, web-career) membaca data HRIS lewat **API HRIS**. LegacySync dihapus; `hr_master_2026`, `hr_transaksi_2026` dan `payroll_2026` tidak dipakai lagi dan menjadi arsip.
+- **WAJIB (keputusan user, 11-12-2026): tidak ada kode yang konek ke database lama.** Berlaku untuk kedua tim dan semua aplikasi (`hris-backend`, api-users-new, api-ess, portal, recruitment-login, psikotes). Yang dipakai hanya database baru berakhiran `_api` (`hris_api`, `hr_access_api`, `ess_master_api`, `ess_transaction_api`, `talent_development_api`, `talent_recruitment_api`, `psikotes_api`, `ess_hris_cache_api`) dan API HRIS. Database lama (`hr_master_2026`, `hr_transaksi_2026`, `payroll_2026`, `hr_access`, `ess_master`, `ess_transaction`, `talent_*`, `psikotes`, `prod_*`, `src_*`) **tidak boleh** dibaca atau ditulis, baik lewat koneksi, prefix `schema.table`, maupun env `DB_*_DATABASE`. Data yang belum ada di database baru dimintakan ke pemilik datanya (struktur/API), tidak dibaca dari database lama. Penjaga: `NoLegacyDatabases` (bagian 6.2).
+- **Keputusan pengguna 11-12-2026: production lokal vs publik, pilihan 1.**
+  - Web HRIS (hris-backend + frontend) = **lokal** (jaringan kantor). Mobile ESS, web-career, web psikotes = **publik**.
+  - **API untuk aplikasi publik dibuat di API aplikasinya sendiri, bukan di hris-backend:** mobile ESS → api-employee-self-service; web-career → api-portal-recruitment + api-recruitment-login; psikotes → api-psikotes. Klien publik tidak pernah memanggil hris-backend.
+  - hris-backend hanya menyediakan **data HRIS mentah yang umum** lewat API v1 (`/hris-api/v1`: karyawan, keluarga, atasan, master, SO, dll.), dipakai bersama semua aplikasi. Tidak ada endpoint baru yang khusus untuk satu layar mobile/web-career di hris-backend. Kalau jenis data HRIS belum ada di v1 (mis. slip gaji) dan dibutuhkan aplikasi publik, **tim Evan yang membuat** endpoint v1 umumnya (keputusan user 11-12-2026, bagian 8).
+  - Logika khusus aplikasi (susunan layar, aturan ESS/portal) ada di API publiknya. Endpoint lama `hris-ess/*` yang khusus mobile (mis. `facecard`, `role-holders`) dipindah bertahap ke api-ess (tetap jalan sampai dipindah). Alur yang prosesnya milik HRIS (offboarding/clearance, personal data change, New Employee) tetap di HRIS; API publik punya endpoint sendiri yang meneruskan ke API HRIS.
+  - Cara API publik mendapat data HRIS: (a) **salinan** di databasenya sendiri (api-ess `ess_hris_cache_api`, diisi webhook HRIS + sync berkala) untuk data yang sering dibaca (nama, atasan, jabatan, master); (b) **tanya API HRIS saat dibutuhkan** untuk data yang harus terbaru/sensitif (status login, slip gaji, Face Card) dan semua kiriman ke HRIS. API publik **tidak pernah** membaca database HRIS langsung.
+  - **Jaringan (pilihan 1):** IT membuka akses HTTPS ke server HRIS **hanya** untuk path API (`/hris-api/v1`, `/hris-ess`, `/hris-bridge`) dan **hanya** dari IP server API publik (allowlist) atau lewat VPN antar-server; web HRIS + login HR tetap hanya dari kantor. Pengaman: service key per aplikasi, batas panggilan per menit, log panggilan. Database `_api` milik aplikasi publik (ESS, portal, psikotes, login) diletakkan di sisi publik.
+  - Semua kode berikutnya (kedua tim) wajib mengikuti keputusan ini.
 - **Satu pemilik per database.** Hanya pemiliknya yang membaca dan menulis tabelnya langsung.
 - **UI/UX tidak berubah.** Folder `hris-web-frontend/prototype/` tidak diubah kecuali disetujui Evan. Bentuk respons API sama dengan `main`.
 - **`main` = arsip/patokan.** Tidak ada commit ke `main`, tidak ada force-push, tidak ada merge ke `main` tanpa persetujuan kedua tim.
@@ -261,6 +270,7 @@ Keputusan user 11-12-2026: konsep sama dengan `SOController` lama, tetapi memaka
 | SO | `GET org/structure` (pohon, `company_code` = perusahaan pemegang slot), `org/slots` (filter kode, `vacant`, `under`, `allow_request_ptk`), `org/report-to?employee_no=` (pemegang slot terdekat di atas yang terisi), `org/role-holders?key=` (sama dengan `hris-ess/role-holders`). Slot = `mst_struktur_organisasi_detail`; `id_trn_posisi` = id master HRIS `/trn_posisi` (aturan LegacySync); pemegang = `trn_struktur_organisasi` yang berlaku hari ini. |
 | Tulis | `GET/POST personal-data-changes`: controller yang sama dengan `hris-ess/personal-data-changes` (aturan, jawaban dan kode error sama; HR Approve dan Post). `new-employees` tetap di `hris-bridge/new_employee_form` (butuh token user HR, hak HR berlaku); offboarding tetap di `hris-ess/offboarding/*` (token karyawan). Service key tidak boleh bertindak atas nama user. |
 | Webhook | `php artisan hris:api-webhook <aplikasi> --url= [--events=] [--rotate-secret] [--disable]` (secret tampil sekali, disimpan terenkripsi). `hris:webhooks` tiap menit (scheduler, bila `HRIS_WEBHOOKS=on`): cari event dengan membandingkan keadaan terakhir (`webhook_watch`), lalu kirim yang jatuh tempo dengan `X-HRIS-Signature` HMAC; ulang 1, 5, 30, 120, 720 menit, lalu `Failed`. Hanya ke host di `HRIS_WEBHOOK_HOSTS`. Event: `employee.created`, `employee.deactivated`/`reactivated` (status login berubah), `employee.changed`, `master.changed` (per nama master), `payslip.published` (payroll menjadi Posted/Paid). Scan pertama hanya mencatat keadaan. `employee.created`: karyawan baru muncul (New Employee di-Post), untuk akun login di api-users-new. |
+| Tambahan tim Evan (12-12-2026) | `POST employees/by-id-card` (`employees.id-card`), `GET payroll/periods` (`payroll.periods`), master payroll dengan nominal (`masters.payroll`, hanya portal): `Hris/Api/PublicDataController`, `ApiMasters::PAYROLL`. Kontrak bagian 2.3, 3, 7.1. Lanjutan 12-12: `GET payroll/cutoff`, `POST payroll/criteria-amounts` (`payroll.criteria`, `Engine::criteriaOfJob`), pengaturan C&B = 9 koleksi `/cnb_setting/*` (layar Recruitment › Configuration › C&B Proposal Settings, isi awal `database/full-api/cnb-settings-from-payroll.sql`); portal tidak membaca `payroll_2026` lagi. Kontrak bagian 7.2–7.3. |
 | Belum | `position_code` (HRIS belum menyimpan slot posisi per karyawan, dikirim `null`); `history` dan `emergency-contacts` (HRIS belum punya datanya); `districts`, `payroll-cutoffs`; nomor lengkap untuk api-ess/portal; slip untuk ESS; `employee.created`; data atasan masih kosong (`manager_employee_id` 0 dari 4.184, juga kosong di backup production). |
 
 ---
@@ -284,6 +294,8 @@ Keputusan user 11-12-2026: konsep sama dengan `SOController` lama, tetapi memaka
 | 11-12-2026 | user | ~~**PostgreSQL** masuk proyek full-api sebagai **langkah terakhir sebelum go-live** (tidak ada fase 2). full-api dibangun dan dibandingkan dengan 3300 di MariaDB dulu, lalu semua database `_api` pindah ke PostgreSQL dan dibandingkan lagi. Kode baru wajib siap PostgreSQL (bagian 1).~~ (dibatalkan, baris berikut) |
 | 11-12-2026 | user + Evan | **Migrasi PostgreSQL DIBATALKAN.** full-api tetap MariaDB. Alasan: rilis production minggu depan; full-api sudah besar, PostgreSQL menambah risiko (SQL mentah ±240 bagian khusus MySQL, stored function penomoran, collation, pembulatan PPh) tanpa kebutuhan bisnis. Bagian 8.1 hanya arsip. |
 | 11-12-2026 | Evan | `employee.created`: akun login dibuat saat karyawan di-Post (webhook `employee.created` ke api-users-new). Approver PTK tetap seperti sebelumnya: dihitung aplikasi rekrutmen dari `masters/ptk-rules` + `org/slots`; HRIS tidak punya `org/ptk-approvers`. |
+| 11-12-2026 | user (Evan) | **Production lokal vs publik, pilihan 1:** web HRIS lokal; mobile ESS, web-career, psikotes publik. API aplikasi publik dibuat di API aplikasinya sendiri (api-ess, portal, recruitment-login, api-psikotes), bukan di hris-backend; hris-backend hanya API v1 data umum. IT membuka HTTPS ke API HRIS saja (`/hris-api/v1`, `/hris-ess`, `/hris-bridge`) hanya dari IP server API publik / VPN. Detail di bagian 1. |
+| 11-12-2026 | user (Evan) | **Endpoint v1 untuk aplikasi publik dibuat tim Evan:** data HRIS yang dibutuhkan api-ess, portal, api-users-new, recruitment-login, psikotes dan belum ada di API v1 dibuat tim Evan sebagai endpoint v1 **umum** (bukan khusus satu layar) di hris-backend, mengikuti pola v1 yang ada (`routes/hris-api-v1.php`, scope `ApiClientKey`, `ApiClients::PRESETS`, kontrak `docs/KONTRAK-API-FULL-API.md`). Tim HRIS diberi tahu lewat `DISKUSI-FULL-API-REKAN.md`. |
 
 ### 8.1 Persiapan PostgreSQL (dicatat 11-12-2026) — ARSIP, migrasi dibatalkan 11-12-2026
 
@@ -309,6 +321,7 @@ Hitungan awal SQL mentah (11-12-2026, perkiraan dengan grep):
 - `generate_id_medical` menolak kode lebih dari 2 huruf (`v_prefix varchar(12)`, hasil `varchar(17)`): `MED` gagal, `RJ` jalan. Sama dengan database lama; tidak diubah tim HRIS.
 - Akun dan token login (`users`, `personal_access_token*`) sekarang ada di `hr_access_api`.
 - Notifikasi (`notification*`, `approval_email_token`) sekarang ada di `ess_transaction_api`.
+- 12-12-2026 (tim Evan): modul tim Evan (BT, Medical, Time ESS, IDP/PDR/TD, Mass Leave) membaca HRIS lewat `app/Models/Compat/*` (view hanya-baca di koneksi `hris` dengan nama tabel/kolom lama) dan `LegacyMasterLists`; tidak ada lagi query ke DB lama. Gaji pokok Medical memakai `SalaryService`. Detail: `hris-web-frontend/docs/QA-FULL-API-MODUL-HRIS-11-12-2026.md`.
 - _Ditambah setiap ada perubahan yang menyentuh modul tim Evan._
 
 ---

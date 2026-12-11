@@ -53,9 +53,9 @@ class ApiVersionOneTest extends HrisTestCase
     {
         // the base test deletes every employee, so the managers of the sample rows are taken away first
         DB::connection('hris_owner')->table('employees')->whereNotNull('manager_employee_id')->update(['manager_employee_id' => null]);
-        DB::connection('hris_owner')->table('trn_struktur_organisasi')->whereIn('id_so_detail', [9911, 9912, 9913])->delete();
-        DB::connection('hris_owner')->table('mst_struktur_organisasi_detail')->whereIn('id', [9911, 9912, 9913])->update(['id_so_detail' => null]);
-        DB::connection('hris_owner')->table('mst_struktur_organisasi_detail')->whereIn('id', [9911, 9912, 9913])->delete();
+        DB::connection('hris_owner')->table('trn_struktur_organisasi')->whereIn('id_so_detail', [9911, 9912, 9913, 9914])->delete();
+        DB::connection('hris_owner')->table('mst_struktur_organisasi_detail')->whereIn('id', [9911, 9912, 9913, 9914])->update(['id_so_detail' => null]);
+        DB::connection('hris_owner')->table('mst_struktur_organisasi_detail')->whereIn('id', [9911, 9912, 9913, 9914])->delete();
         DB::connection('hris_owner')->table('mst_struktur_organisasi')->where('id', 9901)->delete();
         parent::tearDown();
     }
@@ -143,8 +143,13 @@ class ApiVersionOneTest extends HrisTestCase
             $db->table('mst_struktur_organisasi_detail')->insert(['id' => $id, 'id_so' => 9901, 'id_so_detail' => $parent, 'id_trn_posisi' => $pos,
                 'kode_group_tingkat_jabatan' => 'E', 'allow_request_ptk' => $id === 9912 ? 1 : 0, 'start_date' => '2020-01-01']);
         }
-        $db->table('trn_struktur_organisasi')->insert([['id_so_detail' => 9911, 'nik' => '9900000003', 'start_date' => '2020-01-01'],
-            ['id_so_detail' => 9913, 'nik' => '9900000001', 'start_date' => '2020-01-01']]);
+        $db->table('trn_struktur_organisasi')->insert([['id_so_detail' => 9911, 'nik' => '9900000003', 'start_date' => '2020-01-01', 'end_date' => null],
+            ['id_so_detail' => 9913, 'nik' => '9900000001', 'start_date' => '2020-01-01', 'end_date' => null],
+            // a past holder of the vacant slot, and a slot that ended (only with ?history=1)
+            ['id_so_detail' => 9912, 'nik' => '9900000002', 'start_date' => '2020-01-01', 'end_date' => '2021-06-30']]);
+        $db->table('mst_struktur_organisasi_detail')->where('id', 9912)->update(['budget' => 2]);
+        $db->table('mst_struktur_organisasi_detail')->insert(['id' => 9914, 'id_so' => 9901, 'id_so_detail' => 9911, 'id_trn_posisi' => $pos,
+            'kode_group_tingkat_jabatan' => 'E', 'allow_request_ptk' => 0, 'start_date' => '2020-01-01', 'end_date' => '2021-01-01']);
     }
 
     public function test_organization_structure_slots_and_report_to(): void
@@ -156,6 +161,18 @@ class ApiVersionOneTest extends HrisTestCase
         $vacant = $this->v1('api-ess', 'GET', 'org/slots?vacant=1&department_code=zzd')->assertOk()->json('data');
         $this->assertSame([[9912, 'ZZJ', true]], array_map(fn ($s) => [$s['so_detail_id'], $s['job_title_code'], $s['allow_request_ptk']], $vacant));
         $this->assertSame([9912, 9913], array_column($this->v1('api-ess', 'GET', 'org/slots?under=9911')->json('data'), 'so_detail_id'));
+        // budget, and ?history=1: ended slots and past holders (with end_date); vacant still counts today's holders only
+        $slots = collect($this->v1('api-ess', 'GET', 'org/slots')->json('data'))->keyBy('so_detail_id');
+        $this->assertSame(2, $slots[9912]['budget']);
+        $this->assertSame([], $slots[9912]['holders']);
+        $this->assertFalse($slots->has(9914));
+        $past = collect($this->v1('api-ess', 'GET', 'org/slots?history=1')->json('data'))->keyBy('so_detail_id');
+        $this->assertTrue($past->has(9914));
+        $this->assertTrue($past[9912]['vacant']);
+        $this->assertNull($past[9912]['holder_employee_no']);
+        $this->assertSame([['employee_no' => '9900000002', 'start_date' => '2020-01-01', 'end_date' => '2021-06-30']], $past[9912]['holders']);
+        $this->assertSame('9900000001', $past[9913]['holder_employee_no']);
+        $this->v1('api-ess', 'GET', 'org/slots?history=2')->assertStatus(400);
         // the slot above is vacant, so the employee reports to the holder of the slot above that
         $this->v1('api-ess', 'GET', 'org/report-to?employee_no=9900000001')->assertOk()->assertJsonPath('data.0.report_to_employee_no', ['9900000003']);
         $this->v1('api-ess', 'GET', 'org/report-to?employee_no=9900000002')->assertStatus(404);
