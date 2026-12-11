@@ -147,7 +147,7 @@ class PayrollSetupTest extends HrisTestCase
         $new[9] = 0;
         $d = $this->api('POST', 'payroll/rates', $body($new))->assertOk()->assertJsonPath('data.number', 2)->json('data');
         $this->api('POST', "payroll/rates/{$d['id']}/approve", ['version' => 1])->assertOk();
-        $this->api('POST', "payroll/rates/{$d['id']}/post", ['version' => 2])->assertStatus(409)->assertJson(['message' => 'Payroll 2026-10 is already posted, so its rate cannot change.']);
+        $this->api('POST', "payroll/rates/{$d['id']}/post", ['version' => 2])->assertStatus(409)->assertJson(['code' => 'PAYROLL_PROCESSED', 'message' => 'The payroll of 2026-10 is already processed or posted and uses this rate. Unpost and ungenerate it in Payroll Process first, or keep the rate of the months up to 2026-10. Nothing was changed.']);
         $new = $flat;
         $new[10] = '-2.5';
         $this->api('POST', "payroll/rates/{$d['id']}/unapprove", ['version' => 2])->assertOk();
@@ -185,6 +185,9 @@ class PayrollSetupTest extends HrisTestCase
         $this->api('POST', "payroll/runs/{$run['id']}/post", ['version' => $run['version']])->assertOk();
         $this->api('POST', "payroll/loans/$id/undo", ['version' => $l['version']])->assertStatus(409)->assertJson(['code' => 'PAID']);
         $this->api('POST', "payroll/runs/{$run['id']}/unpost", ['version' => $run['version'] + 1])->assertOk();
+        // still processed: the loan it used stays locked until the month is ungenerated (payroll month lock, the user 11-12-2026)
+        $this->api('POST', "payroll/loans/$id/undo", ['version' => $l['version']])->assertStatus(409)->assertJson(['code' => 'PAYROLL_PROCESSED']);
+        $this->api('POST', "payroll/runs/{$run['id']}/ungenerate", ['version' => $run['version'] + 2])->assertOk();
         $this->api('POST', "payroll/loans/$id/undo", ['version' => $l['version']])->assertOk()->assertJsonPath('data.outstanding', '5123300');
         $this->assertSame(['Canceled'], $deductions());
         // again, with a new deduction

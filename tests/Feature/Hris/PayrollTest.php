@@ -5,6 +5,7 @@ namespace Tests\Feature\Hris;
 use App\Services\Hris\AuditService;
 use App\Services\Hris\HrisTime;
 use App\Services\Hris\ModuleStore;
+use App\Services\Hris\PayrollMonthLock;
 use App\Services\Hris\Payroll\PayrollData;
 use App\Services\Hris\Payroll\PayrollService;
 use App\Services\Hris\Payroll\Q;
@@ -165,10 +166,14 @@ class PayrollTest extends HrisTestCase
         $this->assertEquals(['Canceled' => 2, 'Prepared' => 2], DB::connection('hris')->table('payroll_payments')->selectRaw('status, COUNT(*) n')->groupBy('status')->pluck('n', 'status')->all());
         $this->act($run, 'cancel-transfer')->assertOk();
 
-        // after unposting, the new data counts: posting calculates again
+        // after unposting the month is still processed: the data it used stays locked until it is ungenerated (payroll month
+        // lock, the user 11-12-2026); then the new data counts
         $this->act($run, 'unpost')->assertOk()->assertJsonPath('data.status', 'Processed');
-        $this->api('POST', "transactions/$income/unpost", ['version' => 3, 'reason' => 'x'])->assertOk();
+        $this->api('POST', "transactions/$income/unpost", ['version' => 3, 'reason' => 'x'])->assertStatus(409)->assertJson(['code' => 'BLOCKED']);
         $this->assertSame('17319555', $this->rows($run)['E1']['gross']);
+        $this->act($run, 'ungenerate')->assertOk();
+        $this->api('POST', "transactions/$income/unpost", ['version' => 3, 'reason' => 'x'])->assertOk();
+        $run = $this->generate()->assertOk()->json('data.id');
         $this->act($run, 'post')->assertOk();
         $this->assertSame('10000000', $this->rows($run)['E1']['gross']);
 
@@ -468,33 +473,19 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $gen = fn (string $code, array $more, string $p = '2026-11') => $this->generate($p, $more + ['type' => 'THR', 'code' => $code, 'cutoff' => $p.'-20', 'service_by' => 'Month', 'pph' => false]);
         $outstanding = fn (string $p) => $this->api('GET', "payroll/loans?period=$p")->assertOk()->json('data.0.outstanding');
 
-        // Loan by Schedule, the schedule goes on next month: the THR pays the installment of November, the payroll of November takes none
+        // a THR is never cut by loan installments (the user, 10-12-2026): the loan choices of THR Process Entry change nothing,
+        // the THR has no loan line and pays no installment, the payroll of the month takes it
         $thr = $gen('THRA', ['loan_by' => 'Schedule', 'loan_seq' => 'Next'])->assertOk()->json('data.id');
-        $this->assertSame(['10000000', '1000000'], [(string) Q::n($total($thr)['total']), (string) Q::n($total($thr)['loan'])]);
+        $this->assertSame(['10000000', '0'], [(string) Q::n($total($thr)['total']), (string) Q::n($total($thr)['loan'] ?? 0)]);
+        $this->assertNotContains('D01', array_column(PayrollService::slip('THR', $total($thr)), 0));
         $this->act($thr, 'post')->assertOk();
-        $this->assertSame(1, $db->table('employee_loan_changes')->where('type', 'Payment')->where('source_type', 'THR>')->count());
-        $this->assertSame(['0', '1000000'], [(string) Q::n($salary('2026-11')['loan']), (string) Q::n($salary('2026-12')['loan'])]);
+        $this->assertSame(0, $db->table('employee_loan_changes')->where('type', 'Payment')->where('source_type', 'THR>')->count());
+        $this->assertSame(['1000000', '1000000'], [(string) Q::n($salary('2026-11')['loan']), (string) Q::n($salary('2026-12')['loan'])]);
         $this->assertSame('3000000', $outstanding('2026-11'));
-        // the slip of the THR has the loan; Transfer pays the THR less the loan
-        $this->assertContains(['D01', 'Deduction', '1000000'], array_map(fn ($r) => [$r[0], $r[1], $r[2]], PayrollService::slip('THR', $total($thr))));
-        // a posted payroll of the month blocks the unpost of a THR that paid a loan
-        $nov = $this->generate('2026-11')->json('data.id');
-        $this->act($nov, 'post')->assertOk();
-        $this->act($thr, 'unpost')->assertStatus(409)->assertJsonPath('code', 'SALARY_POSTED');
-        $this->act($nov, 'unpost')->assertOk();
-        $this->act($nov, 'ungenerate')->assertOk();
-        // unpost: the payment is reversed and the installment of November is back
         $this->act($thr, 'unpost')->assertOk();
-        $this->assertSame(1, $db->table('employee_loan_changes')->where('type', 'Reversal')->count());
-        $this->assertSame('1000000', (string) Q::n($salary('2026-11')['loan']));
-        $this->assertSame('3000000', $outstanding('2026-11'));
-
-        // Loan by Percentage 50% with the installment of November staying: 5.000.000 is more than the balance of 4.000.000
+        $this->act($thr, 'ungenerate')->assertOk();
         $gen('THRA', ['loan_by' => 'Percent', 'loan_pct' => 50, 'loan_seq' => 'Same'])->assertOk();
-        $this->assertSame('4000000', (string) Q::n($total($thr)['loan']));
-        $this->act($thr, 'post')->assertOk();
-        $this->assertSame(['0', '0'], [(string) Q::n($salary('2026-11')['loan']), $outstanding('2026-11')]);
-        $this->act($thr, 'unpost')->assertOk();
+        $this->assertSame('0', (string) Q::n($total($thr)['loan'] ?? 0));
         $this->act($thr, 'ungenerate')->assertOk();
 
         // a first payment of 25% in November, THR Lalu pays the rest in December
@@ -539,12 +530,21 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->act($run, 'post')->assertOk();
         $this->assertNull(app(PayrollService::class)->totals(DB::connection('hris')->table('payroll_results')->where('run_id', $run)->where('employee_id', $a)->where('status', 'Posted')->first())['final'] ?? null);
         $this->assertSame([], $this->api('GET', 'payroll/final/cases')->assertOk()->json('data'));
-        // the termination comes after the payroll
+        // the termination comes after the payroll: a posted month keeps its data, so posting it is refused (payroll month lock,
+        // the user 11-12-2026); a termination of such a month still comes from data posted before the lock (migrated)
         $term = $this->api('POST', 'transactions', ['type' => '/employee_termination', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
             'data' => ['tanggal_pengajuan' => '2026-11-01', 'kode_terminasi' => 'RSG', 'tanggal_efektif' => '2026-11-30', 'tanggal_kerja_terakhir' => '2026-11-30']])->assertStatus(201)->json('data.id');
-        foreach (['approve' => 1, 'post' => 2] as $action => $version) {
-            $this->api('POST', "transactions/$term/$action", ['version' => $version])->assertOk();
-        }
+        $this->api('POST', "transactions/$term/approve", ['version' => 1])->assertOk();
+        $this->api('POST', "transactions/$term/post", ['version' => 2])->assertStatus(409)->assertJson(['code' => 'PAYROLL_PROCESSED']);
+        $this->app->instance(PayrollMonthLock::class, new class extends PayrollMonthLock
+        {
+            public function message(array $months, string $what, bool $everyone = false): ?string
+            {
+                return null;
+            }
+        });
+        $this->api('POST', "transactions/$term/post", ['version' => 2])->assertOk();
+        $this->app->forgetInstance(PayrollMonthLock::class);
         $payroll = DB::connection('hris')->table('payroll_results')->orderBy('id')->get()->toArray();
         $this->api('GET', 'payroll/final/cases')->assertOk()->assertJsonPath('data.0.id', $term)->assertJsonPath('data.0.why', null);
         $this->assertSame([200, 409, 409], $this->together(array_fill(0, 3, ['payroll/final', ['terminations' => [$term]]])));
@@ -782,12 +782,14 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
     {
         $this->master('/komponen_gaji', 'I17', ['metode' => 'Items by Schedule', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No']);
         $this->master('/komponen_gaji', 'I10', ['metode' => 'Items by Schedule', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No']);
-        $this->master('/kriteria_gaji', 'I10', ['kode' => 'I10', 'kriteria' => 'Job Level', 'start_date' => '2026-01-01', 'end_date' => '2999-12-31', 'prorate' => 'No', 'dari_sk' => 'Yes', 'jadwal' => 'Yes']);
         // leaves on 15 November: half of November
         $id = $this->employee('E1', '3000000', ['resign_date' => '2026-11-15']);
         foreach (['I17' => '3225806', 'I10' => '500000'] as $code => $amount) {
             $this->posted('/salary_by_schedule', ['kode_komponen_gaji' => $code, 'tanggal_awal' => '2026-11-01', 'tanggal_akhir' => '2026-11-30', 'interval_per_periode' => '1', 'upah_per_periode' => $amount], 'E1');
         }
+        // the I10 schedule comes from the PCN or the new employee; a schedule of an item paid by schedule from its Salary by
+        // Criteria cannot be added by hand (UAT 11-12-2026), so the criteria are set after the schedules
+        $this->master('/kriteria_gaji', 'I10', ['kode' => 'I10', 'kriteria' => 'Job Level', 'start_date' => '2026-01-01', 'end_date' => '2999-12-31', 'prorate' => 'No', 'dari_sk' => 'Yes', 'jadwal' => 'Yes']);
         $run = $this->generate()->assertOk()->json('data.id');
         $t = app(PayrollService::class)->totals(DB::connection('hris')->table('payroll_results')->where('run_id', $run)->where('employee_id', $id)->where('status', '<>', 'Replaced')->first());
         $comp = [];
