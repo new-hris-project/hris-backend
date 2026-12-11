@@ -17,6 +17,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **ess:** face card, IDP and talent development from HRIS, OM email readers by User Group
 - **time:** leave on ESS data, Time ESS menus, Request Leave, PDR and talent development, final test fixes
 - **hris:** legacy sync fills the superiors and the position of each employee
+- **hris:** big city and regional trip flags on the city master, kept in the legacy sync
 
 ### Fixed
 

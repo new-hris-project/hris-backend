@@ -439,6 +439,14 @@
     "kode_lokasi_bpjs": {
      "type": "text",
      "required": false
+    },
+    "is_kota_besar": {
+     "type": "bool",
+     "required": false
+    },
+    "tampil_regional": {
+     "type": "bool",
+     "required": false
     }
    },
    "extra": [

@@ -3,6 +3,7 @@
 namespace App\Services\Hris\Bridge;
 
 use App\Services\Hris\HrisTime;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -37,6 +38,12 @@ class LegacySync
         $detail = $ids('/detail_perusahaan');
         $active = fn ($r) => $r->status === 'Active' ? 1 : 0;
         $plain = fn (string $c, array $more = []) => fn ($r) => array_merge(['kode' => $r->record_key, 'nama' => $r->name, 'aktif' => $active($r)], $r->data, ...array_map(fn ($f) => [$f[0] => $f[1]($r)], $more));
+        // Big City and Show for Regional Trip of a city (Business Trip, the user 11-12-2026): Yes/No of HRIS become 1/0; a city HRIS
+        // has no answer for keeps the value of the old table (the old HRIS had no form for them, they were set in the database)
+        $oldCity = $this->oldCityFlags($m);
+        $flag = fn (string $k) => fn ($r) => match ($r->data[$k] ?? '') {
+            'Yes' => 1, 'No' => 0, default => $oldCity[$r->record_key][$k] ?? null
+        };
 
         $tables = [
             "$m.mst_agama" => ['/agama', $plain('/agama')],
@@ -45,7 +52,7 @@ class LegacySync
             "$m.mst_etnis" => ['/etnis', $plain('/etnis')],
             "$m.mst_bank" => ['/bank', $plain('/bank')],
             "$m.mst_provinsi" => ['/provinsi', $plain('/provinsi')],
-            "$m.mst_kota" => ['/kota', $plain('/kota')],
+            "$m.mst_kota" => ['/kota', $plain('/kota', [['is_kota_besar', $flag('is_kota_besar')], ['tampil_regional', $flag('tampil_regional')]])],
             "$m.mst_jurusan_pendidikan" => ['/jurusan_pendidikan', $plain('/jurusan_pendidikan')],
             "$m.mst_institusi_pendidikan" => ['/institusi_pendidikan', $plain('/institusi_pendidikan')],
             "$m.mst_tipe_lokasi" => ['/tipe_lokasi', $plain('/tipe_lokasi')],
@@ -196,6 +203,17 @@ class LegacySync
     }
 
     /** replaces the rows of each table, all tables at once */
+    /** @return array<string, array<string, int>> city code => is_kota_besar, tampil_regional of the old table (empty when it has no such columns) */
+    private function oldCityFlags(string $m): array
+    {
+        try {
+            return DB::connection(config('hris_legacy.connection'))->table("$m.mst_kota")->get(['kode', 'is_kota_besar', 'tampil_regional'])
+                ->mapWithKeys(fn ($r) => [(string) $r->kode => ['is_kota_besar' => (int) $r->is_kota_besar, 'tampil_regional' => (int) $r->tampil_regional]])->all();
+        } catch (QueryException) {
+            return [];
+        }
+    }
+
     protected function write(array $rows): array
     {
         $db = DB::connection(config('hris_legacy.connection'));
