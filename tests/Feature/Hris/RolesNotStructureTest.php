@@ -77,4 +77,39 @@ class RolesNotStructureTest extends HrisTestCase
         config(['hris_bridge.enabled' => false]);
         $this->getJson($url.RoleHolders::OM_EMAIL_KEY, $ok)->assertNotFound();
     }
+
+    public function test_the_unpaid_leave_approvers_hold_the_right_and_see_the_employee(): void
+    {
+        $db = DB::connection('hris');
+        $emp = fn (string $no, string $company, string $loc) => $db->table('employees')->insert(['employee_no' => $no, 'full_name' => 'Person '.$no,
+            'employment_status' => 'Active', 'company_code' => $company, 'department_code' => 'D1', 'job_title_code' => 'J1', 'job_level_code' => 'C2',
+            'employee_type_code' => 'PMN', 'physical_location_code' => $loc, 'payroll_location_code' => $loc, 'join_date' => '2020-01-01', 'created_at' => now()]);
+        $emp('PA1', 'O01', 'KP01');
+        $emp('PB1', 'J05', 'SS09');
+        $selected = ['member_rule' => json_encode(['member' => 'User', 'trustee' => 'Selected'])];
+        $right = ['/unpaid_leave_approval' => ['Approve']];
+        // company O01 only; company J05 only; every company; O01 without the button
+        $ga = $this->group('UA', 'Ordinary', $right, $selected);
+        $db->table('access_group_companies')->insert(['group_id' => $ga, 'company_code' => 'O01']);
+        $gb = $this->group('UB', 'Ordinary', $right, $selected);
+        $db->table('access_group_companies')->insert(['group_id' => $gb, 'company_code' => 'J05']);
+        $gall = $this->group('UALL', 'Ordinary', $right);
+        $gview = $this->group('UV', 'Ordinary', ['/unpaid_leave_approval' => []], $selected);
+        $db->table('access_group_companies')->insert(['group_id' => $gview, 'company_code' => 'O01']);
+        $this->account('ua', $ga, ['employee_no' => 'E321']);
+        $this->account('ub', $gb, ['employee_no' => 'E322']);
+        $this->account('uall', $gall, ['employee_no' => 'E323']);
+        $this->account('uv', $gview, ['employee_no' => 'E324']);
+        config(['hris_bridge.enabled' => true, 'hris_bridge.service_key' => 'svc-secret']);
+        $ok = ['X-Service-Key' => 'svc-secret'];
+        $url = '/hris-ess/role-holders?key='.RoleHolders::UNPAID_LEAVE_KEY;
+
+        $niks = fn (string $q) => collect($this->getJson($url.$q, $ok)->assertOk()->json('data.niks'))->sort()->values()->all();
+        // the button and a data scope with the employee's company: any position may hold it (not only VP HR)
+        $this->assertSame(['E321', 'E323'], $niks('&employee_no=PA1'));
+        $this->assertSame(['E322', 'E323'], $niks('&employee_no=PB1'));
+        // without the employee nobody: an approver is always for one employee
+        $this->assertSame([], $niks(''));
+        $this->assertSame([], $niks('&employee_no=NOPE'));
+    }
 }

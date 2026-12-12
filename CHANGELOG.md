@@ -56,6 +56,8 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **bpc:** the islands of a business group may differ (bpc_island_map, e.g. FR BALI=JAWA); fix command --bpc-island
 - **thr:** hris:uat-1212-fix --thr-natal adds the THR Setup NATAL of the old Natal group (checked as a save from the form); --thr-simulate calculates it without saving
 - **thr:** THR NATAL excludes trainees (TRN); --thr-natal brings an existing setup in line
+- **reports:** Salary Analysis also gives generated results that are not posted yet (is_posted No), to check a month before Post
+- **leave:** unpaid leave approvers from user group right and data scope
 
 ### Changed
 
@@ -89,6 +91,9 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **tax:** THR and bonus are irregular income in the yearly tax: a death makes only the regular neto a year and adds the irregular neto once
 - **migration:** an old loan without an approval (still paid by the old payroll) comes over approved on its loan date; the approval stamp of the move of the old HRIS (27-11-2026) becomes the loan date too
 - **medical:** a family member with the work status WRK (the master code since 12-12-2026) counts as working
+- **tax:** the yearly PPh 21 follows the user's PPh sheets: THR/bonus of netto months stay out of the tax allowance, a death makes all neto a year, job cost not rounded
+- **migration:** THR/bonus of the old HRIS is counted once: it is already in the migrated salary slips, so its own runs are not imported and do not count in the final PPh 21 (item 07 was doubled)
+- **thr:** findings of THR Setup - THR Item Master takes only items calculated by THR; THR Name keeps THR Date and Proportional Days; the THR run list shows the Generate choices and hides emptied migrated runs; THR Analysis rows carry KPP, religion and PTKP
 
 ### Other
 
