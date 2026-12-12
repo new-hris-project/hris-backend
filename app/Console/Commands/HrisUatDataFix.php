@@ -172,6 +172,21 @@ class HrisUatDataFix extends Command
                 }
             }
             $out[] = "PTK Rule MGR -> E: $ptk";
+            // Golongan D, E, F: Job Level Group MGR -> E (the user, 12-12-2026)
+            foreach ($db->table('master_records')->where('collection', '/golongan')->where('status', '!=', 'Deleted')->lockForUpdate()->get() as $r) {
+                $data = json_decode((string) $r->data, true) ?: [];
+                if (($data['kode_jl_group'] ?? '') !== 'MGR') {
+                    continue;
+                }
+                $ptk++;
+                if (! $dry) {
+                    $data['kode_jl_group'] = 'E';
+                    $data['nama_jl_group'] = (string) ($db->table('master_records')->where('collection', '/jl_group')->where('record_key', 'E')->value('name') ?? 'E');
+                    $db->table('master_records')->where('id', $r->id)->update(['data' => json_encode((object) $data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                        'version' => $r->version + 1, 'updated_at' => HrisTime::now()]);
+                }
+            }
+            $out[] = "PTK Rule and Golongan MGR -> E: $ptk";
 
             // 7. points of the job levels without points (the user, 12-12-2026: fill them). 1A-5E (group C, U03): level n sits in the
             // band of Cn (400 + 50 per step), A-E in steps of 10; I2 and J after I1 (1500-1549). The user can change them in the master.
