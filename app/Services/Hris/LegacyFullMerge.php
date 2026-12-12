@@ -198,9 +198,17 @@ class LegacyFullMerge
     private function loans(Connection $db): void
     {
         $have = array_flip($db->table('employee_loans')->pluck('transaction_id')->filter()->all());
+        // the approval of the old loans: 3388 took the stamp of the move of the old HRIS (27-11-2026); the backup gives the loan date instead (the user, 12-12-2026)
+        $srcTx = $this->src($db, 'transactions')->whereIn('id', $this->src($db, 'employee_loans')->whereNotNull('transaction_id')->pluck('transaction_id'))->get(['id', 'approved_at', 'posted_at'])->keyBy('id');
         foreach ($this->src($db, 'employee_loans')->orderBy('id')->get() as $l) {
             $tx = $l->transaction_id === null ? null : ($this->tx[(int) $l->transaction_id] ?? null);
             if ($tx !== null && isset($have[$tx])) {
+                $old = $srcTx[(int) $l->transaction_id] ?? null;
+                $cur = $db->table('transactions')->where('id', $tx)->first(['approved_at', 'posted_at']);
+                if ($old !== null && $cur !== null && in_array(substr((string) $cur->approved_at, 0, 10), ['2026-11-26', '2026-11-27'], true) && (string) $old->approved_at !== (string) $cur->approved_at) {
+                    $db->table('transactions')->where('id', $tx)->update(['approved_at' => $old->approved_at, 'posted_at' => $old->posted_at]);
+                    $this->bump('loans: approval set to the loan date');
+                }
                 $this->loan[(int) $l->id] = (int) $db->table('employee_loans')->where('transaction_id', $tx)->value('id');
                 $this->bump('loans already in 3388');
 

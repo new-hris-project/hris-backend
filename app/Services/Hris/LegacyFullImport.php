@@ -683,7 +683,8 @@ class LegacyFullImport
     private function loans(array &$b, callable $mine): void
     {
         $P = $this->src('payroll_2026').'';
-        $rows = $this->old()->table("$P.trn_pinjaman")->whereNotNull('approved_at')->whereNull('rejected_at')->whereNull('canceled_at')->get()
+        // a loan without an approval was still paid by the old payroll: it comes over approved on its loan date (the user, 12-12-2026)
+        $rows = $this->old()->table("$P.trn_pinjaman")->whereNull('rejected_at')->whereNull('canceled_at')->get()
             ->filter(fn ($r) => (int) $r->tenor > 0 && date('Y-m-d', strtotime($this->d($r->tanggal_efektif).' +'.((int) $r->tenor - 1).' months')) >= $this->from);
         // the installment of the old schedule (trn_pinjaman_detail, first period): the old HRIS rounds it up and the last one is the rest,
         // so total / tenor rounded is 1 rupiah off (the user, 09-12-2026)
@@ -697,9 +698,17 @@ class LegacyFullImport
                 $b['/employee_loan'][] = ['id' => 'loan'.$r->id, 'nik' => $n, 'no_loan' => (string) $r->nomor_pinjaman, 'loan_type' => (string) $r->kode_tipe_pinjaman,
                     'handover_date' => $this->d($r->tanggal_diserahkan) ?? '', 'effective_date' => $this->d($r->tanggal_efektif), 'total' => Q::text((string) $r->harga), 'tenor' => (string) (int) $r->tenor,
                     'amount_per_month' => Q::text($first[$r->id] ?? Q::round(Q::div((string) $r->harga, (int) $r->tenor))), 'eliminated' => $this->d($r->tanggal_eliminasi) ?? '',
-                    'elim_reason' => (string) ($r->eliminated_reason ?? ''), 'status' => 'Posted', 'approved_at' => (string) $r->approved_at, 'posted_at' => (string) $r->approved_at, 'created_by' => 'Migration'];
+                    'elim_reason' => (string) ($r->eliminated_reason ?? ''), 'status' => 'Posted', 'approved_at' => self::loanApproved($r), 'posted_at' => self::loanApproved($r), 'created_by' => 'Migration'];
             }
         }
+    }
+
+    /** the approval of an old loan; none, or the approval stamp of the move of the old HRIS on 27-11-2026, gives the loan date (the user, 12-12-2026) */
+    public static function loanApproved(object $r): string
+    {
+        $at = (string) ($r->approved_at ?? '');
+
+        return $at === '' || substr($at, 0, 10) === '2026-11-27' ? substr((string) $r->tanggal_diserahkan, 0, 10).' 00:00:00' : $at;
     }
 
     /** Salary by Schedule (trn_jadwal_gaji) still running in 2026: approved, not rejected; an eliminated one ends the day before */
