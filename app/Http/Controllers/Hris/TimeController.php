@@ -3,7 +3,7 @@
 namespace App\Http\Controllers\Hris;
 
 use App\Http\Controllers\ESSTransaksiController;
-use App\Models\BiodataModel;
+use App\Models\Compat\BiodataModel;
 use App\Services\Hris\AccessService;
 use App\Services\Hris\EssOnBehalf;
 use App\Services\Hris\AuditService;

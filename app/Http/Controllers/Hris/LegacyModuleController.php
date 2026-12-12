@@ -26,6 +26,9 @@ abstract class LegacyModuleController extends HrisController
     /** lookups any menu of the module may read, whatever key they ask in the old app */
     protected const LOOKUP = [];
 
+    /** old routes the module never calls although one of its keys would allow them (a key shared with another module) */
+    protected const DENY = [];
+
     /** the module's name in messages and the audit, and the error code of a failed call */
     protected const LABEL = '';
 
@@ -87,7 +90,7 @@ abstract class LegacyModuleController extends HrisController
         }
         [$name, $params] = $found;
         $map = config('access_routes', []);
-        if (! array_key_exists($name, $map) || $map[$name] === false) {
+        if (! array_key_exists($name, $map) || $map[$name] === false || in_array($name, static::DENY, true)) {
             return $this->fail(404, 'NOT_FOUND', 'Not found.');
         }
         $needed = array_values(array_filter((array) $map[$name], fn ($k) => $rights::owns($k)));

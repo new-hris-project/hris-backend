@@ -60,5 +60,15 @@ class TimeEssTest extends HrisTestCase
 
         $this->signIn('none')->assertOk();
         $this->api('GET', 'time-ess/ess_activity')->assertStatus(403);
+
+        // Edit of Attendance Correction Setting: the company is looked up in the HRIS master (not the old database), and the
+        // same key may not edit the company itself (Core HR)
+        $this->account('corr', $this->group('TC', 'Ordinary', ['/ess_attendance_correction_setting' => ['Edit']]), ['employee_no' => 'E204']);
+        $this->signIn('corr')->assertOk();
+        $this->api('PUT', 'time-ess/perusahaan_backdate_absen', ['kode' => 'ZZ', 'maks_hari_kerja_backdate_absen' => 1])
+            ->assertStatus(400)->assertJsonPath('message', 'Perusahaan not found');
+        $this->api('PUT', 'time-ess/perusahaan_maks_koreksi_absen', ['kode' => 'ZZ', 'maks_koreksi_absen_per_bulan' => null])
+            ->assertStatus(400)->assertJsonPath('message', 'Perusahaan not found');
+        $this->api('PUT', 'time-ess/perusahaan', ['kode' => 'ZZ', 'nama' => 'Never'])->assertStatus(404);
     }
 }
