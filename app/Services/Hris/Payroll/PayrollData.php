@@ -1351,8 +1351,20 @@ class PayrollData
     private function leaveRate(string $poh, string $location, string $date, string $group = ''): BigRational
     {
         $l = $this->master('/lokasi', $location);
-        $area = function (string $city): ?string {
+        // the islands of a business group may differ (the user, 12-12-2026: for First Resources Bali is Jawa): Business Group ›
+        // BPC provinces on another island, e.g. BALI=JAWA
+        $own = [];
+        foreach (preg_split('/[,;\s]+/', (string) ($this->masters['/group_bisnis'][$group]['bpc_island_map'] ?? ''), -1, PREG_SPLIT_NO_EMPTY) as $pair) {
+            if (str_contains($pair, '=')) {
+                [$p, $i] = array_map(fn ($x) => strtoupper(trim($x)), explode('=', $pair, 2));
+                $own[$p] = $i;
+            }
+        }
+        $area = function (string $city) use ($own): ?string {
             $key = $this->rules->policy['bpc_basis'] === 'City' || isset($this->masters['/provinsi'][$city]) ? $city : $this->provinceOfCity($city);
+            if ($city !== '' && isset($own[strtoupper($key)])) {
+                return $own[strtoupper($key)];
+            }
             foreach ($city === '' ? [] : $this->areas as $a) {
                 if (in_array($key, $a['members'] ?? [], true)) {
                     return $a['kode'];

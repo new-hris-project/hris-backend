@@ -48,7 +48,7 @@ class BpcFamilyTest extends HrisTestCase
         $db = DB::connection('hris');
         $this->master('/perusahaan', 'C2', ['kode_grup_bisnis' => 'G2']);
         $this->master('/perusahaan', 'C3', ['kode_grup_bisnis' => 'G3']);
-        $this->master('/group_bisnis', 'G2', ['bpc_max_persons' => '5', 'bpc_spouse' => 'Yes', 'bpc_child_max' => '3', 'bpc_child_age' => '23', 'bpc_child_single' => 'Yes', 'bpc_female_alone' => 'Yes']);
+        $this->master('/group_bisnis', 'G2', ['bpc_island_map' => 'BALI=JAWA', 'bpc_max_persons' => '5', 'bpc_spouse' => 'Yes', 'bpc_child_max' => '3', 'bpc_child_age' => '23', 'bpc_child_single' => 'Yes', 'bpc_female_alone' => 'Yes']);
         $this->master('/group_bisnis', 'G3', []);
         $emp = fn (string $no, string $co, string $gender) => $db->table('employees')->insertGetId(['employee_no' => $no, 'full_name' => 'Person '.$no, 'employment_status' => 'Active', 'company_code' => $co, 'department_code' => 'D1',
             'job_title_code' => 'J1', 'job_level_code' => 'L1', 'employee_type_code' => 'PMN', 'physical_location_code' => 'OF02', 'payroll_location_code' => 'OF02', 'gender' => $gender, 'join_date' => '2020-01-01', 'created_at' => HrisTime::now()]);
@@ -73,16 +73,19 @@ class BpcFamilyTest extends HrisTestCase
         // the amounts: the rows of the business group first, then the rows of no group; a city kept by its name finds its province
         $this->master('/provinsi', 'DKI');
         $this->master('/provinsi', 'RIAU');
+        $this->master('/provinsi', 'BALI');
         $this->master('/kota', 'PEKANBARU', ['nama' => 'Pekanbaru', 'kode_provinsi' => 'RIAU']);
         $this->master('/lokasi', 'OF02', ['kode_kota' => 'Pekanbaru']);
         $store = app(\App\Services\Hris\ModuleStore::class);
-        foreach (['ltaArea' => [['kode' => 'JAWA', 'members' => ['DKI']], ['kode' => 'SUMATERA', 'members' => ['RIAU']]],
+        foreach (['ltaArea' => [['kode' => 'JAWA', 'members' => ['DKI']], ['kode' => 'SUMATERA', 'members' => ['RIAU']], ['kode' => 'NTTNTB', 'members' => ['BALI']]],
             'ltaMx' => [['from' => 'JAWA', 'to' => 'SUMATERA', 'amt' => 1000000, 'eff' => '2024-01-01'], ['from' => 'JAWA', 'to' => 'SUMATERA', 'amt' => 2000000, 'eff' => '2011-07-01', 'grp' => 'G2'],
                 ['from' => 'JAWA', 'to' => 'SUMATERA', 'amt' => 3000000, 'eff' => '2011-07-01', 'grp' => 'G9']]] as $key => $value) {
             $db->table('module_records')->insert($store->columns('_setting', $key, [], ['value' => $value]) + ['collection' => '_setting', 'record_key' => $key, 'status' => 'Active', 'created_at' => HrisTime::now()]);
         }
         $d = app(PayrollData::class)->load([$man, $other], '2026');
-        $rate = fn (string $group) => (string) (new \ReflectionMethod($d, 'leaveRate'))->invoke($d, 'DKI', 'OF02', '2027-01-01', $group);
+        $rate = fn (string $group, string $poh = 'DKI') => (string) (new \ReflectionMethod($d, 'leaveRate'))->invoke($d, $poh, 'OF02', '2027-01-01', $group);
         $this->assertSame(['2000000', '1000000', '1000000'], [$rate('G2'), $rate('G3'), $rate('')]);
+        // for G2 Bali is Jawa (the user, 12-12-2026: First Resources); for the others Bali is NTT/NTB, which has no amount here
+        $this->assertSame(['2000000', '0'], [$rate('G2', 'BALI'), $rate('G3', 'BALI')]);
     }
 }

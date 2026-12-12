@@ -64,6 +64,10 @@ class Uat1212FixTest extends HrisTestCase
         $areas = collect($store->fields($store->query('_setting')->where('record_key', 'ltaArea')->first())['value'])->pluck('members', 'kode')->all();
         // Bali moves from JAWA to NTT/NTB; MALUKUU is not a province here, so it is not added
         $this->assertSame(['NTTNTB' => ['NTB', 'BALI'], 'SULAWESI' => ['SULSEL', 'MALUKU'], 'JAWA' => []], $areas);
+        // for one business group a province may be on another island
+        $this->master('/group_bisnis', 'FR', 'First Resources', ['bpc_max_persons' => '5']);
+        $this->artisan('hris:uat-1212-fix', ['--bpc-island' => ['FR:BALI=JAWA', 'FR:XX=JAWA'], '--backup' => $dir])->assertSuccessful();
+        $this->assertSame(['BALI=JAWA', '5'], array_values(array_intersect_key(json_decode((string) DB::connection('hris')->table('master_records')->where('collection', '/group_bisnis')->where('record_key', 'FR')->value('data'), true), ['bpc_island_map' => 1, 'bpc_max_persons' => 1])));
     }
 
     public function test_new_templates_start_later_and_the_bpc_rules_of_a_business_group_are_set(): void

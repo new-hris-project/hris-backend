@@ -322,6 +322,10 @@
      "type": "num",
      "required": false
     },
+    "bpc_island_map": {
+     "type": "text",
+     "required": false
+    },
     "bpc_child_single": {
      "type": "sel",
      "required": false,
