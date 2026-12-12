@@ -2,12 +2,6 @@
 
 namespace App\Services\Hris\TimeManagement;
 
-use App\Models\ActivityModel;
-use App\Models\ShiftAssignmentModel;
-use App\Models\ShiftDetailModel;
-use App\Models\ShiftModel;
-use App\Models\TrnActivityModel;
-use App\Models\TrnShiftModel;
 use App\Services\Hris\HrisTime;
 use App\Services\Hris\SchemaService;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +15,7 @@ use Throwable;
  *   of HRIS (its type), the HRIS attendance (taps upload, ESS corrections) = the present activity of ESS, a holiday, a day off;
  *   a work day with nothing = Absent. A day after today has no status yet.
  * The status codes are the ESS Activity master, the leave types of Schedule Leave & Absence and three of the system.
+ * full-api (Evan team, 12-12-2026): the ESS data comes from the ESS API (EssTimeData), not from the ESS databases.
  */
 class AttendanceStatus
 {
@@ -39,7 +34,7 @@ class AttendanceStatus
     /** the reason the ESS data could not be read (the report still shows the HRIS data) */
     public ?string $essError = null;
 
-    public function __construct(private SchemaService $schema)
+    public function __construct(private SchemaService $schema, private EssTimeData $ess)
     {
     }
 
@@ -51,8 +46,8 @@ class AttendanceStatus
         }
         $out = [];
         try {
-            foreach (ActivityModel::query()->toBase()->orderBy('kode')->get(['kode', 'nama']) as $a) {
-                $out[(string) $a->kode] = ['code' => (string) $a->kode, 'name' => trim((string) $a->nama), 'source' => 'ESS Activity'];
+            foreach ($this->ess->masters()['activities'] ?? [] as $a) {
+                $out[(string) $a['kode']] = ['code' => (string) $a['kode'], 'name' => trim((string) $a['nama']), 'source' => 'ESS Activity'];
             }
         } catch (Throwable $e) {
             $this->essError = 'The ESS Activity master could not be read.';
@@ -79,7 +74,13 @@ class AttendanceStatus
         static $code = false;
         if ($code === false) {
             try {
-                $code = ActivityModel::query()->toBase()->where('is_present', 1)->orderBy('kode')->value('kode');
+                $code = null;
+                foreach ($this->ess->masters()['activities'] ?? [] as $a) {
+                    if (! empty($a['is_present'])) {
+                        $code = (string) $a['kode'];
+                        break;
+                    }
+                }
             } catch (Throwable) {
                 $code = null;
             }
@@ -96,12 +97,10 @@ class AttendanceStatus
         }
         $out = [];
         try {
-            foreach (ShiftModel::query()->toBase()->orderBy('kode')->get(['kode', 'nama']) as $s) {
-                $out[(string) $s->kode] = ['code' => (string) $s->kode, 'name' => (string) $s->nama, 'days' => []];
-            }
-            foreach (ShiftDetailModel::query()->toBase()->get(['kode_shift', 'hari', 'waktu_masuk', 'waktu_keluar']) as $d) {
-                if (isset($out[(string) $d->kode_shift])) {
-                    $out[(string) $d->kode_shift]['days'][(string) $d->hari] = [self::hm($d->waktu_masuk), self::hm($d->waktu_keluar)];
+            foreach ($this->ess->masters()['shifts'] ?? [] as $s) {
+                $out[(string) $s['kode']] = ['code' => (string) $s['kode'], 'name' => (string) $s['nama'], 'days' => []];
+                foreach ($s['days'] ?? [] as $d) {
+                    $out[(string) $s['kode']]['days'][(string) $d['hari']] = [self::hm($d['waktu_masuk'] ?? null), self::hm($d['waktu_keluar'] ?? null)];
                 }
             }
         } catch (Throwable $e) {
@@ -138,15 +137,16 @@ class AttendanceStatus
         $activity = [];
         try {
             foreach (array_chunk($nos, 500) as $part) {
-                foreach (TrnShiftModel::query()->toBase()->whereIn('nik', $part)->orderByDesc('tanggal_awal')->orderByDesc('id')->get(['nik', 'kode_shift', 'tanggal_awal', 'tanggal_akhir']) as $r) {
-                    $own[(string) $r->nik][] = [(string) $r->kode_shift, $r->tanggal_awal ? substr((string) $r->tanggal_awal, 0, 10) : null, $r->tanggal_akhir ? substr((string) $r->tanggal_akhir, 0, 10) : null];
+                $rows = $this->ess->rows($part, $from, $to);
+                foreach ($rows['shifts'] ?? [] as $r) {
+                    $own[(string) $r['nik']][] = [(string) $r['kode_shift'], $r['tanggal_awal'] ? substr((string) $r['tanggal_awal'], 0, 10) : null, $r['tanggal_akhir'] ? substr((string) $r['tanggal_akhir'], 0, 10) : null];
                 }
-                foreach (TrnActivityModel::query()->toBase()->whereIn('nik', $part)->whereBetween('date', [$from, $to])->orderBy('id')->get(['nik', 'kode_activity', 'date', 'time_in', 'time_out']) as $r) {
-                    $activity[(string) $r->nik][substr((string) $r->date, 0, 10)] = $r;
+                foreach ($rows['activities'] ?? [] as $r) {
+                    $activity[(string) $r['nik']][substr((string) $r['date'], 0, 10)] = (object) $r;
                 }
             }
-            foreach (ShiftAssignmentModel::query()->toBase()->get(['kode_shift', 'kode_lokasi']) as $a) {
-                $byLocation[(string) $a->kode_lokasi] = (string) $a->kode_shift;
+            foreach ($this->ess->masters()['shift_assignments'] ?? [] as $a) {
+                $byLocation[(string) $a['kode_lokasi']] = (string) $a['kode_shift'];
             }
         } catch (Throwable $e) {
             $this->essError = 'The ESS attendance and shifts could not be read.';

@@ -5622,64 +5622,54 @@
    "company": false,
    "lookup": false
   },
-  "/cnb_setting/npp_tk_map": {
-   "title": "C&B NPP BPJS TK Mapping",
+  "/kecamatan": {
+   "title": "District",
    "menus": {
     "open": [
-     "/recruitment_cnb_settings"
+     "/recruitment_letter_settings"
     ],
     "edit": [
-     "/recruitment_cnb_settings"
+     "/recruitment_letter_settings"
     ]
    },
    "key": [
-    "kode_perusahaan",
-    "kode_lokasi",
-    "kode_tingkat_jabatan"
+    "kode"
    ],
    "fields": {
-    "kode_perusahaan": {
+    "kode_kota": {
      "type": "ref",
      "required": true,
-     "ref": "/perusahaan"
+     "ref": "/kota"
     },
-    "kode_lokasi": {
-     "type": "ref",
-     "required": true,
-     "ref": "/lokasi"
+    "kode": {
+     "type": "text",
+     "required": true
     },
-    "kode_tingkat_jabatan": {
-     "type": "ref",
-     "required": true,
-     "ref": "/tingkat_jabatan"
-    },
-    "kode_npp": {
-     "type": "ref",
-     "required": true,
-     "ref": "/npp_bpjs_tk"
+    "nama": {
+     "type": "text",
+     "required": true
     }
    },
    "extra": [],
-   "name": null,
-   "parent": null,
+   "name": "nama",
+   "parent": "kode_kota",
    "from": null,
    "to": null,
    "company": false,
-   "lookup": false
+   "lookup": true
   },
-  "/cnb_setting/npp_kes_map": {
-   "title": "C&B NPP BPJS Kesehatan Mapping",
+  "/kop_surat": {
+   "title": "Letterhead",
    "menus": {
     "open": [
-     "/recruitment_cnb_settings"
+     "/recruitment_letter_settings"
     ],
     "edit": [
-     "/recruitment_cnb_settings"
+     "/recruitment_letter_settings"
     ]
    },
    "key": [
-    "kode_perusahaan",
-    "kode_tingkat_jabatan"
+    "kode_perusahaan"
    ],
    "fields": {
     "kode_perusahaan": {
@@ -5687,105 +5677,29 @@
      "required": true,
      "ref": "/perusahaan"
     },
-    "kode_tingkat_jabatan": {
-     "type": "ref",
-     "required": true,
-     "ref": "/tingkat_jabatan"
+    "kota_alamat_1": {
+     "type": "text",
+     "required": true
     },
-    "kode_npp": {
-     "type": "ref",
-     "required": true,
-     "ref": "/npp_bpjs_kes"
-    }
-   },
-   "extra": [],
-   "name": null,
-   "parent": null,
-   "from": null,
-   "to": null,
-   "company": false,
-   "lookup": false
-  },
-  "/cnb_setting/kpp_map": {
-   "title": "C&B KPP Mapping",
-   "menus": {
-    "open": [
-     "/recruitment_cnb_settings"
-    ],
-    "edit": [
-     "/recruitment_cnb_settings"
-    ]
-   },
-   "key": [
-    "kode_perusahaan",
-    "kode_lokasi",
-    "kode_tingkat_jabatan"
-   ],
-   "fields": {
-    "kode_perusahaan": {
-     "type": "ref",
-     "required": true,
-     "ref": "/perusahaan"
+    "alamat_1": {
+     "type": "area",
+     "required": true
     },
-    "kode_lokasi": {
-     "type": "ref",
-     "required": true,
-     "ref": "/lokasi"
+    "kota_alamat_2": {
+     "type": "text",
+     "required": false
     },
-    "kode_tingkat_jabatan": {
-     "type": "ref",
-     "required": true,
-     "ref": "/tingkat_jabatan"
+    "alamat_2": {
+     "type": "area",
+     "required": false
     },
-    "kode_kpp": {
-     "type": "ref",
-     "required": true,
-     "ref": "/kpp"
-    }
-   },
-   "extra": [],
-   "name": null,
-   "parent": null,
-   "from": null,
-   "to": null,
-   "company": false,
-   "lookup": false
-  },
-  "/cnb_setting/pph_template_map": {
-   "title": "C&B PPh Template Mapping",
-   "menus": {
-    "open": [
-     "/recruitment_cnb_settings"
-    ],
-    "edit": [
-     "/recruitment_cnb_settings"
-    ]
-   },
-   "key": [
-    "kode_perusahaan",
-    "kode_lokasi",
-    "kode_tipe_karyawan"
-   ],
-   "fields": {
-    "kode_perusahaan": {
-     "type": "ref",
-     "required": true,
-     "ref": "/perusahaan"
+    "show_alamat_di_kop": {
+     "type": "bool",
+     "required": false
     },
-    "kode_lokasi": {
-     "type": "ref",
-     "required": true,
-     "ref": "/lokasi"
-    },
-    "kode_tipe_karyawan": {
-     "type": "ref",
-     "required": true,
-     "ref": "/tipe_karyawan"
-    },
-    "kode_pph_template": {
-     "type": "ref",
-     "required": true,
-     "ref": "/pph_template"
+    "logo": {
+     "type": "text",
+     "required": false
     }
    },
    "extra": [],

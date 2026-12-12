@@ -49,8 +49,8 @@ class EssPermitPullTest extends HrisTestCase
             ['kode' => 'ACT014', 'nama' => 'Terlambat', 'is_cuti_tidak_dibayar' => false, 'is_late' => true],
             ['kode' => 'ACT016', 'nama' => 'Mangkir', 'is_cuti_tidak_dibayar' => false, 'is_late' => false],
         ]);
-        config(['hris_ess.enabled' => true, 'hris_ess.connection' => 'hris', 'hris_ess.master_connection' => 'hris', 'hris_ess.prefix' => '',
-            'hris_ess.user' => 'ess', 'hris_ess.from' => '2026-12-01']);
+        config(['hris_ess.enabled' => true, 'hris_ess.user' => 'ess', 'hris_ess.from' => '2026-12-01']);
+        $this->app->instance(\App\Services\Hris\Bridge\EssPullSource::class, new TableEssPullSource);
     }
 
     protected function tearDown(): void

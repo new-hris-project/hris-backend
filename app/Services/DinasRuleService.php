@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Models\Compat\BiodataModel;
 use App\Models\HotelModel;
 use App\Models\Compat\KotaModel;
+use App\Models\Compat\ProvinsiModel;
 use App\Models\MstTransportLocationCityModel;
 use App\Models\MstTransportLocationModel;
 use App\Models\MstTransportOperatorModel;
@@ -799,14 +800,17 @@ class DinasRuleService
         if (!$codes) {
             return collect();
         }
-        $kota_table = (new KotaModel())->getTable();
-        $provinsi_table = preg_replace('/mst_kota$/', 'mst_provinsi', $kota_table);
+        // full-api: the city and province masters of HRIS (master_records) through the Compat views, not a raw table
+        $kota = KotaModel::query()->whereIn('kode', $codes)->get();
+        $negara = ProvinsiModel::query()->whereIn('kode', $kota->pluck('kode_provinsi')->filter()->unique()->values()->all())
+            ->pluck('kode_negara', 'kode');
 
-        return DB::table($kota_table . ' as k')
-            ->leftJoin($provinsi_table . ' as p', 'p.kode', '=', 'k.kode_provinsi')
-            ->whereIn('k.kode', $codes)
-            ->get(['k.*', 'p.kode_negara'])
-            ->keyBy('kode');
+        return $kota->map(function ($k) use ($negara) {
+            $row = (object) $k->getAttributes();
+            $row->kode_negara = $negara[$k->kode_provinsi] ?? null;
+
+            return $row;
+        })->keyBy('kode');
     }
 
     // 'Y-m-d' from a date / datetime value, null when empty or invalid.

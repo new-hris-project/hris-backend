@@ -132,6 +132,26 @@ class ApiVersionOneTest extends HrisTestCase
         $this->v1('api-ess', 'GET', 'masters/unknown-list')->assertStatus(404)->assertJsonPath('error.code', 'master_not_found');
     }
 
+    public function test_districts_and_letterheads_for_the_recruitment_portal(): void
+    {
+        // Evan team (12-12-2026): /kecamatan and /kop_surat (Recruitment > Configuration > Letterhead & District) for the portal
+        $db = DB::connection('hris_owner');
+        $now = now()->format('Y-m-d H:i:s');
+        $db->table('master_records')->insert([
+            ['collection' => '/kecamatan', 'record_key' => 'ZZK1', 'name' => 'SAMPLE DISTRICT', 'parent_key' => 'ZZCITY', 'status' => 'Active',
+                'data' => json_encode(['kode' => 'ZZK1', 'nama' => 'SAMPLE DISTRICT', 'kode_kota' => 'ZZCITY']), 'created_at' => $now, 'updated_at' => $now],
+            ['collection' => '/kop_surat', 'record_key' => 'ZZC1', 'name' => null, 'parent_key' => null, 'status' => 'Active',
+                'data' => json_encode(['kode_perusahaan' => 'ZZC1', 'kota_alamat_1' => 'SAMPLE CITY', 'alamat_1' => 'SAMPLE STREET', 'show_alamat_di_kop' => 'Yes', 'logo' => '']),
+                'created_at' => $now, 'updated_at' => $now],
+        ]);
+        $this->v1('api-ess', 'GET', 'masters/districts/zzk1')->assertOk()->assertJsonPath('data.parent_code', 'ZZCITY')->assertJsonPath('data.attributes.kode_kota', 'ZZCITY');
+        $this->v1('api-ess', 'GET', 'masters/letterheads/zzc1')->assertOk()->assertJsonPath('data.attributes.alamat_1', 'SAMPLE STREET')
+            ->assertJsonPath('data.attributes.show_alamat_di_kop', 'Yes');
+        $schema = json_decode(file_get_contents(resource_path('hris/schema.json')), true)['collections'];
+        $this->assertSame(['/recruitment_letter_settings'], $schema['/kecamatan']['menus']['edit']);
+        $this->assertSame(['/recruitment_letter_settings'], $schema['/kop_surat']['menus']['edit']);
+    }
+
     private function structure(): void
     {
         $db = DB::connection('hris_owner');

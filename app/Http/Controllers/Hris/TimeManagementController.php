@@ -2,8 +2,6 @@
 
 namespace App\Http\Controllers\Hris;
 
-use App\Models\ShiftModel;
-use App\Models\TrnShiftModel;
 use App\Services\Hris\AccessService;
 use App\Services\Hris\AuditService;
 use App\Services\Hris\EmployeeScope;
@@ -12,6 +10,7 @@ use App\Services\Hris\SchemaService;
 use App\Services\Hris\SessionService;
 use App\Services\Hris\TimeManagement\AttendanceStatus;
 use App\Services\Hris\TimeManagement\DailyWages;
+use App\Services\Hris\TimeManagement\EssTimeData;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
@@ -49,7 +48,7 @@ class TimeManagementController extends HrisController
         'employees.department_code', 'employees.job_title_code', 'employees.job_level_code', 'employees.join_date', 'employees.resign_date', 'employees.employment_status'];
 
     public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private EmployeeScope $scope, private SchemaService $schema,
-        private AttendanceStatus $status, private DailyWages $wages)
+        private AttendanceStatus $status, private DailyWages $wages, private EssTimeData $ess)
     {
         parent::__construct($sessions, $audit, $access);
     }
@@ -340,7 +339,9 @@ class TimeManagementController extends HrisController
         $names = $this->names(['/perusahaan' => [$e->company_code], '/posisi' => [$e->job_title_code], '/department' => [$e->department_code], '/tingkat_jabatan' => [$e->job_level_code], '/lokasi' => [$e->physical_location_code]]);
         $own = [];
         try {
-            $own = TrnShiftModel::query()->toBase()->where('nik', $e->employee_no)->orderByDesc('tanggal_awal')->orderByDesc('id')->limit(50)->get(['id', 'kode_shift', 'tanggal_awal', 'tanggal_akhir', 'created_at', 'created_by'])->all();
+            // full-api (Evan team, 12-12-2026): from the ESS API, not the ESS database
+            $own = array_map(fn (array $r) => (object) array_diff_key($r, ['nik' => 0]),
+                array_slice($this->ess->rows([$e->employee_no], $from, $to, true)['shifts'] ?? [], 0, 50));
         } catch (\Throwable) {
             $this->status->essError ??= 'The ESS shifts could not be read.';
         }
@@ -364,7 +365,7 @@ class TimeManagementController extends HrisController
         $me = $this->user($request);
         $e = $this->scope->employees($me)->where('employees.employee_no', $v['employee_no'])->first(self::COLS) ?? throw new HrisStop(404, 'NOT_FOUND', 'This employee is not found.');
         try {
-            $known = ShiftModel::query()->toBase()->where('kode', $v['shift_code'])->exists();
+            $known = in_array($v['shift_code'], array_map(fn (array $s) => (string) $s['kode'], $this->ess->masters()['shifts'] ?? []), true);
         } catch (\Throwable) {
             throw new HrisStop(503, 'ESS_UNAVAILABLE', 'The ESS shifts cannot be reached from this server. Nothing was saved.');
         }
@@ -379,17 +380,14 @@ class TimeManagementController extends HrisController
         if ($locked) {
             throw ValidationException::withMessages(['from' => ["The attendance of $locked is locked by a posted payroll. Start after it."]]);
         }
-        $row = new TrnShiftModel();
-        $now = now();
-        $row->nik = $e->employee_no;
-        $row->kode_shift = $v['shift_code'];
-        $row->tanggal_awal = $v['from'];
-        $row->tanggal_akhir = $v['to'] ?? null;
-        $row->created_at = $now;
-        $row->updated_at = $now;
-        $row->created_by = mb_substr((string) $me->user_id, 0, 10);
-        $row->updated_by = mb_substr((string) $me->user_id, 0, 10);
-        $row->save();
+        try {
+            $this->ess->changeShift($e->employee_no, $v['shift_code'], $v['from'], $v['to'] ?? null, mb_substr((string) $me->user_id, 0, 10));
+        } catch (HrisStop $x) {
+            if ($x->errorCode === 'SHIFT_NOT_FOUND') {
+                throw ValidationException::withMessages(['shift_code' => ['This shift is not found in Shift Setting.']]);
+            }
+            throw new HrisStop(503, 'ESS_UNAVAILABLE', 'The ESS shifts cannot be reached from this server. Nothing was saved.');
+        }
         $this->atomic(fn () => $this->audit->add(['action' => 'Edit', 'route' => self::SCHEDULE, 'record' => 'Shift '.$e->employee_no,
             'after' => ['shift' => $v['shift_code'], 'from' => $v['from'], 'to' => $v['to'] ?? null]], $me));
 

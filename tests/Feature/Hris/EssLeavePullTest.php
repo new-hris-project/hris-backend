@@ -37,7 +37,8 @@ class EssLeavePullTest extends HrisTestCase
             $t->string('tipe')->nullable();
             $t->date('date');
         });
-        config(['hris_ess.enabled' => true, 'hris_ess.connection' => 'hris', 'hris_ess.prefix' => '', 'hris_ess.user' => 'ess', 'hris_ess.from' => '2026-12-01']);
+        config(['hris_ess.enabled' => true, 'hris_ess.user' => 'ess', 'hris_ess.from' => '2026-12-01']);
+        $this->app->instance(\App\Services\Hris\Bridge\EssPullSource::class, new TableEssPullSource);
     }
 
     protected function tearDown(): void

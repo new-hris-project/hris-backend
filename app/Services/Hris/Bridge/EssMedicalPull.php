@@ -7,7 +7,6 @@ use App\Services\Hris\ModuleStore;
 use App\Services\Hris\Payroll\Q;
 use App\Services\Hris\SalaryVault;
 use Brick\Math\BigRational;
-use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 use Throwable;
@@ -25,7 +24,7 @@ use Throwable;
  *   then it stays, with a message for HR to settle it by hand.
  * - A claim of a month that was posted without it (the payroll was calculated before the claim came in) moves to the next month
  *   whose salary is not posted; what the posted payslip paid is marked paid (paid_in). See reconcile().
- * Nothing is written to ESS.
+ * Nothing is written to ESS; ESS is read through its API (EssPullSource, full-api 12-12-2026).
  */
 class EssMedicalPull
 {
@@ -36,7 +35,7 @@ class EssMedicalPull
     /** the value of "Calculated by another module" (sistem) of the salary item that pays the claims */
     public const METHOD = 'Medical Claim (ESS)';
 
-    public function __construct(private ModuleStore $store, private SalaryVault $vault)
+    public function __construct(private ModuleStore $store, private SalaryVault $vault, private EssPullSource $source)
     {
     }
 
@@ -54,20 +53,16 @@ class EssMedicalPull
         $out = ['taken' => 0, 'reversed' => 0, 'errors' => 0];
         // an Error record is tried again
         $done = $this->store->query(self::COLLECTION)->where('status', '!=', 'Error')->pluck('record_key')->all();
-        $claims = $this->ess()->table($this->table())->whereNotNull('approved_hrd_at')->whereNull('rejected_hrd_at')->whereNull('rejected_superior_at')
-            ->whereNull('canceled_at')->whereNull('cancel_approved_at')->where('pembayaran_muka', 'Employee')->where('approved_hrd_at', '>=', config('hris_ess.from'))
-            ->when($done, fn ($q) => $q->whereNotIn('id', $done))->orderBy('id')->limit($limit)
-            ->get(['id', 'nik', 'kode_medical_type', 'tgl_dokumen', 'klaim_total', 'klaim_total_penyesuaian', 'approved_hrd_at']);
+        $claims = $this->source->final('medical', (string) config('hris_ess.from'), $done, $limit)['rows'] ?? [];
         foreach ($claims as $c) {
-            $this->take($c, (int) $user) ? $out['taken']++ : $out['errors']++;
+            $this->take((object) $c, (int) $user) ? $out['taken']++ : $out['errors']++;
         }
         // before a cancel: a claim that its posted month did not pay is moved on first
         $out['errors'] += $this->reconcile((int) $user);
         $taken = $this->store->query(self::COLLECTION)->whereIn('status', ['Active', 'Open'])->get(['id', 'record_key', 'employee_id', 'status', 'data'])
             ->filter(fn ($r) => empty(json_decode($r->data, true)['ess_canceled']))->keyBy('record_key');
         if ($taken->isNotEmpty()) {
-            $gone = $this->ess()->table($this->table())->whereIn('id', $taken->keys()->all())
-                ->where(fn ($q) => $q->whereNotNull('canceled_at')->orWhereNotNull('cancel_approved_at')->orWhereNotNull('rejected_hrd_at'))->limit($limit)->pluck('id');
+            $gone = array_column($this->source->gone('medical', $taken->keys()->all(), $limit), 'id');
             foreach ($gone as $id) {
                 $this->reverse($taken[(string) $id], (int) $user) ? $out['reversed']++ : $out['errors']++;
             }
@@ -293,15 +288,5 @@ class EssMedicalPull
         } else {
             DB::connection('hris')->table('module_records')->insert($values + ['collection' => self::COLLECTION, 'record_key' => $key, 'created_at' => HrisTime::now(), 'created_by' => $user]);
         }
-    }
-
-    private function ess(): ConnectionInterface
-    {
-        return DB::connection(config('hris_ess.connection'));
-    }
-
-    private function table(): string
-    {
-        return config('hris_ess.prefix').self::SOURCE;
     }
 }

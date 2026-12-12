@@ -18,7 +18,8 @@ class ApiClients
     public const PRESETS = [
         'api-users-new' => [['employees.status', 'employees.read', 'employees.batch', 'employees.superiors'], 6000],
         'api-ess' => [['employees.read', 'employees.batch', 'employees.search', 'employees.status', 'employees.superiors', 'employees.subordinates',
-            'employees.details', 'employees.id-card', 'masters.read', 'fields.personal', 'org.read', 'pdc.read', 'pdc.write', 'payroll.periods'], 6000],
+            'employees.details', 'employees.id-card', 'masters.read', 'fields.personal', 'org.read', 'pdc.read', 'pdc.write', 'payroll.periods',
+            'employees.visible', 'employees.history', 'employees.appraisals', 'employees.ptkp', 'settings.report'], 6000],
         'portal' => [['employees.search', 'masters.read', 'masters.payroll', 'org.read', 'payroll.periods', 'payroll.criteria'], 1200],
         'psikotes' => [['employees.read', 'masters.read:companies|locations'], 600],
         'web-career' => [['masters.read:companies|locations|countries|provinces|cities|religions|schools|majors'], 1200],

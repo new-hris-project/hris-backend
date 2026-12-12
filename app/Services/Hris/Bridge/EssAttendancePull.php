@@ -12,13 +12,17 @@ use Throwable;
  * - Final: approved by HR (approved_hrd_at), not rejected or canceled. A time out before the time in is the next day (a night shift).
  * - The day before the correction is kept in the data of the day, so a cancel in ESS after it was taken puts it back.
  * - A day locked by a posted payroll is not changed: the correction waits with the reason in ess_links.
- * Nothing is written to ESS.
+ * Nothing is written to ESS; ESS is read through its API (EssPullSource, full-api 12-12-2026).
  */
 class EssAttendancePull
 {
     public const SOURCE = 'trn_attendance';
 
     private const SYSTEM_USER = 'hris_ess.user';
+
+    public function __construct(private EssPullSource $source)
+    {
+    }
 
     /** @return array{taken:int, reversed:int, errors:int} */
     public function run(int $limit = 200): array
@@ -32,19 +36,12 @@ class EssAttendancePull
         }
         $out = ['taken' => 0, 'reversed' => 0, 'errors' => 0];
         $done = $this->links()->where('state', '!=', 'error')->distinct()->pluck('source_id')->all();
-        $rows = $this->ess()->table($this->table())->whereNotNull('approved_hrd_at')->whereNull('rejected_hrd_at')->whereNull('rejected_superior_at')
-            ->whereNull('canceled_at')->where('date', '>=', config('hris_ess.from'))->when($done, fn ($q) => $q->whereNotIn('id', $done))
-            ->orderBy('id')->limit($limit)->get(['id', 'nik', 'date', 'time_in', 'time_out']);
-        foreach ($rows as $r) {
-            $this->take($r, (int) $user) ? $out['taken']++ : $out['errors']++;
+        foreach ($this->source->final('attendance', (string) config('hris_ess.from'), $done, $limit)['rows'] ?? [] as $r) {
+            $this->take((object) $r, (int) $user) ? $out['taken']++ : $out['errors']++;
         }
         $taken = $this->links()->where('state', 'posted')->pluck('source_id')->all();
-        if ($taken) {
-            $gone = $this->ess()->table($this->table())->whereIn('id', $taken)
-                ->where(fn ($q) => $q->whereNotNull('canceled_at')->orWhereNotNull('rejected_hrd_at'))->limit($limit)->pluck('id');
-            foreach ($gone as $id) {
-                $this->reverse((int) $id, (int) $user) ? $out['reversed']++ : $out['errors']++;
-            }
+        foreach ($this->source->gone('attendance', $taken, $limit) as $r) {
+            $this->reverse((object) $r, (int) $user) ? $out['reversed']++ : $out['errors']++;
         }
 
         return $out;
@@ -80,11 +77,12 @@ class EssAttendancePull
         }
     }
 
-    private function reverse(int $id, int $user): bool
+    /** $r = {id, nik, date} of the correction canceled or rejected in ESS */
+    private function reverse(object $r, int $user): bool
     {
+        $id = (int) $r->id;
         try {
-            DB::connection('hris')->transaction(function () use ($id, $user) {
-                $r = $this->ess()->table($this->table())->where('id', $id)->first(['nik', 'date']);
+            DB::connection('hris')->transaction(function () use ($r, $id, $user) {
                 $employee = DB::connection('hris')->table('employees')->where('employee_no', (string) $r->nik)->lockForUpdate()->value('id');
                 $date = substr((string) $r->date, 0, 10);
                 $old = $this->day($employee, $date);
@@ -133,15 +131,5 @@ class EssAttendancePull
     {
         DB::connection('hris')->table('ess_links')->updateOrInsert(['source' => self::SOURCE, 'source_id' => $id, 'part' => 1],
             ['transaction_id' => null, 'state' => $state, 'message' => $message, 'created_at' => HrisTime::now(), 'updated_at' => HrisTime::now()]);
-    }
-
-    private function ess()
-    {
-        return DB::connection(config('hris_ess.connection'));
-    }
-
-    private function table(): string
-    {
-        return config('hris_ess.prefix').'trn_attendance';
     }
 }

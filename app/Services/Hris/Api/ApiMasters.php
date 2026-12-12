@@ -19,6 +19,8 @@ class ApiMasters
         'employee-types' => '/tipe_karyawan',
         'religions' => '/agama', 'marital-statuses' => '/status_pernikahan', 'ethnics' => '/etnis', 'countries' => '/negara',
         'provinces' => '/provinsi', 'cities' => '/kota',
+        // Evan team (12-12-2026): districts for the candidate address, letterheads (kop surat + logo) for the recruitment letters
+        'districts' => '/kecamatan', 'letterheads' => '/kop_surat',
         'banks' => '/bank', 'schools' => '/institusi_pendidikan', 'majors' => '/jurusan_pendidikan',
         'salary-items' => '/komponen_gaji', 'holidays' => '/trn_hari_libur', 'ptk-rules' => '/ptk_rule',
         'family-relations' => '/family_relation', 'id-card-types' => '/id_card_type', 'education-levels' => '/jenjang_pendidikan',
@@ -38,9 +40,8 @@ class ApiMasters
         // the C&B proposal settings (Recruitment > C&B Proposal Settings), copied once from the old payroll database
         'cnb-salary-items' => '/cnb_setting/item', 'cnb-company-templates' => '/cnb_setting/company_template',
         'cnb-bpjs-formulas' => '/cnb_setting/bpjs_formula', 'cnb-bpjs-employment-map' => '/cnb_setting/bpjs_tk_map',
-        'cnb-bpjs-health-map' => '/cnb_setting/bpjs_kes_map', 'cnb-npp-employment-map' => '/cnb_setting/npp_tk_map',
-        'cnb-npp-health-map' => '/cnb_setting/npp_kes_map', 'cnb-tax-office-map' => '/cnb_setting/kpp_map',
-        'cnb-tax-template-map' => '/cnb_setting/pph_template_map',
+        'cnb-bpjs-health-map' => '/cnb_setting/bpjs_kes_map',
+        // KPP, NPP and PPh 21 template: the HRIS member rules through POST payroll/memberships (the user, 12-12-2026)
     ];
 
     /** fields of a record that are never sent (amounts) */
