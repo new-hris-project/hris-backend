@@ -37,7 +37,12 @@ class ReportTest extends HrisTestCase
         $this->signIn('admin1')->assertOk();
         $d = $get()->assertOk()->json('data');
         $rows = $d['payruns'][0]['rows'];
-        $this->assertSame(['0012', '0013'], array_column($rows, 'nik'));
+        // Salary Analysis also gives a generated result that is not posted yet, to check it before Post (the user, 12-12-2026)
+        $this->assertSame(['0012', '0013', '0014'], array_column($rows, 'nik'));
+        $this->assertSame(['Yes', 'No'], [$rows[0]['is_posted'], $rows[2]['is_posted']]);
+        $this->assertSame(['0012', '0013'], array_column($get('/rpt_upah')->assertOk()->json('data.payruns.0.rows'), 'nik'));
+        $this->assertSame([3, 2], [$this->api('GET', 'reports/payroll?menu=/salary_analysis&from=2026-11&to=2026-11&index=1')->assertOk()->json('data.payruns.0.n'),
+            $this->api('GET', 'reports/payroll?menu=/rpt_upah&from=2026-11&to=2026-11&index=1')->assertOk()->json('data.payruns.0.n')]);
         $this->assertSame([7319555, [['Name I12', -250000.5, 'I12']], 'A', 'Name D1', '2026-11-30', 7319555, ['I08 Not paid']],
             [$rows[0]['upah'], $rows[0]['calc']['comp'], $rows[0]['calc']['cat'], $rows[0]['nama_department'], $rows[0]['tanggal_periode'], $rows[0]['calc']['tk']['base'], $rows[0]['calc']['cnb']]);
         $this->assertSame([3, 5000000, 'THR A', 'T', [['T01', 5000000]]], [count($d['thr'][0]['rows']), $d['thr'][0]['rows'][0]['upah'], $d['thr'][0]['rows'][0]['thr_name'],
@@ -46,7 +51,7 @@ class ReportTest extends HrisTestCase
         $get('/salary_analysis', '2026-12', '2026-11')->assertStatus(422);
         $get('/salary_analysis', '2025-01', '2026-12')->assertStatus(422);
         $get('/personal_data_center')->assertStatus(404);
-        $this->assertSame(2, $this->audit('Report', 'Success'));
+        $this->assertSame(3, $this->audit('Report', 'Success'));
         // with compare=1 the results that are not posted yet come too, with the lines of the slip (to compare before Post)
         $cmp = $this->api('GET', 'reports/payroll?menu=/salary_analysis&from=2026-11&to=2026-11&compare=1')->assertOk()->json('data.payruns.0.rows');
         $this->assertSame(['0012', '0013', '0014'], array_column($cmp, 'nik'));

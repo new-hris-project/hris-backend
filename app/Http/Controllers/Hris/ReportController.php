@@ -61,6 +61,8 @@ class ReportController extends HrisController
             $this->allow($request, '/payroll_process', $this->schema->menus('/payroll_process')['open']);
         }
         $me = $this->user($request);
+        // Salary Analysis also shows a month that is generated and not posted yet, to check it before Post (the user, 12-12-2026)
+        $v['draft'] = isset($v['compare']) || $v['menu'] === '/salary_analysis';
 
         if (isset($v['index'])) {
             return $this->packed($request, $this->ok($this->index($v, $me)));
@@ -69,7 +71,7 @@ class ReportController extends HrisController
         return $this->packed($request, $this->ok($this->atomic(function () use ($v, $me) {
             $this->audit->add(['action' => 'Report', 'route' => $v['menu'], 'record' => $v['from'].' - '.$v['to']], $me);
             $runs = $this->db()->table('payroll_runs')->whereIn('type', ['Salary', 'THR'])->whereBetween('period', [$v['from'], $v['to']])->orderBy('period')->orderBy('code')->get()->keyBy('id');
-            $rows = $this->db()->table('payroll_results as r')->join('employees as e', 'e.id', '=', 'r.employee_id')->whereIn('r.run_id', $runs->keys())->whereIn('r.status', isset($v['compare']) ? ['Posted', 'Processed'] : ['Posted'])
+            $rows = $this->db()->table('payroll_results as r')->join('employees as e', 'e.id', '=', 'r.employee_id')->whereIn('r.run_id', $runs->keys())->whereIn('r.status', $v['draft'] ? ['Posted', 'Processed'] : ['Posted'])
                 ->whereIn('e.id', $this->scope->employees($me)->select('employees.id'))->when(isset($v['employees']), fn ($q) => $q->whereIn('e.employee_no', $v['employees']))->orderBy('r.id')->get(['r.*', 'e.employee_no', 'e.full_name']);
             $names = [];
             foreach (array_unique(self::NAMES) as $collection) {
@@ -103,7 +105,7 @@ class ReportController extends HrisController
     private function index(array $v, object $me): array
     {
         $runs = $this->db()->table('payroll_runs')->whereIn('type', ['Salary', 'THR'])->whereBetween('period', [$v['from'], $v['to']])->orderBy('period')->orderBy('code')->get()->keyBy('id');
-        $count = $this->db()->table('payroll_results as r')->whereIn('r.run_id', $runs->keys())->where('r.status', 'Posted')
+        $count = $this->db()->table('payroll_results as r')->whereIn('r.run_id', $runs->keys())->whereIn('r.status', $v['draft'] ? ['Posted', 'Processed'] : ['Posted'])
             ->whereIn('r.employee_id', $this->scope->employees($me)->select('employees.id'))->groupBy('r.run_id')->selectRaw('r.run_id, MIN(r.id) first, COUNT(*) n')->get()->sortBy('first');
         $out = ['payruns' => [], 'thr' => []];
         // the order of payroll(): the runs in the order of their first result
@@ -197,7 +199,7 @@ class ReportController extends HrisController
             'tingkat_jabatan' => $name('job_level_code'), 'tipe_karyawan' => $name('employee_type_code'), 'kode_tingkat_jabatan' => (string) $r->job_level_code,
             'kode_tipe_karyawan' => (string) $r->employee_type_code, 'kode_department' => (string) $r->department_code, 'kode_lokasi_fisik' => (string) $r->physical_location_code,
             // the job of the month as the payroll saved it (the user, 11-12-2026): a later PCN does not change the report of this month
-            'kode_cost_center' => (string) $r->cost_center_code] + ['nik' => $r->employee_no, 'nama' => $r->full_name, 'is_posted' => 'Yes'];
+            'kode_cost_center' => (string) $r->cost_center_code] + ['nik' => $r->employee_no, 'nama' => $r->full_name, 'is_posted' => $r->status === 'Posted' ? 'Yes' : 'No'];
     }
 
     private function salary(object $run, object $r, array $names, array $items, bool $slip = false): array
