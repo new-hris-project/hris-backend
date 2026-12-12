@@ -911,10 +911,13 @@ class PayrollData
             $gone = $e['resign'] && $e['resign'] < $pay && $policy['bpc_resign'] !== 'Yes';
             $rate = $last === null ? Q::n(0) : $this->leaveRate($e['poh'], $last, $pay, $this->businessGroup($e));
             $persons = 1;
-            if ($policy['bpc_persons'] === 'Employee and dependents (PTKP)' && preg_match('#^(TK|K)/(\d)#', $this->taxStatus($e['id'], $pay), $m)) {
-                $persons += ($m[1] === 'K' ? 1 : 0) + (int) $m[2];
-            } elseif ($policy['bpc_persons'] === 'Employee and living family (Business Group)') {
+            // a business group with its own BPC persons rules uses them (the user, 12-12-2026: per Business Group; First
+            // Resources, Sugarcane); the other groups follow the Payroll Policy
+            $own = (string) ($this->masters['/group_bisnis'][$this->businessGroup($e)]['bpc_max_persons'] ?? '') !== '';
+            if ($own || $policy['bpc_persons'] === 'Employee and living family (Business Group)') {
                 $persons += $this->leaveFamily($e, $pay);
+            } elseif ($policy['bpc_persons'] === 'Employee and dependents (PTKP)' && preg_match('#^(TK|K)/(\d)#', $this->taxStatus($e['id'], $pay), $m)) {
+                $persons += ($m[1] === 'K' ? 1 : 0) + (int) $m[2];
             }
 
             return ['months' => $count, 'rate' => $rate, 'persons' => $persons, 'location' => $last,
