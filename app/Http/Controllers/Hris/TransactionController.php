@@ -281,7 +281,7 @@ class TransactionController extends HrisController
             'data' => ['required', 'array', 'max:100'],
             // the number typed by the user when the numbering of this kind is Manual (Personnel Policy › Numbering)
             'number' => ['nullable', 'string', 'max:40', 'regex:~^[A-Za-z0-9/._-]+$~'],
-        ]);
+        ], ['number.regex' => 'Use letters and digits (and / . _ -) only.']);
         $type = $v['type'];
         [$s, $t] = $this->known($type);
         $this->allow($request, $type, $s['menus']['edit'], 'Add');

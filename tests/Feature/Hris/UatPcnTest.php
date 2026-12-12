@@ -93,6 +93,7 @@ class UatPcnTest extends HrisTestCase
         $this->api('PUT', 'policies/emp', ['version' => 0, 'data' => ['pcn_no_len' => 6, 'num' => ['pcn' => ['method' => 'Manual', 'fmt' => 'PCN/{YYYY}/', 'dig' => 4, 'reset' => 'Yearly']]]])->assertOk();
         $this->assertStringContainsString('Enter the number', $this->refused($this->pcn('Free', ['after' => 'J2']), 'number'));
         $this->assertSame('The PCN Number has at most 6 characters (Personnel Policy).', $this->refused($this->pcn('Free', ['after' => 'J2'], number: 'AB12345'), 'number'));
+        $this->assertSame('Use letters and digits (and / . _ -) only.', $this->refused($this->pcn('Free', ['after' => 'J2'], number: 'AB*12'), 'number'));
         $this->pcn('Free', ['after' => 'J2'], number: 'AB1234')->assertStatus(201)->assertJsonPath('data.number', 'AB1234');
     }
 
