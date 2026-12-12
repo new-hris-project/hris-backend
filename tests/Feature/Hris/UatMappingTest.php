@@ -170,4 +170,18 @@ class UatMappingTest extends HrisTestCase
         array_map('unlink', glob($dir.'/*'));
         rmdir($dir);
     }
+
+    public function test_the_minimum_wage_is_found_by_the_code_or_the_name_of_the_city(): void
+    {
+        // a location with the name of the city (as 3388 had for Pekanbaru and Balikpapan) and one with its code
+        $this->master('/lokasi', 'PKU1', 'Office', ['kode_kota' => 'Pekanbaru']);
+        $this->master('/lokasi', 'PKU2', 'Mill', ['kode_kota' => 'PEKANBARU']);
+        $this->master('/lokasi', 'NONE', 'Site', ['kode_kota' => '']);
+        $this->master('/umr', 'PEKANBARU|2026', 'UMR', ['kode_kota' => 'PEKANBARU', 'start_date' => '2026-01-01', 'upah' => '3500000']);
+        $d = app(\App\Services\Hris\Payroll\PayrollData::class);
+        $d->load([], '2026');
+        $this->assertSame('3500000', \App\Services\Hris\Payroll\Q::text($d->minimumWage('PKU1', '2026-12')));
+        $this->assertSame('3500000', \App\Services\Hris\Payroll\Q::text($d->minimumWage('PKU2', '2026-12')));
+        $this->assertSame('0', \App\Services\Hris\Payroll\Q::text($d->minimumWage('NONE', '2026-12')));
+    }
 }

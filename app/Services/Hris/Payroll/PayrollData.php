@@ -759,10 +759,13 @@ class PayrollData
 
     public function minimumWage(string $location, string $p): BigRational
     {
-        $city = (string) ($this->master('/lokasi', $location)['kode_kota'] ?? '');
+        // the city of the location as its code or its name in any case ("Pekanbaru" = "PEKANBARU": 278 employees on 3388
+        // had a location with the name of the city, so their minimum wage was 0; mapping check 12-12-2026)
+        $key = fn ($c) => mb_strtoupper(trim((string) $c));
+        $city = $key($this->master('/lokasi', $location)['kode_kota'] ?? '');
         $best = null;
-        foreach ($this->masters['/umr'] as $u) {
-            if (($u['kode_kota'] ?? '') === $city && ($u['start_date'] ?? '') <= Rules::last($p) && ($best === null || ($u['start_date'] ?? '') > ($best['start_date'] ?? ''))) {
+        foreach ($city === '' ? [] : $this->masters['/umr'] as $u) {
+            if ($key($u['kode_kota'] ?? '') === $city && ($u['start_date'] ?? '') <= Rules::last($p) && ($best === null || ($u['start_date'] ?? '') > ($best['start_date'] ?? ''))) {
                 $best = $u;
             }
         }
