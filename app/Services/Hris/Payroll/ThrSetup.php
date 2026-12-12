@@ -276,6 +276,9 @@ final class ThrSetup
                 throw self::bad($label.': a whole number from 0.');
             }
         }
+        if (($data['prop_days'] ?? '') !== '' && $data['prop_days'] !== null && (! is_numeric($data['prop_days']) || (int) $data['prop_days'] != $data['prop_days'] || (int) $data['prop_days'] < 1 || (int) $data['prop_days'] > 400)) {
+            throw self::bad('Proportional Days: a whole number from 1 to 400, e.g. 365.');
+        }
         $seen = [];
         foreach (self::items((string) ($data['items'] ?? '')) as $it) {
             if (isset($seen[$it['code']])) {

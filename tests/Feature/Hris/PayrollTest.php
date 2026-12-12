@@ -435,9 +435,12 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $a = $this->employee('E1', '10000000');
         $b = $this->employee('E2', '6000000', ['join_date' => '2026-08-26']);
         foreach (['T01' => 'Individual', 'T02' => 'Individual', 'B01' => 'Editable'] as $k => $m) {
-            $this->master('/komponen_gaji', $k, ['metode' => $m, 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No']);
+            $this->master('/komponen_gaji', $k, ['metode' => $m, 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No', 'sistem' => 'THR']);
         }
         $add = fn (string $c, array $d) => $this->api('POST', 'modules/records', ['collection' => $c, 'request_id' => (string) Str::uuid(), 'data' => $d]);
+        // THR Item Master takes only a salary item with Calculated by another module = THR (findings of THR, 12-12-2026)
+        $this->master('/komponen_gaji', 'I05', ['metode' => 'Individual', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No']);
+        $this->assertStringContainsString('Calculated by another module = THR', $add('/thr_item', ['kode' => 'I05', 'nama' => 'Basic', 'pph' => 'Yes'])->assertStatus(422)->json('message'));
         // THR Item Master: T02 is paid without tax
         foreach (['T01' => 'Yes', 'T02' => 'No', 'B01' => 'Yes'] as $k => $pph) {
             $add('/thr_item', ['kode' => $k, 'nama' => 'Item '.$k, 'pph' => $pph])->assertStatus(201)->assertJsonPath('data.status', 'Active');
@@ -452,6 +455,7 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
             'items' => json_encode([['code' => 'T01', 'type' => 'F', 'formula' => 'I01', 'period' => 'SP'], ['code' => 'T02', 'type' => 'F', 'formula' => '0.5*I01'], ['code' => 'B01', 'type' => 'E']])];
         $this->assertStringContainsString('THR Item Master', $add('/thr_setup', ['items' => json_encode([['code' => 'I01', 'type' => 'F', 'formula' => 'I01']])] + $name)->assertStatus(422)->json('message'));
         $this->assertStringContainsString('choose the employees', $add('/thr_setup', ['member' => 'Employee'] + $name)->assertStatus(422)->json('message'));
+        $this->assertStringContainsString('Proportional Days', $add('/thr_setup', ['prop_days' => '0'] + $name)->assertStatus(422)->json('message'));
         $this->assertStringContainsString('average', $add('/thr_setup', ['items' => json_encode([['code' => 'T01', 'type' => 'A', 'formula' => 'I01', 'start' => '2026-05']])] + $name)->assertStatus(422)->json('message'));
         $r = $add('/thr_setup', $name)->assertStatus(201)->json('data');
         $r = $this->api('POST', "modules/records/{$r['id']}/status", ['version' => $r['version'], 'status' => 'Approved'])->assertOk()->json('data');
@@ -470,6 +474,8 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         // by Date: below 12 months the days / 365 for every formula item
         $gen(['service_by' => 'Date', 'prop_days' => 365])->assertOk();
         $this->assertSame('2219178', $this->rows($thr)['E2']['gross']);
+        // the run list shows the choices of the Generate (findings of THR, 12-12-2026)
+        $this->assertSame(['by' => 'Date', 'days' => 365], array_intersect_key(collect($this->api('GET', 'payroll/runs?type=THR')->assertOk()->json('data'))->firstWhere('id', $thr)['thr_opt'], ['by' => 1, 'days' => 1]));
         // PPh = No: no tax; Post keeps the choices of the generate
         $gen(['service_by' => 'Date', 'prop_days' => 365, 'pph' => false])->assertOk();
         $this->assertSame('0', (string) Q::n($total($a)['pph']));
@@ -492,7 +498,7 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
     {
         $a = $this->employee('E1', '10000000');
         $this->master('/tipe_pinjaman', 'L01', []);
-        $this->master('/komponen_gaji', 'T01', ['metode' => 'Individual', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No']);
+        $this->master('/komponen_gaji', 'T01', ['metode' => 'Individual', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No', 'sistem' => 'THR']);
         $this->master('/komponen_gaji', 'D01', ['iod' => 'Deduction', 'sistem' => 'Loan']);
         $add = fn (string $c, array $d) => $this->api('POST', 'modules/records', ['collection' => $c, 'request_id' => (string) Str::uuid(), 'data' => $d]);
         $add('/thr_item', ['kode' => 'T01', 'nama' => 'THR', 'pph' => 'Yes'])->assertStatus(201);

@@ -72,7 +72,19 @@ class ReportController extends HrisController
             $this->audit->add(['action' => 'Report', 'route' => $v['menu'], 'record' => $v['from'].' - '.$v['to']], $me);
             $runs = $this->db()->table('payroll_runs')->whereIn('type', ['Salary', 'THR'])->whereBetween('period', [$v['from'], $v['to']])->orderBy('period')->orderBy('code')->get()->keyBy('id');
             $rows = $this->db()->table('payroll_results as r')->join('employees as e', 'e.id', '=', 'r.employee_id')->whereIn('r.run_id', $runs->keys())->whereIn('r.status', $v['draft'] ? ['Posted', 'Processed'] : ['Posted'])
-                ->whereIn('e.id', $this->scope->employees($me)->select('employees.id'))->when(isset($v['employees']), fn ($q) => $q->whereIn('e.employee_no', $v['employees']))->orderBy('r.id')->get(['r.*', 'e.employee_no', 'e.full_name']);
+                ->whereIn('e.id', $this->scope->employees($me)->select('employees.id'))->when(isset($v['employees']), fn ($q) => $q->whereIn('e.employee_no', $v['employees']))->orderBy('r.id')->get(['r.*', 'e.employee_no', 'e.full_name', 'e.religion_code as e_religion']);
+            // THR Analysis as Blue (findings of THR, 12-12-2026): the KPP of today of each employee of a THR run
+            $thrIds = $rows->filter(fn ($r) => ($runs[$r->run_id]->type ?? '') === 'THR')->pluck('employee_id')->unique()->values()->all();
+            $kpp = [];
+            foreach (array_chunk($thrIds, 1000) as $ids) {
+                foreach ($this->db()->table('employee_assignments')->where('type', 'KPP')->where('is_active', 1)->whereIn('employee_id', $ids)
+                    ->where(fn ($q) => $q->whereNull('effective_from')->orWhere('effective_from', '<=', now()->toDateString()))
+                    ->orderBy('effective_from')->orderBy('id')->get(['employee_id', 'code']) as $a) {
+                    $kpp[$a->employee_id] = (string) $a->code;
+                }
+            }
+            $kppNames = $thrIds ? $this->db()->table('master_records')->where('collection', '/kpp')->pluck('name', 'record_key')->all() : [];
+            $religions = $thrIds ? $this->db()->table('master_records')->where('collection', '/agama')->pluck('name', 'record_key')->all() : [];
             $names = [];
             foreach (array_unique(self::NAMES) as $collection) {
                 $names[$collection] = $this->db()->table('master_records')->where('collection', $collection)->pluck('name', 'record_key')->all();
@@ -84,7 +96,8 @@ class ReportController extends HrisController
                 $run = $runs[$id];
                 $salary = $run->type === 'Salary';
                 $entry = ['period' => $run->period, 'status' => $run->status, 'paid' => (string) $run->payment_date, 'transfer' => (string) $run->transfer_date,
-                    'rows' => $list->map(fn ($r) => $this->only($salary ? $this->salary($run, $r, $names, $items, isset($v['compare']) || $v['menu'] === '/salary_slip') : $this->thr($run, $r, $names), $v['fields'] ?? null))->all()];
+                    'rows' => $list->map(fn ($r) => $this->only($salary ? $this->salary($run, $r, $names, $items, isset($v['compare']) || $v['menu'] === '/salary_slip') : $this->thr($run, $r, $names) + ['kode_kpp' => $kpp[$r->employee_id] ?? '', 'nama_kpp' => (string) ($kppNames[$kpp[$r->employee_id] ?? ''] ?? ''),
+                        'kode_agama' => (string) ($r->e_religion ?? ''), 'nama_agama' => (string) ($religions[$r->e_religion ?? ''] ?? ($r->e_religion ?? '')), 'ptkp' => (string) ($r->tax_status_code ?? '')], $v['fields'] ?? null))->all()];
                 if ($salary) {
                     $out['payruns'][] = $entry;
                 } else {

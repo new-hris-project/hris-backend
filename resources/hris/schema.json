@@ -7381,6 +7381,14 @@
     "items": {
      "required": false,
      "type": "json"
+    },
+    "tgl_thr": {
+     "required": false,
+     "type": "date"
+    },
+    "prop_days": {
+     "required": false,
+     "type": "num"
     }
    },
    "approval": "pay.post_thr"

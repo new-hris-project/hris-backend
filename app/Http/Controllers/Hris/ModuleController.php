@@ -350,6 +350,16 @@ class ModuleController extends HrisController
 
             return;
         }
+        if ($collection === '/thr_item' && isset($data['kode'])) {
+            // only a salary item calculated by another module = THR (findings of THR Setup, 12-12-2026)
+            $item = json_decode((string) $this->db()->table('master_records')->where('collection', '/komponen_gaji')->where('record_key', (string) $data['kode'])
+                ->where('status', 'Active')->value('data'), true) ?: [];
+            if (($item['sistem'] ?? '') !== 'THR') {
+                throw new HrisStop(422, 'KODE', 'Salary Item: choose an active salary item with Calculated by another module = THR.');
+            }
+
+            return;
+        }
         if ($collection === '/thr_service_period') {
             ThrSetup::periods((string) ($data['baris'] ?? ''));
 

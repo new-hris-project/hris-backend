@@ -171,13 +171,20 @@ class PayrollController extends HrisController
     {
         $v = $request->validate(['type' => ['required', 'in:Salary,THR']]);
         $this->may($request, $v['type']);
-        $runs = $this->db()->table('payroll_runs')->where('type', $v['type'])->orderByDesc('period')->orderBy('code')->get($this->columns())
+        $runs = $this->db()->table('payroll_runs')->where('type', $v['type'])->orderByDesc('period')->orderBy('code')->get([...$this->columns(), 'settings_encrypted'])
             ->map(fn ($r) => $this->payroll->withStatus($r));
         $count = $this->db()->table('payroll_results as r')->whereIn('r.run_id', $runs->pluck('id'))->where('r.status', '<>', 'Replaced')
             ->whereIn('r.employee_id', $this->scope->employees($this->user($request))->select('employees.id'))
             ->groupBy('r.run_id')->selectRaw("r.run_id, COUNT(*) n, SUM(r.status = 'Posted') posted")->get()->keyBy('run_id');
 
-        return $this->ok($runs->map(fn ($r) => (array) $r + ['employees' => (int) ($count[$r->id]->n ?? 0), 'posted' => (int) ($count[$r->id]->posted ?? 0)]));
+        // a THR run shows the choices of its Generate: Service Period by, proportional days, PPh 21, payment (findings of THR, 12-12-2026)
+        $opt = fn ($r) => $r->type === 'THR' ? ['thr_opt' => array_intersect_key($this->payroll->runOpt($r), array_flip(['by', 'days', 'pph', 'pay', 'pct']))] : [];
+        $plain = fn ($r) => array_diff_key((array) $r, ['settings_encrypted' => 1]);
+
+        // a migrated run whose results were all set aside (Replaced; THR of the old HRIS, 12-12-2026) is not shown as a process
+        $runs = $runs->filter(fn ($r) => ! $r->is_historical || isset($count[$r->id]))->values();
+
+        return $this->ok($runs->map(fn ($r) => $plain($r) + ['employees' => (int) ($count[$r->id]->n ?? 0), 'posted' => (int) ($count[$r->id]->posted ?? 0)] + $opt($r)));
     }
 
     public function results(Request $request, string $id)

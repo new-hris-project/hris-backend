@@ -680,7 +680,7 @@ class PayrollService
     }
 
     /** The THR Process Entry choices kept in the settings of a run */
-    private function runOpt(object $run): array
+    public function runOpt(object $run): array
     {
         if (! $run->settings_encrypted) {
             return [];
