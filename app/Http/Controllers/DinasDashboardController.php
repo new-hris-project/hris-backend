@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\MstDinasMediaModel;
+use App\Models\MstTransportOperatorModel;
 use App\Models\TrnDinasCancellationModel;
 use App\Models\TrnDinasDestinationModel;
 use App\Models\TrnDinasHotelModel;
@@ -79,15 +79,15 @@ class DinasDashboardController extends BaseController
         $trip = (new TrnDinasNewModel())->getTable();
         $leg = (new TrnDinasDestinationModel())->getTable();
         $passenger = (new TrnDinasPassengerModel())->getTable();
-        $media = (new MstDinasMediaModel())->getTable();
+        $agent = (new MstTransportOperatorModel())->getTable();
         $lines = collect();
         foreach (['ticket' => [TrnDinasTransportModel::class, TrnDinasTransportPassengerModel::class, 'id_transport'],
             'hotel' => [TrnDinasHotelModel::class, TrnDinasHotelPassengerModel::class, 'id_hotel']] as $kind => [$rowClass, $linkClass, $fk]) {
             $row = (new $rowClass())->getTable();
             $link = (new $linkClass())->getTable();
             $select = [
-                "$link.id", "$link.harga", "$link.issued_at", "$link.tanggal_realisasi", "$link.kode_dinas_media",
-                "$media.nama as nama_media", "$leg.id_dinas", "$leg.origin_city", "$leg.destination_city",
+                "$link.id", "$link.harga", "$link.issued_at", "$link.tanggal_realisasi", "$row.kode_travel_agent",
+                "$agent.nama as nama_travel_agent", "$row.travel_agent_text", "$leg.id_dinas", "$leg.origin_city", "$leg.destination_city",
                 "$trip.kode_perusahaan", "$trip.employee_travels", "$trip.kode_candidate", "$trip.nik as trip_nik",
                 "$trip.approved_final_at", "$passenger.passenger_type", "$passenger.is_candidate", "$passenger.id_candidate_family",
                 "$passenger.id as id_passenger",
@@ -104,7 +104,7 @@ class DinasDashboardController extends BaseController
                 ->join($leg, "$leg.id", '=', "$row.id_destination")
                 ->join($trip, "$trip.id", '=', "$leg.id_dinas")
                 ->join($passenger, "$passenger.id", '=', "$link.id_passenger")
-                ->leftJoin($media, "$media.kode", '=', "$link.kode_dinas_media")
+                ->leftJoin($agent, "$agent.kode", '=', "$row.kode_travel_agent")
                 ->whereIn("$leg.id_dinas", $tripIds->toBase())
                 ->whereNotNull("$link.issued_at")
                 ->whereBetween("$link.issued_at", [$from, $to])
@@ -374,11 +374,11 @@ class DinasDashboardController extends BaseController
             ->sortByDesc('nights')->take(5)->values()->all();
     }
 
-    /** Where tickets were bought and hotels booked: the media recorded at issue; none recorded = "Not recorded". */
+    /** Where tickets were bought and hotels booked: the travel agent recorded at booking/issue (master name, else the typed name); none = "Not recorded". */
     private function channels(Collection $issued): array
     {
         $nights = fn ($l) => $l->check_in && $l->check_out ? max((int) abs(Carbon::parse($l->check_in)->diffInDays(Carbon::parse($l->check_out))), 1) : 1;
-        $group = fn (Collection $g, bool $hotel) => $g->groupBy(fn ($l) => $l->nama_media ?: 'Not recorded')
+        $group = fn (Collection $g, bool $hotel) => $g->groupBy(fn ($l) => $l->nama_travel_agent ?: (trim((string) $l->travel_agent_text) ?: 'Not recorded'))
             ->map(fn ($x, $nama) => ['nama' => $nama, 'count' => $hotel ? (int) $x->sum($nights) : $x->count(), 'amount' => (int) $x->sum('amount')])
             ->sortByDesc('amount')->values()->all();
 
