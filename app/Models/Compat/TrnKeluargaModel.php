@@ -48,7 +48,7 @@ class TrnKeluargaModel extends HrisView
                 $db->raw("(CASE WHEN COALESCE(".$j('hidup').", 'Yes') = 'Yes' THEN 1 ELSE 0 END) AS hidup"),
                 $db->raw("(CASE ".$j('jk')." WHEN 'Male' THEN 'L' WHEN 'Female' THEN 'P' ELSE ".$j('jk').' END) AS jenis_kelamin'),
                 $db->raw($j('nik_karyawan').' AS nik_karyawan'),
-                $db->raw("(CASE WHEN COALESCE(".$j('kerja').", '') IN ('Yes','1') THEN 1 ELSE 0 END) AS is_working"),
+                $db->raw("(CASE WHEN COALESCE(".$j('kerja').", '') IN ('Yes','1','WRK') THEN 1 ELSE 0 END) AS is_working"),
                 $db->raw("(CASE WHEN COALESCE(".$j('siswa').", '') IN ('Yes','1') THEN 1 ELSE 0 END) AS is_student"),
                 $db->raw($j('student_until').' AS student_until'), 'd.created_at', 'd.updated_at',
             ]);
