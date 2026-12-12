@@ -422,7 +422,14 @@ class NewEmployeeService
         if ($bad) {
             $this->error('salary.salary_items', implode('; ', $bad).'.');
         } elseif ($basic === null || ! isset($amounts[$basic])) {
-            $this->error('salary.salary_items', 'Enter the basic salary.');
+            // an employment type may allow a basic salary of 0 (Employee Type › Basic Salary May Be 0, e.g. Magang paid only JKK JKM;
+            // the user, 12-12-2026)
+            $type = $this->masters('/tipe_karyawan', fn ($m) => true, true)[(string) ($d['profile']['employee_type_code'] ?? '')] ?? [];
+            if ($basic !== null && ($type['zero_basic'] ?? '') === 'Yes') {
+                $amounts = [$basic => '0'] + $amounts;
+            } else {
+                $this->error('salary.salary_items', 'Enter the basic salary.');
+            }
         }
         $s['salary_items'] = json_encode((object) $amounts, JSON_THROW_ON_ERROR);
     }

@@ -89,6 +89,26 @@ class TerminationModule extends EmployeeModule
         $this->reopenTax($undo['bpjs'] ?? [], $user);
     }
 
+    /**
+     * A resignation told after the payroll of its month was posted (the user, 12-12-2026: "rutin terjadi karyawan yg resign namun
+     * pemberitahuan setelah closing payroll"): the posted salary of the effective month does not block the posting; that salary
+     * does not change and the final tax is done in PPh21 Final. A month that is only processed, or a later month, still blocks.
+     */
+    public function payrollLocked(int $employee, array $data, array $t, string $name, string $what): ?string
+    {
+        $range = $this->payrollMonths($data, $t);
+        if ($range === null) {
+            return null;
+        }
+        $lock = app(\App\Services\Hris\PayrollMonthLock::class);
+        $months = $lock->employee($employee, $range[0], $range[1]);
+        if (($months[$range[0]] ?? '') === 'Posted') {
+            unset($months[$range[0]]);
+        }
+
+        return $lock->message($months, "$what this $name");
+    }
+
     public function blocked(object $row, array $data): ?string
     {
         if (DB::connection('hris')->table('payroll_results')->where('source_transaction_id', $row->id)->where('status', 'Posted')->sharedLock()->exists()) {
@@ -108,6 +128,10 @@ class TerminationModule extends EmployeeModule
     private function salaryDone(int $employee, string $date, string $what): ?string
     {
         $months = $this->payroll->results($employee, substr($date, 0, 7));
+        // the posted salary of the effective month itself: a late resignation, see payrollLocked
+        if (($months[substr($date, 0, 7)] ?? '') === 'Posted') {
+            unset($months[substr($date, 0, 7)]);
+        }
         if (! $months) {
             return null;
         }

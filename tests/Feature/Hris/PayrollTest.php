@@ -583,21 +583,12 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->act($run, 'post')->assertOk();
         $this->assertNull(app(PayrollService::class)->totals(DB::connection('hris')->table('payroll_results')->where('run_id', $run)->where('employee_id', $a)->where('status', 'Posted')->first())['final'] ?? null);
         $this->assertSame([], $this->api('GET', 'payroll/final/cases')->assertOk()->json('data'));
-        // the termination comes after the payroll: a posted month keeps its data, so posting it is refused (payroll month lock,
-        // the user 11-12-2026); a termination of such a month still comes from data posted before the lock (migrated)
+        // the termination comes after the payroll was posted: a late resignation (the user, 12-12-2026) is posted; the posted
+        // November salary does not change and the final tax goes through PPh21 Final
         $term = $this->api('POST', 'transactions', ['type' => '/employee_termination', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
             'data' => ['tanggal_pengajuan' => '2026-11-01', 'kode_terminasi' => 'RSG', 'tanggal_efektif' => '2026-11-30', 'tanggal_kerja_terakhir' => '2026-11-30']])->assertStatus(201)->json('data.id');
         $this->api('POST', "transactions/$term/approve", ['version' => 1])->assertOk();
-        $this->api('POST', "transactions/$term/post", ['version' => 2])->assertStatus(409)->assertJson(['code' => 'PAYROLL_PROCESSED']);
-        $this->app->instance(PayrollMonthLock::class, new class extends PayrollMonthLock
-        {
-            public function message(array $months, string $what, bool $everyone = false): ?string
-            {
-                return null;
-            }
-        });
         $this->api('POST', "transactions/$term/post", ['version' => 2])->assertOk();
-        $this->app->forgetInstance(PayrollMonthLock::class);
         $payroll = DB::connection('hris')->table('payroll_results')->orderBy('id')->get()->toArray();
         $this->api('GET', 'payroll/final/cases')->assertOk()->assertJsonPath('data.0.id', $term)->assertJsonPath('data.0.why', null);
         $this->assertSame([200, 409, 409], $this->together(array_fill(0, 3, ['payroll/final', ['terminations' => [$term]]])));

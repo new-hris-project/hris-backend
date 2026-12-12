@@ -72,8 +72,8 @@ class TransactionTest extends HrisTestCase
             '/employee_loan' => [self::LOAN, 'LN/2026/0001', '2026-11-01', 'L01'],
         ];
         // leave and PTKP changes have their own tests, because they need a balance or a December payroll
-        // the spare part loan needs a posted loan first (LoanSparepart)
-        $this->assertSame(array_values(array_diff(array_keys(config('hris_transactions')), ['/leave_schedule', '/leave_adjust', '/ptkp_change', '/loan_sparepart'])), array_keys($cases));
+        // the spare part loan needs a posted loan first (LoanSparepart); a Mantan Pegawai payment needs a leaver (PayrollTest)
+        $this->assertSame(array_values(array_diff(array_keys(config('hris_transactions')), ['/leave_schedule', '/leave_adjust', '/ptkp_change', '/loan_sparepart', '/mantan_pegawai'])), array_keys($cases));
         foreach ($cases as $type => [$data, $number, $date, $reason]) {
             $r = $this->add($type, 'E1', $data)->assertStatus(201);
             $this->assertSame([$number, $date, $reason, 'Open', 'E1', 'O01', 'KP01', 'D1', 'C1'], array_map(fn ($k) => $r->json('data.'.$k),
@@ -85,8 +85,8 @@ class TransactionTest extends HrisTestCase
             app(SalaryVault::class)->open('transaction_lines.amount|'.DB::connection('hris')->table('transactions')->where('id', $l->transaction_id)->value('employee_id'), $l->amount_encrypted), $l->quantity])->all());
         $this->assertSame(8, $this->audit('Add', 'Success'));
         $this->assertNull(app(AuditService::class)->verify()['problem']);
-        // the spare part loan is the twelfth type (10-12-2026)
-        $this->assertCount(12, $this->api('GET', 'transactions/types')->assertOk()->json('data'));
+        // the spare part loan is the twelfth type (10-12-2026), Mantan Pegawai the thirteenth (12-12-2026)
+        $this->assertCount(13, $this->api('GET', 'transactions/types')->assertOk()->json('data'));
     }
 
     public function test_wrong_values_are_refused_and_use_no_number(): void

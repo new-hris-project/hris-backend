@@ -1285,6 +1285,14 @@
       "No",
       "Yes"
      ]
+    },
+    "zero_basic": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "No",
+      "Yes"
+     ]
     }
    },
    "extra": [],
