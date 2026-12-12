@@ -235,6 +235,19 @@ HRIS mengirim `POST` ke alamat yang didaftarkan tiap aplikasi.
 |---|---|---|
 | POST | `/employees/by-id-card` body `{type, number}` | `data: [{employee_no, full_name, active, termination_date}]` dari kartu aktif yang hash nomornya cocok. Nomor tidak dikirim balik; POST agar nomor tidak masuk URL/log. Scope `employees.id-card`. |
 
+### 2.4 Data Face Card mobile ESS (tim Evan, 12-12-2026)
+
+Face Card disusun api-ess; HRIS hanya memberi data. Semua body `{employee_no: [1–500 NIK]}`, urutan baris sama dengan Facecard HRIS.
+
+| Method | Endpoint | Isi | Scope |
+|---|---|---|---|
+| GET | `/employees/{no}/visible?menu=/rpt_facecard` | `data: {by: data_scope\|team, employee_no: [...]}`: siapa yang boleh dilihat karyawan (user HRIS-nya membuka menu Facecard → data scope user; selain itu dirinya + bawahan berjenjang). Hanya karyawan aktif yang aksesnya belum berakhir, plus dirinya; urut nama. | `employees.visible` |
+| POST | `/employees/job-history` | `data: [{id, employee_no, effective_date, job_title, job_level_code, employee_type_code}]` riwayat jabatan impor | `employees.history` |
+| POST | `/employees/appraisals` | `data: [{id, employee_no, year, rating}]` semua tahun PA | `employees.appraisals` |
+| POST | `/employees/details` body `+ type: family\|education\|work-experience` | baris detail aktif seperti `GET employees/{no}/{type}` + `id`, `employee_no` (tanpa nomor/`active`/`updated_at`) | `employees.details` |
+| POST | `/employees/ptkp` | `data: [{employee_no, ptkp_code}]` PTKP hari ini | `employees.ptkp` |
+| GET | `/report-settings` | `data: {facecard_title, facecard_pa_years, facecard_pdr_years}` (Report Settings; null = belum diisi) | `settings.report` |
+
 ### 7.1 Periode payroll yang sudah diposting (tim Evan, 12-12-2026)
 
 | Method | Endpoint | Isi |
@@ -302,7 +315,7 @@ Juga ditambah ke master payroll: `tax-offices` (`/kpp`), `tax-rates` (`/pph_paja
 | Key | Endpoint |
 |---|---|
 | api-users-new | `employees/{no}/status`, `employees/{no}`, `employees/batch`, `employees/{no}/superiors` |
-| api-ess | semua `employees/*` (termasuk `by-id-card`), `masters/*` (tanpa master payroll), `org/*`, `payroll/periods`, `personal-data-changes`, `offboarding/*` |
+| api-ess | semua `employees/*` (termasuk `by-id-card` dan data Face Card bagian 2.4), `report-settings`, `masters/*` (tanpa master payroll), `org/*`, `payroll/periods`, `personal-data-changes`, `offboarding/*` |
 | portal | `employees` (cari), `masters/*` termasuk master payroll + pengaturan C&B (`masters.payroll`), `org/slots`, `org/report-to`, `payroll/periods`, `payroll/cutoff`, `payroll/criteria-amounts` (`payroll.criteria`), `new-employees` |
 | psikotes | `employees/{no}`, `masters/companies`, `masters/locations` |
 | web-career | `masters/*` (master publik saja) |

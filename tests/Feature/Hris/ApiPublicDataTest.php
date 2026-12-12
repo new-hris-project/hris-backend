@@ -178,4 +178,38 @@ class ApiPublicDataTest extends HrisTestCase
             }
         }
     }
+
+    public function test_the_face_card_data_of_mobile_ess(): void
+    {
+        $db = DB::connection('hris_owner');
+        $now = HrisTime::now();
+        $one = (int) $db->table('employees')->where('employee_no', '9900000101')->value('id');
+        $left = (int) $db->table('employees')->where('employee_no', '9900000102')->value('id');
+        $db->table('employees')->where('id', $left)->update(['manager_employee_id' => $one]);
+        $base = ['employee_id' => $one, 'status' => 'Active', 'version' => 1, 'created_at' => $now];
+        $db->table('module_records')->insert([
+            ['collection' => 'profile:jobh', 'record_key' => 'ZZH1', 'data' => json_encode(['efektif' => '2021-01-01', 'jab' => 'STAFF', 'lvl' => 'C1', 'tipe' => 'PKWT'])] + $base,
+            ['collection' => '/performance_appraisal', 'record_key' => 'ZZPA', 'data' => json_encode(['year' => 2025, 'rating' => 'B'])] + $base,
+        ]);
+        $db->table('employee_details')->insert(['employee_id' => $one, 'section' => 'education', 'sequence' => 1, 'name' => 'SAMPLE SCHOOL', 'is_active' => true,
+            'data' => json_encode(['jenjang' => 'S1', 'terakhir' => 'Yes']), 'created_at' => $now]);
+        $db->table('employee_assignments')->insert(['employee_id' => $one, 'type' => 'PTKP', 'code' => 'K/1', 'is_active' => true, 'effective_from' => '2020-01-01', 'created_at' => $now]);
+
+        // the team (no HRIS user with the Facecard menu): the employee and the active people below; the one who left is not there
+        $this->v1('api-ess', 'GET', 'employees/9900000101/visible?menu=/rpt_facecard')->assertOk()
+            ->assertExactJson(['data' => ['by' => 'team', 'employee_no' => ['9900000101']]]);
+        $this->v1('api-ess', 'GET', 'employees/9900000101/visible?menu=/other')->assertStatus(400);
+        $this->v1('api-ess', 'GET', 'employees/0000000000/visible?menu=/rpt_facecard')->assertNotFound();
+        $nos = ['employee_no' => ['9900000101', '9900000102']];
+        $this->v1('api-ess', 'POST', 'employees/job-history', $nos)->assertOk()->assertJsonPath('data.0.job_title', 'STAFF')->assertJsonPath('data.0.employee_no', '9900000101');
+        $this->v1('api-ess', 'POST', 'employees/appraisals', $nos)->assertOk()->assertJsonPath('data.0.rating', 'B')->assertJsonPath('data.0.year', '2025');
+        $this->v1('api-ess', 'POST', 'employees/details', $nos + ['type' => 'education'])->assertOk()->assertJsonPath('data.0.attributes.jenjang', 'S1');
+        $this->v1('api-ess', 'POST', 'employees/details', $nos + ['type' => 'id-cards'])->assertStatus(400);
+        $this->v1('api-ess', 'POST', 'employees/ptkp', $nos)->assertOk()->assertExactJson(['data' => [['employee_no' => '9900000101', 'ptkp_code' => 'K/1']]]);
+        $this->v1('api-ess', 'POST', 'employees/ptkp', ['employee_no' => []])->assertStatus(422);
+        $this->v1('api-ess', 'GET', 'report-settings')->assertOk()->assertJsonStructure(['data' => ['facecard_title', 'facecard_pa_years', 'facecard_pdr_years']]);
+        // only api-ess has these scopes
+        $this->v1('portal', 'POST', 'employees/job-history', $nos)->assertForbidden();
+        $this->v1('psikotes', 'GET', 'employees/9900000101/visible?menu=/rpt_facecard')->assertForbidden();
+    }
 }

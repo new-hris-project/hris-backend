@@ -39,6 +39,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **full-api:** Evan team modules without old databases; C&B Proposal Settings and payroll endpoints for the portal
 - **uat:** hris:uat-data-fix fills the points of job levels without points (1A-5E in the C bands, I2, J after I1)
 - **full-api:** recruitment masters, HRIS member rules for C&B, Time Management via ESS API
+- **api:** v1 data for the Face Card of mobile ESS
 
 ### Changed
 

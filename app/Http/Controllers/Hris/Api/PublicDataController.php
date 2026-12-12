@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Hris\Api;
 use App\Http\Controllers\Controller;
 use App\Services\Hris\Api\ApiClients;
 use App\Services\Hris\Api\ApiEmployees;
+use App\Services\Hris\Bridge\EssFaceCard;
+use App\Services\Hris\ModuleStore;
 use App\Services\Hris\Payroll\Engine;
 use App\Services\Hris\Payroll\PayrollData;
 use App\Services\Hris\Payroll\Q;
@@ -260,6 +262,112 @@ class PublicDataController extends Controller
         }
 
         return response()->json(['data' => $out + ['errors' => (object) $errors]]);
+    }
+
+    // ---- the Face Card of mobile ESS is built by api-ess (the user, 12-12-2026: "pindah ke api-ess"); HRIS gives the data ----
+
+    /**
+     * GET employees/{no}/visible?menu=/rpt_facecard: whom the employee may see in HRIS for this menu. When an active HRIS user of
+     * the employee opens the menu (User Group), everyone of that user's data scope ("by": "data_scope"); otherwise the employee
+     * and everyone below them (HRIS manager, "by": "team"). Only employees who are active and whose access has not ended, plus
+     * the employee themself; ordered by name. The same rule as the Facecard of HRIS (EssFaceCard).
+     */
+    public function visible(Request $r, string $no): JsonResponse
+    {
+        $menu = (string) $r->query('menu', '');
+        if ($menu !== EssFaceCard::MENU) {
+            return ApiClients::error(400, 'bad_request', 'menu must be '.EssFaceCard::MENU, ['menu' => 'invalid']);
+        }
+        $e = $this->employees->find($no);
+        if (! $e) {
+            return ApiClients::error(404, 'employee_not_found', 'Employee not found');
+        }
+        $card = new EssFaceCard($e);
+
+        return response()->json(['data' => ['by' => $card->full() ? 'data_scope' : 'team',
+            'employee_no' => array_values(array_map(fn ($p) => (string) $p->employee_no, $card->people()))]]);
+    }
+
+    /** POST employees/job-history {employee_no[]}: the job history rows of the import (oldest record first) */
+    public function jobHistory(Request $r, ModuleStore $store): JsonResponse
+    {
+        return $this->perEmployee($r, function (array $ids, array $nos) use ($store) {
+            $out = [];
+            foreach ($store->query('profile:jobh')->whereIn('employee_id', array_keys($ids))->orderBy('id')->get() as $row) {
+                $f = $store->fields($row);
+                $out[] = ['id' => (int) $row->id, 'employee_no' => $ids[(int) $row->employee_id], 'effective_date' => $f['efektif'] ?? null,
+                    'job_title' => $f['jab'] ?? null, 'job_level_code' => $f['lvl'] ?? null, 'employee_type_code' => $f['tipe'] ?? null];
+            }
+
+            return $out;
+        });
+    }
+
+    /** POST employees/appraisals {employee_no[]}: the performance appraisal ratings, every year */
+    public function appraisals(Request $r, ModuleStore $store): JsonResponse
+    {
+        return $this->perEmployee($r, function (array $ids) use ($store) {
+            $out = [];
+            foreach ($store->query('/performance_appraisal')->whereIn('employee_id', array_keys($ids))->get() as $row) {
+                $f = $store->fields($row);
+                $out[] = ['id' => (int) $row->id, 'employee_no' => $ids[(int) $row->employee_id], 'year' => isset($f['year']) ? (string) $f['year'] : null,
+                    'rating' => $f['rating'] ?? null];
+            }
+
+            return $out;
+        });
+    }
+
+    /** POST employees/details {employee_no[], type: family|education|work-experience}: the active detail rows, as GET employees/{no}/{type} with id and employee_no */
+    public function detailRows(Request $r): JsonResponse
+    {
+        $type = (string) $r->input('type', '');
+        $section = in_array($type, ['family', 'education', 'work-experience'], true) ? ApiEmployees::detailSection($type) : null;
+        if (! $section) {
+            return ApiClients::error(400, 'bad_request', 'type must be family, education or work-experience', ['type' => 'invalid']);
+        }
+
+        return $this->perEmployee($r, fn (array $ids) => DB::connection('hris')->table('employee_details')->where('section', $section)
+            ->where('is_active', true)->whereIn('employee_id', array_keys($ids))->orderBy('employee_id')->orderBy('sequence')->get()
+            ->map(fn ($d) => ['id' => (int) $d->id, 'employee_no' => $ids[(int) $d->employee_id], 'sequence' => (int) $d->sequence, 'name' => $d->name,
+                'type_code' => $d->type_code, 'date_from' => ApiEmployees::date($d->date_from), 'date_to' => ApiEmployees::date($d->date_to),
+                'attributes' => (object) (json_decode((string) $d->data, true) ?: [])])->all());
+    }
+
+    /** POST employees/ptkp {employee_no[]}: the PTKP (tax status) of today */
+    public function ptkp(Request $r): JsonResponse
+    {
+        return $this->perEmployee($r, function (array $ids) {
+            $by = [];
+            foreach (DB::connection('hris')->table('employee_assignments')->where('type', 'PTKP')->where('is_active', true)->whereIn('employee_id', array_keys($ids))
+                ->where(fn ($w) => $w->whereNull('effective_from')->orWhere('effective_from', '<=', date('Y-m-d')))->orderBy('effective_from')->orderBy('id')->get() as $a) {
+                $by[(int) $a->employee_id] = (string) $a->code;
+            }
+
+            return array_values(array_map(fn ($id) => ['employee_no' => $ids[$id], 'ptkp_code' => $by[$id]], array_keys($by)));
+        });
+    }
+
+    /** GET report-settings: the Report Settings of the Facecard (title, years of PA and PDR) */
+    public function reportSettings(PolicyService $policies): JsonResponse
+    {
+        $years = fn (string $k) => ($v = (int) $policies->value('rpt', $k)) > 0 ? $v : null;
+
+        return response()->json(['data' => ['facecard_title' => ($t = (string) $policies->value('rpt', 'fc_title')) !== '' ? $t : null,
+            'facecard_pa_years' => $years('fc_pa'), 'facecard_pdr_years' => $years('fc_pdr')]]);
+    }
+
+    /** reads employee_no[] (1 to 500) and answers {data: fn(ids: id => employee_no, nos)} */
+    private function perEmployee(Request $r, callable $rows): JsonResponse
+    {
+        $nos = $r->json('employee_no');
+        if (! is_array($nos) || $nos === [] || count($nos) > 500 || array_filter($nos, fn ($n) => ! is_string($n) || $n === '' || strlen($n) > 30)) {
+            return ApiClients::error(422, 'validation_failed', 'Send employee_no as a list of 1 to 500 numbers', ['employee_no' => 'invalid']);
+        }
+        $ids = $this->employees->query()->whereIn('employee_no', array_values(array_unique(array_map('strtoupper', $nos))))
+            ->pluck('employee_no', 'id')->map(fn ($v) => (string) $v)->all();
+
+        return response()->json(['data' => $ids ? $rows($ids, array_values($ids)) : []]);
     }
 
     private function masterName(string $collection, string $code): ?string
