@@ -89,7 +89,8 @@ class PayrollService
                 $totals = match (true) {
                     ! in_array($e['company'], $companies, true) => null,
                     $type === 'THR' => $thr->calculate($id, $period, $setup),
-                    default => $this->data->rules->eligible($e, $period) ? $engine->calculate($id, $period) : null,
+                    // an employee who left before the month is calculated only when Monthly Salary Terminated Employee put him in (12-12-2026)
+                    default => $this->data->rules->eligible($e, $period) || $this->data->terminatedPay($id, $period) ? $engine->calculate($id, $period) : null,
                 };
             } catch (HrisStop $x) {
                 $this->errors[] = ['employee_no' => $e['no'], 'message' => $x->getMessage()];

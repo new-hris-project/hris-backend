@@ -791,6 +791,40 @@ class PayrollData
         return $e !== null && isset($this->resultHistorical[$id][$p], $this->resultHistorical[$id][Rules::month($p, 1)]) && $this->rules->deferred($e['join'], $e['resign'], $p);
     }
 
+    /** Monthly Salary Terminated Employee put this employee, who left before month $p, in the payroll of $p (the user, 12-12-2026). */
+    public function terminatedPay(int $id, string $p): bool
+    {
+        return in_array($p, array_column($this->rows['terminated'][$id] ?? [], 'period'), true);
+    }
+
+    /**
+     * The PPh 21 of a Mantan Pegawai (PMK 168/2023 Pasal 16(6) and 12(8); the user, 12-12-2026): Pasal 17 x the bruto paid to the
+     * former employee in the tax period $p, without PTKP or job cost. What was paid before in the period (posted Mantan Pegawai
+     * entries before $before, posted THR / Bonus of a Mantan Pegawai) comes first; $amount adds the tax of its own layers.
+     *
+     * @return array{bruto:BigRational, earlier:BigRational, total:BigRational, tax:BigRational, rate:BigRational, layers:array}
+     */
+    public function formerTax(int $id, string $p, mixed $amount, ?int $before = null): array
+    {
+        $earlier = Q::n(0);
+        foreach ($this->rows['mantan'][$id] ?? [] as $m) {
+            if ($m['period'] === $p && ($before === null || $m['id'] < $before)) {
+                $earlier = Q::add($earlier, $m['amount']);
+            }
+        }
+        foreach ($this->thr[$id][$p] ?? [] as $r) {
+            if ($r['mantan'] && $r['posted']) {
+                $earlier = Q::add($earlier, $r['amount']);
+            }
+        }
+        $total = Q::add($earlier, $amount);
+        $all = $this->tax->progressive($total);
+        $tax = Q::sub(Q::round($all['tax']), Q::round($this->tax->progressive($earlier)['tax']));
+        $rate = Q::pos($amount) ? Q::round(Q::div(Q::mul($tax, 100), $amount), 2) : Q::n(0);
+
+        return ['bruto' => Q::n($amount), 'earlier' => $earlier, 'total' => $total, 'tax' => $tax, 'rate' => $rate, 'layers' => $all['layers']];
+    }
+
     /** The salary of month $p is posted (for anyone). */
     public function monthPosted(string $p): bool
     {
@@ -808,7 +842,8 @@ class PayrollData
     /** @return array{amount:BigRational, tax:BigRational} */
     public function thr(int $id, string $p, bool $onlyPosted, bool $withOld = true): array
     {
-        $rows = array_filter($this->thr[$id][$p] ?? [], fn ($r) => (! $onlyPosted || $r['posted']) && ($withOld || ! $r['old']));
+        // a THR of a Mantan Pegawai (paid after leaving, BP 21) is not income of the 1721-A1 (the user, 12-12-2026)
+        $rows = array_filter($this->thr[$id][$p] ?? [], fn ($r) => (! $onlyPosted || $r['posted']) && ($withOld || ! $r['old']) && ! $r['mantan']);
 
         return ['amount' => Q::add(0, ...array_column($rows, 'amount')), 'tax' => Q::add(0, ...array_column($rows, 'tax'))];
     }
@@ -1029,13 +1064,13 @@ class PayrollData
     {
         $db = $this->db();
         $opened = fn ($t, string $column) => $this->vault->openJson(json_decode($t->{$column} ?? '{}', true) ?: [], SalaryVault::purpose('transactions.'.$column, $t->employee_id));
-        $types = ['/trn_personal_salary', '/new_employee', '/salary_by_schedule', '/ScreenSalaryAdjustment'];
+        $types = ['/trn_personal_salary', '/new_employee', '/salary_by_schedule', '/ScreenSalaryAdjustment', '/mantan_pegawai'];
         $lines = [];
         foreach ($db->table('transaction_lines as l')->join('transactions as t', 't.id', '=', 'l.transaction_id')->whereIn('t.employee_id', $ids)->where('t.status', 'Posted')->whereIn('t.type', $types)
             ->orderBy('l.line_no')->get(['l.transaction_id', 'l.item_code', 'l.amount_encrypted', 'l.quantity', 't.employee_id']) as $l) {
             $lines[$l->transaction_id][] = [$l->item_code, Q::n($this->vault->open(SalaryVault::purpose('transaction_lines.amount', $l->employee_id), $l->amount_encrypted)), $l->quantity];
         }
-        $all = $db->table('transactions')->whereIn('employee_id', $ids)->where('status', 'Posted')->whereIn('type', [...$types, '/trn_pelanggaran', '/employee_movement'])
+        $all = $db->table('transactions')->whereIn('employee_id', $ids)->where('status', 'Posted')->whereIn('type', [...$types, '/trn_pelanggaran', '/employee_movement', '/terminated_salary'])
             ->orderBy('id')->get(['id', 'type', 'employee_id', 'effective_date', 'effective_to', 'period', 'reason_code', 'posted_at', 'undo_data', 'data', 'is_historical', 'company_code'])->all();
         // Mass Salary Changes (the user, 11-12-2026): one SK of many employees; each employee gets it as a salary decision of its own
         $massLines = $db->table('transaction_lines as l')->join('transactions as t', 't.id', '=', 'l.transaction_id')->where('t.type', \App\Services\Hris\SalaryService::MASS)
@@ -1071,6 +1106,12 @@ class PayrollData
                     foreach ($own as [$code, $amount]) {
                         $add('other', ['code' => $code, 'amount' => $amount, 'period' => $t->period]);
                     }
+                    break;
+                case '/mantan_pegawai':
+                    $add('mantan', ['id' => (int) $t->id, 'period' => (string) $t->period, 'amount' => Q::add(0, ...array_column($own, 1))]);
+                    break;
+                case '/terminated_salary':
+                    $add('terminated', ['period' => (string) $t->period]);
                     break;
                 case '/trn_pelanggaran':
                     $level = $this->master('/tingkat_peringatan', (string) $t->reason_code);
@@ -1173,7 +1214,7 @@ class PayrollData
                 // the taxable part counts for the tax of the month (THR Item Master PPh = No, Generate PPh = No; the user, 06-12-2026)
                 $this->thr[$r->employee_id][$r->period][] = ['amount' => Q::n($t['taxable'] ?? $t['total']), 'tax' => Q::n($t['pph']), 'posted' => $r->status === 'Posted',
                     // a THR of the old HRIS (migrated): taxed in its own run there, the salary of the month kept its own TER (12-12-2026)
-                    'old' => (bool) $r->is_historical, 'code' => (string) $r->code,
+                    'old' => (bool) $r->is_historical, 'code' => (string) $r->code, 'mantan' => isset($t['mantan']),
                     // Payment Monthly: paid with the salary of the month, less the loan it paid; the parts for THR Lalu (the user, 06-12-2026)
                     'monthly' => ($t['pay'] ?? 'Cash') === 'Monthly', 'net' => Q::sub($t['total'], $t['loan'] ?? 0), 'loan' => Q::n($t['loan'] ?? 0), 'parts' => $t['parts'] ?? [], 'full' => $t['full'] ?? null];
             }

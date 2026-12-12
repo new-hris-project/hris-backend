@@ -7,6 +7,9 @@ use Brick\Math\BigRational;
 /** THR by the THR Setup: who gets it, the length of service at the cut-off date, the amounts and the monthly tax. */
 final class Thr
 {
+    /** THR Name "Tax of Terminated Employees": Mantan Pegawai (default) or Re-final (the user, 12-12-2026) */
+    private string $leaverTax = 'Mantan Pegawai';
+
     public function __construct(private PayrollData $data, private Engine $engine)
     {
     }
@@ -16,6 +19,7 @@ final class Thr
     {
         $e = $this->data->employee($employeeId, $period);
         $cut = (string) $t['cutoff'];
+        $this->leaverTax = ($t['leaver_tax'] ?? '') === 'Re-final' ? 'Re-final' : 'Mantan Pegawai';
         if (($t['member'] ?? '') !== '') {
             return $this->byItems($e, $employeeId, $period, $t);
         }
@@ -343,6 +347,15 @@ final class Thr
         $pph = Q::sub($ter(Q::add($month, $total)), $ter($month));
         $out = ['total' => $paid ?? $total, 'parts' => $parts] + $info + ['ptkp' => $status, 'cat' => Tax::category($status),
             'rate' => $rate, 'month' => $month, 'basePeriod' => $basePeriod, 'pph' => $pph];
+        // paid in a month after the resign month (the user, 12-12-2026): by the THR Name either as a Mantan Pegawai (PMK 168/2023 Pasal 16(6):
+        // Pasal 17 x the bruto of the tax period, BP 21, the 1721-A1 does not change; the default) or by taxing the year again (Re-final, the
+        // 1721-A1 is corrected; only in the year of the resignation, a closed year is always Mantan Pegawai)
+        $resign = substr((string) ($e['resign'] ?? ''), 0, 7);
+        if ($resign !== '' && $resign < $period && ($this->leaverTax !== 'Re-final' || substr($resign, 0, 4) !== substr($period, 0, 4))) {
+            $m = $this->data->formerTax($employeeId, $period, $total);
+
+            return ['pph' => $m['tax'], 'mantan' => $m] + $out;
+        }
         $again = $this->leaverFinal($e, $employeeId, $period, $total, $pph);
         if ($again !== null) {
             $out['thrTer'] = $pph;

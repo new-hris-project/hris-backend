@@ -34,6 +34,11 @@
     "fmt": "PS/{YYYY}/",
     "dig": 4,
     "reset": "Yearly"
+   },
+   "bp21": {
+    "fmt": "BP21/{YYYY}/",
+    "dig": 4,
+    "reset": "Yearly"
    }
   },
   "lv": {
@@ -6003,6 +6008,45 @@
     }
    }
   },
+  "/mantan_pegawai": {
+   "title": "Mantan Pegawai",
+   "menus": {
+    "open": [
+     "/mantan_pegawai"
+    ],
+    "edit": [
+     "/mantan_pegawai"
+    ]
+   },
+   "fields": {
+    "periode": {
+     "type": "text",
+     "required": true
+    },
+    "tanggal": {
+     "type": "date",
+     "required": true
+    },
+    "kode_komponen_gaji": {
+     "type": "ref",
+     "required": true,
+     "ref": "/komponen_gaji"
+    },
+    "upah": {
+     "type": "money",
+     "required": true
+    },
+    "kode_objek": {
+     "type": "text",
+     "required": true,
+     "max": 20
+    },
+    "deskripsi": {
+     "type": "area",
+     "required": false
+    }
+   }
+  },
   "/ScreenSalaryAdjustment": {
    "title": "Upload Other Income & Deduction",
    "menus": {
@@ -7389,6 +7433,14 @@
     "prop_days": {
      "required": false,
      "type": "num"
+    },
+    "leaver_tax": {
+     "required": false,
+     "type": "sel",
+     "options": [
+      "Mantan Pegawai",
+      "Re-final"
+     ]
     }
    },
    "approval": "pay.post_thr"

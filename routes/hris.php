@@ -270,6 +270,13 @@ Route::middleware('hris.session')->group(function () {
         Route::get('payroll/criteria', [PayrollController::class, 'criteria']);
         Route::get('payroll/rule-check', [PayrollController::class, 'ruleCheck']);
         Route::post('payroll/generate', [PayrollController::class, 'generate']);
+        // Monthly Salary Terminated Employee (the user, 12-12-2026)
+        Route::get('payroll/terminated', [PayrollController::class, 'terminatedList']);
+        Route::post('payroll/terminated/{action}', [PayrollController::class, 'terminatedProcess'])->whereIn('action', ['process', 'cancel']);
+        // Mantan Pegawai: PPh 21 Pasal 17 x bruto and the BP 21 PDF (the user, 12-12-2026)
+        Route::post('payroll/former/preview', [\App\Http\Controllers\Hris\FormerEmployeeController::class, 'preview']);
+        Route::get('payroll/former/{id}', [\App\Http\Controllers\Hris\FormerEmployeeController::class, 'show'])->whereNumber('id');
+        Route::get('payroll/former/{id}/pdf', [\App\Http\Controllers\Hris\FormerEmployeeController::class, 'pdf'])->whereNumber('id');
         Route::get('payroll/final', [PayrollController::class, 'finalResults']);
         Route::get('payroll/final/cases', [PayrollController::class, 'finalCases']);
         Route::post('payroll/final', [PayrollController::class, 'finalProcess']);

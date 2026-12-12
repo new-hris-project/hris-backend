@@ -21,6 +21,9 @@ class PayrollController extends HrisController
 
     private const FINAL = '/pph_correction';
 
+    /** Monthly Salary Terminated Employee (the user, 12-12-2026) */
+    private const TERMINATED = '/terminated_salary';
+
     /** action => button */
     private const ACTIONS = ['post' => 'Post', 'unpost' => 'Unpost', 'ungenerate' => 'Unpost', 'transfer' => 'Post', 'cancel-transfer' => 'Unpost', 'pay' => 'Post', 'cancel-payment' => 'Unpost'];
 
@@ -465,6 +468,82 @@ class PayrollController extends HrisController
         });
 
         return $out;
+    }
+
+    /**
+     * Monthly Salary Terminated Employee (the user, 12-12-2026): the employees who left before the month, in the year of the month
+     * (End Date from / to), and whether they are in the payroll of the month. Process puts them in the Monthly Salary of that month;
+     * the payment is taxed by taxing the year again (Engine::afterLeaving) and its items are edited in Monthly Salary Editor.
+     */
+    public function terminatedList(Request $request)
+    {
+        $v = $request->validate(['period' => ['required', 'date_format:Y-m'], 'from' => ['nullable', 'date_format:Y-m-d'], 'to' => ['nullable', 'date_format:Y-m-d']]);
+        $this->allow($request, self::TERMINATED, $this->schema->menus(self::TERMINATED));
+        $p = $v['period'];
+        $run = $this->db()->table('payroll_runs')->where('type', 'Salary')->where('period', $p)->first();
+        $marks = $this->db()->table('transactions')->where('type', self::TERMINATED)->where('status', 'Posted')->where('period', $p)->pluck('employee_id', 'employee_id');
+        $results = $run ? $this->payroll->results($run)->pluck('status', 'employee_id') : collect();
+        $rows = $this->scope->employees($this->user($request))->whereNotNull('employees.resign_date')->where('employees.resign_date', '<', $p.'-01')
+            ->where('employees.resign_date', '>=', $v['from'] ?? substr($p, 0, 4).'-01-01')->when($v['to'] ?? null, fn ($q, $to) => $q->where('employees.resign_date', '<=', $to))
+            ->orderBy('employees.employee_no')->get(['employees.id', 'employees.employee_no', 'employees.full_name', 'employees.company_code', 'employees.join_date', 'employees.resign_date',
+                'employees.job_title_code', 'employees.department_code']);
+
+        return $this->ok(['period' => $p, 'run' => $run ? ['id' => $run->id, 'status' => $run->status, 'version' => $run->version] : null, 'rows' => $rows->map(fn ($e) => ['employee_no' => $e->employee_no, 'full_name' => $e->full_name,
+            'company_code' => $e->company_code, 'join_date' => $e->join_date, 'resign_date' => $e->resign_date, 'job_title_code' => $e->job_title_code, 'department_code' => $e->department_code,
+            'processed' => isset($marks[$e->id]), 'status' => $results[$e->id] ?? null])->values()->all()]);
+    }
+
+    /** Process (put in the payroll of the month) or cancel chosen employees who left; the others are reported as not processed. */
+    public function terminatedProcess(Request $request, string $action)
+    {
+        $v = $request->validate(['period' => ['required', 'date_format:Y-m'], 'employees' => ['required', 'array', 'min:1', 'max:1000'], 'employees.*' => ['string', 'max:30']]);
+        $this->allow($request, self::TERMINATED, $this->schema->menus(self::TERMINATED)['edit'], $action === 'process' ? 'Add' : 'Delete');
+        $me = $this->user($request);
+        $p = $v['period'];
+
+        return $this->ok($this->fresh(function () use ($v, $me, $p, $action) {
+            $errors = [];
+            $go = [];
+            $run = $this->db()->table('payroll_runs')->where('type', 'Salary')->where('period', $p)->first();
+            $people = $this->scope->employees($me)->whereIn('employees.employee_no', $v['employees'])->lockForUpdate()->get()->keyBy('employee_no');
+            foreach (array_unique($v['employees']) as $no) {
+                $e = $people[$no] ?? null;
+                $posted = $e && $run && $this->payroll->results($run)->where('employee_id', $e->id)->where('status', 'Posted')->exists();
+                $why = match (true) {
+                    ! $e => 'Not found or not in your data scope.',
+                    ! $e->resign_date || $e->resign_date >= $p.'-01' => 'Did not leave before '.$p.': this employee is in the Monthly Salary of the month.',
+                    substr((string) $e->resign_date, 0, 4) !== substr($p, 0, 4) => 'Resigned in '.substr((string) $e->resign_date, 0, 4).': that tax year is closed. Pay it with Mantan Pegawai.',
+                    $posted => 'The salary of '.$p.' of this employee is posted. Unpost it first.',
+                    default => null,
+                };
+                if ($why !== null) {
+                    $errors[] = ['employee_no' => $no, 'message' => $why];
+
+                    continue;
+                }
+                $mark = $this->db()->table('transactions')->where('type', self::TERMINATED)->where('employee_id', $e->id)->where('period', $p)->where('status', 'Posted')->first();
+                $now = \App\Services\Hris\HrisTime::now();
+                if ($action === 'process' && ! $mark) {
+                    $this->db()->table('transactions')->insert(['type' => self::TERMINATED, 'employee_id' => $e->id, 'request_id' => (string) \Illuminate\Support\Str::uuid(),
+                        'company_code' => $e->company_code, 'location_code' => $e->physical_location_code ?? null, 'department_code' => $e->department_code, 'job_level_code' => $e->job_level_code ?? null,
+                        'transaction_date' => $p.'-01', 'period' => $p, 'description' => 'Monthly Salary Terminated Employee', 'status' => 'Posted', 'posted_at' => $now, 'posted_by' => $me->id,
+                        'data' => json_encode(['periode' => $p]), 'created_at' => $now, 'created_by' => $me->id]);
+                } elseif ($action === 'cancel' && $mark) {
+                    $this->db()->table('transactions')->where('id', $mark->id)->update(['status' => 'Canceled', 'updated_at' => $now, 'updated_by' => $me->id]);
+                }
+                $go[$e->company_code][] = $no;
+            }
+            $n = 0;
+            foreach ($go as $company => $numbers) {
+                [$r, $done] = $this->payroll->generate($me, 'Salary', '', $p, [(string) $company], $numbers);
+                $n += $done;
+                $errors = array_merge($errors, $this->payroll->errors);
+                $this->payroll->errors = [];
+                $this->log($me, $action === 'process' ? 'Terminated Employee' : 'Terminated Employee Cancel', $r, count($numbers).' employee(s)');
+            }
+
+            return ['employees' => $n, 'errors' => $errors];
+        }));
     }
 
     private function visible(Request $request, object $run)

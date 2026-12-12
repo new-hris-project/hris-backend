@@ -161,6 +161,11 @@ class PostingTest extends HrisTestCase
         $this->employee('R1', ['employment_status' => 'Inactive', 'resign_date' => '2026-10-26']);
         $add = fn (string $item) => $this->add('/ScreenSalaryAdjustment', ['periode' => '2026-11', 'kode_komponen_gaji' => $item, 'upah' => '250000'], 'R1');
         $this->assertSame('D99 is not an Editable item: use Individual Salary Changes.', $add('D99')->assertStatus(422)->json('errors.kode_komponen_gaji.0'));
+        // someone who left is paid only after Monthly Salary Terminated Employee put him in the month (a wrong employee ID; the user, 12-12-2026)
+        $this->assertStringContainsString('Monthly Salary Terminated Employee', $add('D97')->assertStatus(422)->json('errors.periode.0'));
+        $r1 = DB::connection('hris')->table('employees')->where('employee_no', 'R1')->first();
+        DB::connection('hris')->table('transactions')->insert(['type' => '/terminated_salary', 'employee_id' => $r1->id, 'request_id' => (string) Str::uuid(), 'company_code' => $r1->company_code,
+            'department_code' => $r1->department_code, 'transaction_date' => '2026-11-01', 'period' => '2026-11', 'status' => 'Posted', 'data' => '{}', 'created_at' => HrisTime::now()]);
         $id = $add('D97')->assertStatus(201)->json('data.id');
         $this->act($id, 'approve', 1)->assertOk();
     }

@@ -29,6 +29,16 @@ class OtherIncomeModule extends Module
                 return ['kode_komponen_gaji' => "This employee already has $code for {$data['periode']}. Cancel that record first."];
             }
         }
+        // an employee who left before the month is paid only after Monthly Salary Terminated Employee put him in that month
+        // (a wrong employee ID must not pay someone who left; the user, 12-12-2026). One who joined in the month before is
+        // still paid with this month (cut-off).
+        $resign = (string) ($employee->resign_date ?? '');
+        $p = (string) $data['periode'];
+        if ($resign !== '' && $resign < $p.'-01' && (string) ($employee->join_date ?? '') < date('Y-m-01', strtotime($p.'-01 -1 month'))
+            && ! \Illuminate\Support\Facades\DB::connection('hris')->table('transactions')->where('type', '/terminated_salary')->where('employee_id', $employee->id)
+                ->where('period', $p)->where('status', 'Posted')->exists()) {
+            return ['periode' => 'This employee left on '.date('d-m-Y', strtotime($resign)).'. Process him first in Monthly Salary Terminated Employee for '.$p.', or pay with Mantan Pegawai.'];
+        }
         $paid = $this->paid((int) $employee->id, $data['periode'], $data['periode']);
 
         return $paid ? ['periode' => $paid] : [];

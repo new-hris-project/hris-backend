@@ -744,7 +744,9 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
     {
         $a = $this->employee('E1', '30000000', ['join_date' => '2026-10-01']);
         $setup = ['kode' => 'THRN', 'nama' => 'THR Natal', 'agama' => '', 'cutoff' => '2026-12-20', 'min_mos' => '1', 'prorata' => 'Days worked / 365', 'basis' => 'Basic salary', 'kali' => '1',
-            'kode_komponen_gaji' => 'T01', 'add_code' => '', 'resign_rule' => 'Paid if within 30 days before the holiday', 'excl_type' => '', 'tka_rule' => 'Not paid'];
+            'kode_komponen_gaji' => 'T01', 'add_code' => '', 'resign_rule' => 'Paid if within 30 days before the holiday', 'excl_type' => '', 'tka_rule' => 'Not paid',
+            // the company chose to tax the year again (the default is Mantan Pegawai; the user, 12-12-2026)
+            'leaver_tax' => 'Re-final'];
         DB::connection('hris')->table('module_records')->insert(app(ModuleStore::class)->columns('/thr_setup', 'THRN', $setup) + ['collection' => '/thr_setup', 'record_key' => 'THRN', 'status' => 'Active', 'created_at' => HrisTime::now()]);
         $totals = fn (int $run) => app(PayrollService::class)->totals(DB::connection('hris')->table('payroll_results')->where('run_id', $run)->where('employee_id', $a)->where('status', '<>', 'Replaced')->first());
         $oct = $this->generate('2026-10')->assertOk()->json('data.id');
@@ -772,6 +774,88 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertSame((string) Q::sub($t['pph'], $t['thrTer']), (string) Q::n($f['back']));
         $this->assertTrue(Q::cmp($f['taxDue'], $n['final']['taxDue']) > 0);
     }
+    /**
+     * Pay after the resign month (the user, 12-12-2026): THR by default as a Mantan Pegawai (Pasal 17 x bruto, BP 21, not in the
+     * 1721-A1); other rights only through Monthly Salary Terminated Employee (the year again) or Mantan Pegawai; Other Income refuses
+     * an employee who left unless he was processed for that month.
+     */
+    public function test_pay_after_leaving_goes_through_its_menus_with_their_own_tax(): void
+    {
+        $a = $this->employee('E1', '30000000', ['join_date' => '2026-10-01']);
+        $setup = ['kode' => 'THRN', 'nama' => 'THR Natal', 'agama' => '', 'cutoff' => '2026-12-20', 'min_mos' => '1', 'prorata' => 'Days worked / 365', 'basis' => 'Basic salary', 'kali' => '1',
+            'kode_komponen_gaji' => 'T01', 'add_code' => '', 'resign_rule' => 'Paid if within 30 days before the holiday', 'excl_type' => '', 'tka_rule' => 'Not paid'];
+        DB::connection('hris')->table('module_records')->insert(app(ModuleStore::class)->columns('/thr_setup', 'THRN', $setup) + ['collection' => '/thr_setup', 'record_key' => 'THRN', 'status' => 'Active', 'created_at' => HrisTime::now()]);
+        $result = fn (int $run) => DB::connection('hris')->table('payroll_results')->where('run_id', $run)->where('employee_id', $a)->where('status', '<>', 'Replaced')->first();
+        $totals = fn (int $run) => app(PayrollService::class)->totals($result($run));
+        $oct = $this->generate('2026-10')->assertOk()->json('data.id');
+        $this->act($oct, 'post')->assertOk();
+        DB::connection('hris')->table('employees')->where('id', $a)->update(['employment_status' => 'Inactive', 'resign_date' => '2026-11-25']);
+        $nov = $this->generate('2026-11')->assertOk()->json('data.id');
+        $this->act($nov, 'post')->assertOk();
+        $n = $totals($nov);
+        $withheld = Q::add($totals($oct)['pph'], $n['pph']);
+
+        // THR by default: Pasal 17 x bruto (5% below 60 million), no re-final
+        $thr = $this->generate('2026-12', ['type' => 'THR', 'code' => 'THRN', 'cutoff' => '2026-12-20'])->assertOk()->json('data.id');
+        $t = $totals($thr);
+        $this->assertArrayNotHasKey('refinal', $t);
+        $this->assertSame((string) Q::round(Q::pct($t['total'], 5)), (string) Q::n($t['pph']));
+        $this->assertSame((string) Q::n($t['total']), (string) Q::n($t['mantan']['bruto']));
+
+        // December salary: the employee who left is not paid, and Other Income refuses him (a wrong employee ID)
+        $dec = $this->generate('2026-12')->assertOk()->json('data.id');
+        $this->assertNull($result($dec));
+        $this->api('POST', 'transactions', ['type' => '/ScreenSalaryAdjustment', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
+            'data' => ['periode' => '2026-12', 'kode_komponen_gaji' => 'I12', 'upah' => '2000000']])->assertStatus(422)->assertJsonPath('errors.periode.0', fn ($m) => str_contains($m, 'Monthly Salary Terminated Employee'));
+
+        // Monthly Salary Terminated Employee: the list, then Process puts him in December; the editor then adds his rights
+        $list = $this->api('GET', 'payroll/terminated?period=2026-12')->assertOk()->json('data.rows');
+        $this->assertSame(['E1'], array_column($list, 'employee_no'));
+        $this->assertFalse($list[0]['processed']);
+        $this->api('POST', 'payroll/terminated/process', ['period' => '2026-12', 'employees' => ['E1', 'NOPE']])->assertOk()->assertJsonPath('data.errors.0.employee_no', 'NOPE');
+        $this->assertSame('Processed', $result($dec)->status);
+        // his rights of the month (a processed result locks Other Income: the month is ungenerated for the test)
+        DB::connection('hris')->table('payroll_results')->where('run_id', $dec)->where('employee_id', $a)->update(['status' => 'Replaced']);
+        $this->income($a, '2000000', 'I12', '2026-12');
+        $this->api('POST', 'payroll/terminated/process', ['period' => '2026-12', 'employees' => ['E1']])->assertOk();
+        $d = $totals($dec);
+        // no salary, no BPJS: only the item; the year again up to the resign month, the payment is income of November
+        $this->assertSame('2000000', (string) Q::n($d['bruto']));
+        $this->assertTrue(Q::zero($d['tkE']) && Q::zero($d['kesE']));
+        $this->assertTrue($d['final']['refinal']);
+        $this->assertSame('2026-11', $d['final']['to']);
+        $this->assertSame(2, $d['final']['n']);
+        $this->assertSame((string) Q::sub($d['final']['taxDue'], $withheld), (string) Q::n($d['pph']));
+        $this->assertSame((string) Q::add($n['final']['bruto'], 2000000), (string) Q::n($d['final']['bruto']));
+        $this->assertTrue($this->api('GET', 'payroll/terminated?period=2026-12')->json('data.rows.0.processed'));
+        // a closed year is refused (Mantan Pegawai)
+        $this->api('POST', 'payroll/terminated/process', ['period' => '2027-01', 'employees' => ['E1']])->assertOk()->assertJsonPath('data.errors.0.message', fn ($m) => str_contains($m, 'Mantan Pegawai'));
+        // Cancel takes him out of the month again
+        $this->api('POST', 'payroll/terminated/cancel', ['period' => '2026-12', 'employees' => ['E1']])->assertOk();
+        $this->assertNull($result($dec));
+
+        // Mantan Pegawai: only for someone who left before the tax period; Pasal 17 x the bruto of the period, earlier entries first
+        $this->master('/komponen_gaji', 'B09', ['metode' => 'Editable', 'iod' => 'Income', 'pph21' => 'Taxable']);
+        $entry = fn (string $no, string $p, string $amount) => $this->api('POST', 'transactions', ['type' => '/mantan_pegawai', 'employee_no' => $no, 'request_id' => (string) Str::uuid(),
+            'data' => ['periode' => $p, 'tanggal' => $p.'-15', 'kode_komponen_gaji' => 'B09', 'upah' => $amount, 'kode_objek' => '21-100-04', 'deskripsi' => 'Bonus']]);
+        $this->employee('E2');
+        $entry('E2', '2027-01', '1000000')->assertStatus(422);
+        $entry('E1', '2026-11', '1000000')->assertStatus(422);
+        $preview = $this->api('POST', 'payroll/former/preview', ['employee_no' => 'E1', 'periode' => '2027-01', 'upah' => '70000000'])->assertOk()->json('data');
+        $this->assertSame(['70000000', '4500000', '65500000'], [$preview['bruto'], $preview['pph'], $preview['thp']]);
+        $one = $entry('E1', '2027-01', '50000000')->assertStatus(201)->json('data.id');
+        foreach (['approve' => 1, 'post' => 2] as $action => $version) {
+            $this->api('POST', "transactions/$one/$action", ['version' => $version])->assertOk();
+        }
+        $this->assertSame('2500000', $this->api('GET', "payroll/former/$one")->assertOk()->json('data.pph'));
+        $two = $entry('E1', '2027-01', '20000000')->assertStatus(201)->json('data.id');
+        // 10 million at 5% up to 60 million, 10 million at 15%
+        $this->assertSame(['50000000', '2000000'], [$this->api('GET', "payroll/former/$two")->json('data.earlier'), $this->api('GET', "payroll/former/$two")->json('data.pph')]);
+        $pdf = $this->api('GET', "payroll/former/$one/pdf")->assertOk();
+        $this->assertStringStartsWith('%PDF', $pdf->getContent());
+        $this->assertSame('application/pdf', $pdf->headers->get('Content-Type'));
+    }
+
     /** A move to another company in the group (also without a PCN, as in imported history): the old one gives the final tax, the new one starts again (the user, 08-12-2026). */
     public function test_a_move_to_another_company_ends_the_tax_period_at_the_old_one(): void
     {

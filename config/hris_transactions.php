@@ -57,6 +57,14 @@ return [
         'posting' => ['pay', 'post_oi'], 'positive' => ['upah'], 'resigned' => true,
         'line' => ['item' => 'kode_komponen_gaji', 'amount' => 'upah'],
     ],
+    // Mantan Pegawai: Pasal 17 x bruto, BP 21 (the user, 12-12-2026); not a payroll month, so no 'payroll' key
+    '/mantan_pegawai' => [
+        'module' => Transactions\FormerEmployeeModule::class,
+        'unique' => ['same' => ['kode_komponen_gaji', 'periode', 'upah', 'tanggal'], 'label' => ['salary item', 'tax period', 'amount', 'date']],
+        'date' => 'tanggal', 'period' => 'periode', 'description' => 'deskripsi',
+        'number' => ['pay', 'bp21'], 'posting' => ['pay', 'post_oi'], 'positive' => ['upah'], 'resigned' => true,
+        'line' => ['item' => 'kode_komponen_gaji', 'amount' => 'upah'],
+    ],
     '/salary_by_schedule' => [
         // a record of a date on or before the resign date may still be added for an employee who left
         'until_resign' => true,
