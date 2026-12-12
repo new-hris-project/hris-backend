@@ -37,24 +37,54 @@ class TimeController extends HrisController
      */
     public function balances(Request $request)
     {
-        $v = $request->validate(['year' => ['required', 'integer', 'between:2000,2200'], 'employee_no' => ['nullable', 'string', 'max:30']]);
+        $v = $request->validate(['year' => ['required', 'integer', 'between:2000,2200'], 'employee_no' => ['nullable', 'string', 'max:30'],
+            'page' => ['nullable', 'integer', 'min:1'], 'per_page' => ['nullable', 'integer', 'between:1,100'], 'search' => ['nullable', 'string', 'max:100']]);
         $this->allow($request, self::LEAVE, [...$this->schema->menus(self::LEAVE)['open'], '/severance', '/personal_data_center']);
         $people = $this->scope->employees($this->user($request))
             ->when($v['employee_no'] ?? null, fn ($q, $no) => $q->where('employees.employee_no', $no))
             ->get(['employees.employee_no', 'employees.full_name'])->keyBy('employee_no');
+        $paged = isset($v['page']);
         if ($people->isEmpty()) {
-            return $this->ok([]);
+            return $this->ok($paged ? ['rows' => [], 'total' => 0, 'total_page' => 1, 'current_page' => 1, 'per_page' => (int) ($v['per_page'] ?? 25)] : []);
         }
-        [$status, $json] = $this->ess->call('POST', 'leave_balances', '', [], ['year' => (int) $v['year'], 'nik' => $people->keys()->map(fn ($n) => (string) $n)->all()]);
+        $niks = $people->keys()->map(fn ($n) => (string) $n)->all();
+        if ($paged) {
+            // Annual Leave Posting per page (the user, 12-12-2026: loading every balance was too slow): ESS lists who has a period
+            // that year (no balance computed), the page is cut here by name, and only that page's balances are computed.
+            [$status, $json] = $this->ess->call('POST', 'leave_balances', '', [], ['year' => (int) $v['year'], 'nik' => $niks, 'niks_only' => true]);
+            if ($status !== 200) {
+                throw new HrisStop(502, 'ESS_LEAVE', (string) ($json['message'] ?? 'ESS did not give the leave balances.'));
+            }
+            $q = mb_strtolower(trim((string) ($v['search'] ?? '')));
+            $have = collect($json['data'] ?? [])->map(fn ($n) => (string) $n)->filter(fn ($n) => isset($people[$n]))
+                ->filter(fn ($n) => $q === '' || str_contains(mb_strtolower($n.' '.$people[$n]->full_name), $q))
+                ->sortBy(fn ($n) => [(string) $people[$n]->full_name, $n])->values();
+            $per = (int) ($v['per_page'] ?? 25);
+            $pages = max(1, (int) ceil($have->count() / $per));
+            $page = min((int) $v['page'], $pages);
+            $niks = $have->slice(($page - 1) * $per, $per)->values()->all();
+            $meta = ['total' => $have->count(), 'total_page' => $pages, 'current_page' => $page, 'per_page' => $per];
+            if (! $niks) {
+                return $this->ok(['rows' => []] + $meta);
+            }
+        }
+        [$status, $json] = $this->ess->call('POST', 'leave_balances', '', [], ['year' => (int) $v['year'], 'nik' => $niks]);
         if ($status !== 200) {
             throw new HrisStop(502, 'ESS_LEAVE', (string) ($json['message'] ?? 'ESS did not give the leave balances.'));
         }
+        $rows = $this->balanceRows($json, $people);
 
-        return $this->ok(collect($json['data'] ?? [])->map(fn ($p) => [
+        return $this->ok($paged ? ['rows' => $rows] + $meta : $rows);
+    }
+
+    /** ESS balance rows → HRIS rows (one per leave period), sorted by name. */
+    private function balanceRows(array $json, $people): array
+    {
+        return collect($json['data'] ?? [])->map(fn ($p) => [
             'employee_no' => (string) $p['nik'], 'full_name' => (string) ($people[$p['nik']]->full_name ?? ''), 'leave_type_code' => LeaveService::ANNUAL,
             'period_from' => $p['date'], 'expires_on' => $p['exp_date'], 'entitled' => (int) $p['amount'], 'used' => (int) $p['used'], 'pending' => (int) $p['pending'],
             'taken' => (int) $p['used'] + (int) $p['pending'], 'borrowed' => (int) $p['borrowed'], 'balance' => (int) $p['balance'], 'remainder' => (int) $p['remainder'], 'expired' => (bool) $p['is_expired'],
-        ])->sortBy('full_name')->values()->all());
+        ])->sortBy('full_name')->values()->all();
     }
 
     /**

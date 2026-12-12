@@ -110,6 +110,28 @@ class ApiVersionOneTest extends HrisTestCase
         $this->v1('api-ess', 'GET', 'employees?updated_since=not-a-date')->assertStatus(400);
     }
 
+    public function test_search_by_superior_and_details_of_many(): void
+    {
+        $nos = fn (string $q) => array_column($this->v1('api-ess', 'GET', 'employees?status=all&'.$q)->assertOk()->json('data'), 'employee_no');
+        $this->assertSame(['9900000002'], $nos('superior_1=9900000003'));
+        $this->assertSame(['9900000001'], $nos('superior_2=9900000003'));
+        $this->assertSame(['9900000001', '9900000002'], $nos('superior_1=9900000002,9900000003'));
+        $this->assertSame([], $nos('superior_1=9900000077'));
+        $this->v1('api-ess', 'GET', 'employees?superior_1='.implode(',', range(1, 501)))->assertStatus(400);
+        // a loop (TOP reports to MIDDLE, MIDDLE to TOP): the rows give TOP no superior_2 (it would be TOP), the filter neither
+        $db = DB::connection('hris_owner');
+        $db->table('employees')->where('employee_no', '9900000003')->update(['manager_employee_id' => $db->table('employees')->where('employee_no', '9900000002')->value('id')]);
+        $this->assertSame(['9900000001'], $nos('superior_2=9900000003'));
+        $this->assertNull($this->v1('api-ess', 'GET', 'employees/9900000003')->json('data.superior_2'));
+        $this->assertSame(['9900000001', '9900000002', '9900000003'], $nos('superior_1=9900000002,9900000003'));
+        DB::connection('hris_owner')->table('employee_details')->insert(['employee_id' => DB::connection('hris_owner')->table('employees')->where('employee_no', '9900000001')->value('id'),
+            'section' => 'family', 'sequence' => 1, 'name' => 'SAMPLE SPOUSE', 'is_active' => false, 'data' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+        $body = ['type' => 'family', 'employee_no' => ['9900000001']];
+        $this->v1('api-ess', 'POST', 'employees/details', $body)->assertOk()->assertJsonCount(0, 'data');
+        $this->v1('api-ess', 'POST', 'employees/details', $body + ['all' => 1])->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'SAMPLE SPOUSE')->assertJsonPath('data.0.active', false);
+    }
+
     public function test_status_subordinates_and_details(): void
     {
         $this->v1('api-users-new', 'GET', 'employees/9900000001/status')->assertOk()->assertJsonPath('data.can_login', true);

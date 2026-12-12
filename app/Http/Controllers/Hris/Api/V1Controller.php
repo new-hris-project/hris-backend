@@ -106,6 +106,30 @@ class V1Controller extends Controller
                 $q->whereRaw("UPPER($col) = ?", [strtoupper($v)]);
             }
         }
+        // superior_1 / superior_2 = employee_no of the manager / of the manager's manager (same rule as superior_1/2 in the rows);
+        // a comma list = any of them (one call per level of a team)
+        foreach (['superior_1' => 1, 'superior_2' => 2] as $param => $level) {
+            $bosses = array_values(array_filter(array_map(fn ($n) => strtoupper(trim($n)), explode(',', (string) $r->query($param, '')))));
+            if ($bosses === []) {
+                continue;
+            }
+            if (count($bosses) > 500) {
+                return ApiClients::error(400, 'bad_request', $param.' takes at most 500 numbers');
+            }
+            $emp = \Illuminate\Support\Facades\DB::connection('hris')->table('employees');
+            $ids = (clone $emp)->whereIn(\Illuminate\Support\Facades\DB::raw('UPPER(employee_no)'), $bosses)->pluck('id')->map(fn ($v) => (int) $v)->all();
+            // same rule as ApiEmployees::superiorsOf: superior_1 = the manager unless it is the employee; superior_2 = the
+            // manager's manager unless it is the employee or the same as superior_1
+            $t = 'employees';
+            $q->whereColumn("$t.manager_employee_id", '!=', "$t.id");
+            if ($level === 1) {
+                $q->whereIn("$t.manager_employee_id", $ids ?: [0]);
+            } else {
+                $q->whereExists(fn ($x) => $x->from('employees as m')->whereColumn('m.id', "$t.manager_employee_id")
+                    ->whereIn('m.manager_employee_id', $ids ?: [0])->whereColumn('m.manager_employee_id', '!=', "$t.id")
+                    ->whereColumn('m.manager_employee_id', '!=', 'm.id'));
+            }
+        }
         $text = trim((string) $r->query('q', ''));
         if ($text !== '') {
             $like = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], strtolower($text)).'%';
