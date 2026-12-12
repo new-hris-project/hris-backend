@@ -88,9 +88,31 @@ class MovementModule extends EmployeeModule
         return $data;
     }
 
+    /** True while PcnDue applies a scheduled PCN: the dates and the KPP deadline were checked when it was entered. */
+    private bool $applying = false;
+
+    /**
+     * The rules again when a scheduled PCN that was entered after another scheduled PCN of the employee is applied: then the
+     * employee is as the earlier one left it. @return array<string, string>
+     */
+    public function applyProblems(array $data, object $employee, int $id): array
+    {
+        $this->applying = true;
+        try {
+            return $this->problems($this->prepare($data, $employee), $employee, $id);
+        } finally {
+            $this->applying = false;
+        }
+    }
+
     public function problems(array $data, object $employee, ?int $id): array
     {
         $type = $this->type($data['tipe_pcn']);
+        // an earlier PCN of the employee is posted and waits for its date: the employee changes then, so only the dates now;
+        // the rest is checked when this one is applied (the user, 12-12-2026)
+        if (! $this->applying && $this->earlierScheduled($employee, (string) $data['tanggal_efektif'], $id)) {
+            return $this->dateProblems($type, $data, $employee, $id);
+        }
         $name = $data['tipe_pcn'];
         $list = fn (string $k) => array_values(array_filter(array_map('trim', explode(',', (string) ($type[$k] ?? ''))), fn ($x) => $x !== ''));
         $to = (string) ($type['r_to'] ?? '');
@@ -159,7 +181,7 @@ class MovementModule extends EmployeeModule
         }
 
         $out += $this->followProblems($data, $employee);
-        if ($why = $this->kppClosed($data, $employee)) {
+        if (! $this->applying && ($why = $this->kppClosed($data, $employee))) {
             $out['tanggal_efektif'] = $why;
         }
         // the KPP and BU BPJS settings are checked when the data is entered, not only when posting (UAT 11-12-2026)
@@ -213,7 +235,7 @@ class MovementModule extends EmployeeModule
      */
     public function saveProblems(array $data, object $employee, ?int $id): array
     {
-        if ($this->earlierPending($employee, (string) $data['tanggal_efektif'], $id)) {
+        if ($this->earlierPending($employee, (string) $data['tanggal_efektif'], $id) || $this->earlierScheduled($employee, (string) $data['tanggal_efektif'], $id)) {
             return $this->dateProblems($this->type($data['tipe_pcn']), $data, $employee, $id);
         }
 
@@ -232,12 +254,38 @@ class MovementModule extends EmployeeModule
         return $out;
     }
 
+    /**
+     * A PCN may be approved and posted before its effective date (the user, 12-12-2026): posted early, it waits as a scheduled
+     * PCN and changes the employee on its effective date (PcnDue). This replaces "not approved or posted before its date" of 03-12.
+     */
     public function notDue(array $data): ?string
     {
-        // from the earliest date: the Work Location Start Date may be before the Effective Date (the user, 10-12-2026)
-        $loc = (string) ($data['tanggal_awal_lokasi_fisik'] ?? '');
+        return null;
+    }
 
-        return $this->notBefore($loc !== '' && ($data['after_location'] ?? '') !== '' && $loc < $data['tanggal_efektif'] ? $loc : $data['tanggal_efektif'], 'PCN');
+    /** Personnel Policy › PCN "Post a PCN at most this many days before its effective date" (default 30; the user, 12-12-2026) */
+    private function tooEarly(string $date): ?string
+    {
+        $set = trim($this->policy('pcn_ahead_days'));
+        $days = $set !== '' && is_numeric($set) && (int) $set >= 0 ? (int) $set : 30;
+        $last = date('Y-m-d', strtotime(HrisTime::today()." +$days days"));
+
+        return $date > $last ? 'The effective date is more than '.$days.' days ahead: a PCN can be saved and posted at most '.$days
+            .' days before its effective date (Personnel Policy). The latest allowed effective date today is '.date('d-m-Y', strtotime($last)).'.' : null;
+    }
+
+    /** A posted PCN of the employee before this date that still waits for its effective date. */
+    private function earlierScheduled(object $employee, string $date, ?int $id): bool
+    {
+        return DB::connection('hris')->table('transactions')->where('type', '/employee_movement')->where('employee_id', $employee->id)->where('status', 'Posted')
+            ->when($id !== null, fn ($q) => $q->where('id', '<>', $id))->where('effective_date', '<', $date)->where('effective_date', '>', HrisTime::today())
+            ->pluck('undo_data')->contains(fn ($u) => self::waiting($u));
+    }
+
+    /** True when a posted PCN waits for its effective date: its posting changed nothing yet (undo data of post()). */
+    public static function waiting(?string $undo): bool
+    {
+        return ! empty((json_decode((string) $undo, true) ?: [])['scheduled']);
     }
 
     /** Policy PCN "Not Allow to approve PCN that already past the effective date" (the user, 09-12-2026) */
@@ -443,6 +491,12 @@ class MovementModule extends EmployeeModule
 
     public function post(object $row, array $data, object $employee, object $user): array
     {
+        // effective later than today: the employee master and its dated rows (KPP, BPJS, PPh template, Salary by Schedule, criteria
+        // stops) stay as they are; PcnDue applies the PCN with this same code on its effective date (the user, 12-12-2026: Raw Data
+        // of 20-11 still shows the old company of a move effective 01-12)
+        if ($data['tanggal_efektif'] > HrisTime::today()) {
+            return ['scheduled' => true] + ($this->earlierScheduled($employee, $data['tanggal_efektif'], (int) $row->id) ? ['recheck' => true] : []);
+        }
         $values = [];
         foreach (self::FIELDS as $field => [$column]) {
             if ($data[$field] !== '') {
@@ -534,6 +588,10 @@ class MovementModule extends EmployeeModule
 
     public function unpost(object $row, array $data, array $undo, object $user): void
     {
+        // a scheduled PCN that is not applied yet changed nothing: only the schedule goes (the status leaves Posted)
+        if (! empty($undo['scheduled'])) {
+            return;
+        }
         parent::unpost($row, $data, $undo, $user);
         Membership::undo($undo['records'] ?? [], $user);
         PcnSchedule::undo($undo['schedule'] ?? [], $user);
@@ -714,8 +772,12 @@ class MovementModule extends EmployeeModule
     private function dateProblems(array $type, array $data, object $employee, ?int $id): array
     {
         $date = (string) ($data['tanggal_efektif'] ?? '');
-        if (! preg_match('/^\d{4}-\d\d-\d\d$/', $date)) {
+        if ($this->applying || ! preg_match('/^\d{4}-\d\d-\d\d$/', $date)) {
             return [];
+        }
+        // posted early, a PCN waits for its date, but at most Personnel Policy › PCN days ahead (default 30; the user, 12-12-2026)
+        if ($why = $this->tooEarly($date)) {
+            return ['tanggal_efektif' => $why];
         }
         $name = (string) $data['tipe_pcn'];
         if (! $this->closedAllowed($type) && ($why = app(\App\Services\Hris\PayrollPeriod::class)->beforeOpen($date, 'The effective date of '.$name))) {
@@ -725,8 +787,13 @@ class MovementModule extends EmployeeModule
             return ['tanggal_efektif' => "$name starts on the first day of a month (PCN Type › Effective Date)."];
         }
         $last = DB::connection('hris')->table('transactions')->where('type', '/employee_movement')->where('employee_id', $employee->id)->where('status', 'Posted')
-            ->when($id !== null, fn ($q) => $q->where('id', '<>', $id))->where('effective_date', '>', $date)->orderByDesc('effective_date')->first(['number', 'effective_date']);
-        if ($last) {
+            ->when($id !== null, fn ($q) => $q->where('id', '<>', $id))->where('effective_date', '>=', $date)->orderByDesc('effective_date')->first(['number', 'effective_date', 'undo_data']);
+        // a posted PCN that waits for its effective date (the user, 12-12-2026): a PCN on or before that date is refused, a later one may wait too
+        if ($last && self::waiting($last->undo_data)) {
+            return ['tanggal_efektif' => 'The PCN '.($last->number ?: 'without number').' of this employee is posted and scheduled: it changes the employee on '
+                .date('d-m-Y', strtotime((string) $last->effective_date)).'. A PCN of this employee must be effective after that date, or unpost the scheduled PCN first.'];
+        }
+        if ($last && substr((string) $last->effective_date, 0, 10) > $date) {
             return ['tanggal_efektif' => 'The PCN '.($last->number ?: 'without number').' of '.date('d-m-Y', strtotime((string) $last->effective_date)).' of this employee is already posted.'
                 .' A PCN cannot be effective before it: the PCNs of an employee follow their effective dates. Unpost the later PCN first.'];
         }

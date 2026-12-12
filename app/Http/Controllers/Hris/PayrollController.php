@@ -222,6 +222,8 @@ class PayrollController extends HrisController
 
     public function generate(Request $request)
     {
+        // scheduled PCNs whose effective date has come are applied first (the user, 12-12-2026)
+        app(\App\Services\Hris\Transactions\PcnDue::class)->apply();
         $v = $request->validate([
             'type' => ['required', 'in:Salary,THR'],
             'code' => ['required_if:type,THR', 'nullable', 'string', 'max:50'],

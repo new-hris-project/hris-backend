@@ -183,31 +183,26 @@ class EmployeePostingTest extends HrisTestCase
         $this->assertSame([null, null], [$this->facts('E1')['contract_start'], $this->facts('E1')['contract_end']]);
     }
 
-    public function test_a_pcn_is_entered_early_but_not_approved_or_posted_before_its_effective_date(): void
+    public function test_a_pcn_posted_before_its_effective_date_waits_and_is_at_most_the_policy_days_ahead(): void
     {
+        // the user 12-12-2026: posted early, a PCN waits for its date (this replaces "not approved or posted before its date" of 03-12)
         $day = fn (string $change) => now('Asia/Jakarta')->modify($change)->format('Y-m-d');
-        $text = 'This PCN is effective on '.$day('+1 day').'. It can be approved and posted from that date on.';
         $before = $this->facts('E1');
-        foreach (['Approve then Post', 'Post on approval'] as $policy) {
-            $this->master('/policy', 'emp', 'emp', ['post_pcn' => $policy]);
-            $id = $this->pcn('Free', ['after' => 'J2'], 'E1', $day('+1 day'))->assertStatus(201)->json('data.id');
-            $this->act($id, 'approve')->assertStatus(409)->assertJson(['code' => 'NOT_DUE', 'message' => $text]);
-            $this->assertSame('Open', DB::connection('hris')->table('transactions')->where('id', $id)->value('status'));
-            // one PCN per employee and date
-            if ($policy === 'Approve then Post') {
-                $this->act($id, 'cancel', 'Again')->assertOk();
-            }
-        }
-        // approved before this rule existed
-        DB::connection('hris')->table('transactions')->where('id', $id)->update(['status' => 'Approved']);
-        $this->act($id, 'post')->assertStatus(409)->assertJson(['code' => 'NOT_DUE', 'message' => $text]);
-        $this->act($id, 'unapprove', 'Later')->assertOk();
+        $id = $this->pcn('Free', ['after' => 'J2'], 'E1', $day('+1 day'))->assertStatus(201)->json('data.id');
+        $this->act($id, 'approve')->assertOk();
+        $this->act($id, 'post')->assertOk()->assertJsonPath('data.status', 'Posted');
         $this->assertSame($before, $this->facts('E1'));
-        $this->assertSame([0, 0], [$this->audit('Approve', 'Success'), $this->audit('Post', 'Success')]);
-        // from the day itself it works
-        $due = $this->pcn('Free', ['after' => 'J2'], 'E1', $day('now'))->json('data.id');
-        $this->act($due, 'approve')->assertOk()->assertJsonPath('data.status', 'Posted');
-        $this->changed($before, 'E1', ['job_title_code' => 'J2']);
+        // at most 30 days ahead (the default), for every PCN type: on save and on post
+        $latest = date('d-m-Y', strtotime($day('+30 days')));
+        $text = 'The effective date is more than 30 days ahead: a PCN can be saved and posted at most 30 days before its effective date (Personnel Policy). The latest allowed effective date today is '.$latest.'.';
+        $this->pcn('Free', ['after_department' => 'D2'], 'E1', $day('+31 days'))->assertStatus(422)->assertJsonPath('errors.tanggal_efektif.0', $text);
+        $ok = $this->pcn('Free', ['after_department' => 'D2'], 'E1', $day('+30 days'))->assertStatus(201)->json('data.id');
+        $this->act($ok, 'approve')->assertOk();
+        // the setting is changed in Personnel Policy (with an audit row): 10 days; the saved PCN cannot be posted any more
+        $this->api('PUT', 'policies/emp', ['version' => 0, 'data' => ['pcn_ahead_days' => 10]])->assertOk();
+        $this->assertSame(1, DB::connection('hris')->table('audit_logs')->where('action', 'Edit')->where('record', 'Policy emp')->count());
+        $this->act($ok, 'post')->assertStatus(422)->assertJsonPath('errors.tanggal_efektif.0', str_replace(['30 days', $latest], ['10 days', date('d-m-Y', strtotime($day('+10 days')))], $text));
+        $this->assertSame($before, $this->facts('E1'));
         $this->assertNull(app(AuditService::class)->verify()['problem']);
     }
 

@@ -16,6 +16,10 @@ use RuntimeException;
  */
 class PayrollData
 {
+    /** PCN field => employee column (MovementModule), for a scheduled PCN */
+    private const PCN_FIELDS = ['after_company' => 'company_code', 'after_location' => 'physical_location_code', 'after_payroll_location' => 'payroll_location_code',
+        'after_department' => 'department_code', 'after' => 'job_title_code', 'after_level' => 'job_level_code', 'after_type' => 'employee_type_code'];
+
     public Rules $rules;
 
     public Tax $tax;
@@ -303,7 +307,7 @@ class PayrollData
             // the first posted move that only counts later says what the value was before it
             $first = null;
             foreach ($moves as $i => $m) {
-                if ($m['from'] > $end && isset($m['changes'][$column])) {
+                if ($m['from'] > $end && isset($m['changes'][$column]) && empty($m['scheduled'])) {
                     $first = $i;
                     break;
                 }
@@ -320,6 +324,16 @@ class PayrollData
                 }
             }
             $e[$k] = (string) $value;
+        }
+        // a scheduled PCN (not applied yet) that counts in this month: its new values (the master still has the old ones)
+        $due = array_filter($moves, fn ($m) => ! empty($m['scheduled']) && $m['from'] <= $end);
+        usort($due, fn ($a, $b) => strcmp((string) $a['from'], (string) $b['from']));
+        foreach ($due as $m) {
+            foreach ($columns as $column => $k) {
+                if (isset($m['changes'][$column])) {
+                    $e[$k] = (string) $m['changes'][$column][1];
+                }
+            }
         }
         // a migrated PCN that only counts later (no old values kept): before it, the job of the last posted slip before this month
         // (the master already has the new job; the user, 12-12-2026: Generate again gives the old company and its final tax)
@@ -958,6 +972,18 @@ class PayrollData
                     break;
                 default:
                     $undo = $opened($t, 'undo_data');
+                    // a PCN posted before its effective date that is not applied yet (the user, 12-12-2026): the master still has the
+                    // old job, the PCN counts from its effective date (a move to another company in the year closes the old tax period)
+                    if ($t->type === '/employee_movement' && ! empty($undo['scheduled'])) {
+                        $new = [];
+                        foreach (self::PCN_FIELDS as $f => $column) {
+                            if ((string) ($opened($t, 'data')[$f] ?? '') !== '') {
+                                $new[$column] = [null, (string) $opened($t, 'data')[$f]];
+                            }
+                        }
+                        $add('moves', ['from' => $t->effective_date, 'order' => $t->posted_at, 'changes' => $new, 'scheduled' => true]);
+                        break;
+                    }
                     $changes = $undo['employee'] ?? [];
                     // a PCN whose Work Location starts on its own date (the user, 10-12-2026): the location counts from that date, the rest from the Effective Date
                     $locFrom = $t->type === '/employee_movement' && isset($changes['physical_location_code']) ? (string) ($opened($t, 'data')['tanggal_awal_lokasi_fisik'] ?? '') : '';

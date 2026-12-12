@@ -42,6 +42,7 @@ class HrisSession
             }
             $this->sessions->touch($session);
             app(\App\Services\Hris\EmployeeStatus::class)->daily();
+            app(\App\Services\Hris\Transactions\PcnDue::class)->daily();
         } catch (\Throwable $e) {
             // the message of a database error can contain data, so it is not logged or shown
             Log::error('HRIS session check failed: '.$e::class.' '.$e->getCode());

@@ -32,6 +32,8 @@ class ReportController extends HrisController
 
     public function payroll(Request $request)
     {
+        // scheduled PCNs whose effective date has come are applied first (the user, 12-12-2026)
+        app(\App\Services\Hris\Transactions\PcnDue::class)->apply();
         $v = $request->validate([
             'menu' => ['required', 'string', 'max:100'],
             'from' => ['required', 'regex:/^(19|20)\d{2}-(0[1-9]|1[0-2])$/'],
@@ -158,6 +160,8 @@ class ReportController extends HrisController
     /** The other lists of a report, such as the tax offices or the loans. */
     public function data(Request $request, ReportData $data)
     {
+        // scheduled PCNs whose effective date has come are applied first (the user, 12-12-2026)
+        app(\App\Services\Hris\Transactions\PcnDue::class)->apply();
         $menu = $request->validate(['menu' => ['required', 'string', 'max:100']])['menu'];
         $parts = config('hris_reports')[$menu] ?? throw new HrisStop(404, 'NOT_FOUND', 'This report is not found.');
         $this->allow($request, $menu, $this->schema->menus($menu)['open']);

@@ -57,6 +57,9 @@
    "pcn_no_len": {
     "type": "num"
    },
+   "pcn_ahead_days": {
+    "type": "num"
+   },
    "pcn_bpjstk": {
     "type": "sel",
     "options": [

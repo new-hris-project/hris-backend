@@ -124,3 +124,5 @@ Artisan::command('gaji:clean-duplicates {--dry-run}', function () {
 Schedule::command('medical:generate')->yearlyOn(1, 1, '00:00')->timezone('Asia/Jakarta')->withoutOverlapping();
 Schedule::command('dinas:remind-unbooked')->dailyAt('08:00')->timezone('Asia/Jakarta')->withoutOverlapping();
 Schedule::command('cuti:generate')->yearlyOn(1, 1, '00:00')->timezone('Asia/Jakarta')->withoutOverlapping();
+## PCNs posted before their effective date change the employee on that date (the user, 12-12-2026)
+Schedule::command('hris:pcn-apply-due')->dailyAt('00:05')->timezone('Asia/Jakarta')->withoutOverlapping();
