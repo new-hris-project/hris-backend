@@ -1701,6 +1701,12 @@ class ESSController extends BaseController
                 foreach ($item->assignment as $row) {
                     $assignment[$row->field][] = $row->nilai;
                 }
+                ## optional fields saved before they existed mean every value
+                foreach (TemplateMedicalModel::$fields_opsional as $key) {
+                    if (empty($assignment[$key])) {
+                        $assignment[$key] = ['*'];
+                    }
+                }
 
                 return [
                     'id' => $item->id,
@@ -1846,8 +1852,8 @@ class ESSController extends BaseController
         return $this->jsonTrue($res);
     }
 
-    ## Templates that fit one employee for the assignment form: the employee's 5 values, the active templates
-    ## in force this year whose 5 fields match them, and the templates the NIK is already assigned to
+    ## Templates that fit one employee for the assignment form: the employee's 6 values, the active templates
+    ## in force this year whose 6 fields match them, and the templates the NIK is already assigned to
     public function get_ess_medical_template_match(Request $request)
     {
         $nik = trim((string)($request->input('nik') ?? ''));
@@ -1889,6 +1895,7 @@ class ESSController extends BaseController
             'status_pernikahan' => StatusPernikahanModel::where('aktif', 1)->orderBy('kode')->get(['kode', 'nama']),
             'grup_tingkat_jabatan' => GroupTingkatJabatanModel::orderBy('kode')->get(['kode', 'nama']),
             'tipe_karyawan' => TipeKaryawanModel::where('aktif', 1)->orderBy('kode')->get(['kode', 'nama']),
+            'kewarganegaraan' => collect(TemplateMedicalModel::$kewarganegaraan)->map(fn ($nama, $kode) => ['kode' => $kode, 'nama' => $nama])->values(),
         ];
         $res['semua_nilai'] = '*';
         $res['medical_type'] = MedicalTypeModel::where('is_many', 0)->orderBy('kode')->get(['kode', 'medical_type', 'is_propotional'])->map(function ($item) use ($expense) {

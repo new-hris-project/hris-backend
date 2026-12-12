@@ -35,7 +35,20 @@ class TemplateMedicalModel extends ParentModel
     }
 
     ## Fields an employee is matched on, every field needs at least one value, * = every value including ones added later
-    public static $fields = ['lokasi', 'jenis_kelamin', 'status_pernikahan', 'grup_tingkat_jabatan', 'tipe_karyawan'];
+    public static $fields = ['lokasi', 'jenis_kelamin', 'status_pernikahan', 'grup_tingkat_jabatan', 'tipe_karyawan', 'kewarganegaraan'];
+
+    ## Fields a template may leave out: no rows = every value (templates saved before the field existed keep matching everyone)
+    public static $fields_opsional = ['kewarganegaraan'];
+
+    ## Nationality values of the kewarganegaraan field: WNI = Indonesian (nationality INA or empty), WNA = any other nationality
+    public static $kewarganegaraan = ['WNI' => 'WNI (Indonesia)', 'WNA' => 'WNA (foreign)'];
+
+    public static function kewarganegaraan($kode)
+    {
+        $kode = strtoupper(trim((string)$kode));
+
+        return $kode === '' || $kode === 'INA' ? 'WNI' : 'WNA';
+    }
 
     ## Payroll component of the basic salary for {gaji_pokok}
     public static $komponen_gaji_pokok = 'I01';
@@ -77,11 +90,12 @@ class TemplateMedicalModel extends ParentModel
             'status_pernikahan' => $biodata->kode_status_pernikahan,
             'grup_tingkat_jabatan' => $biodata->riwayat_tingkat_jabatan?->tingkat_jabatan?->kode_grup_tingkat_jabatan,
             'tipe_karyawan' => $biodata->riwayat_tipe_karyawan?->kode_tipe_karyawan,
+            'kewarganegaraan' => self::kewarganegaraan($biodata->kewarganegaraan ?? null),
         ];
     }
 
     ## Id of the template version of an employee from versi_tahun's $index
-    ## A NIK assignment wins over the 5 field match. Returns null and fills $reason when no template or more than one matches
+    ## A NIK assignment wins over the 6 field match. Returns null and fills $reason when no template or more than one matches
     public static function cocokkan_template($nik, $atribut, $index, &$reason = null)
     {
         $reason = null;
@@ -120,7 +134,7 @@ class TemplateMedicalModel extends ParentModel
     }
 
     ## Kode of other active templates that overlap $field ([field => [nilai, ...]]) from 1 Jan $tahun onwards
-    ## Two templates overlap when they share at least one value in all 5 fields, * shares every value
+    ## Two templates overlap when they share at least one value in all 6 fields, * shares every value
     public static function overlap_template($field, $kode_kecuali, $tahun)
     {
         $versi = self::versi_berlaku_sejak($tahun, $kode_kecuali);
@@ -180,7 +194,7 @@ class TemplateMedicalModel extends ParentModel
         })->values();
     }
 
-    ## NIKs of active employees on $tanggal whose 5 values match the assignment of $versi (assignment relation is loaded when missing)
+    ## NIKs of active employees on $tanggal whose 6 values match the assignment of $versi (assignment relation is loaded when missing)
     public static function nik_cocok($versi, $tanggal)
     {
         $field = self::field_index($versi->assignment);
@@ -196,7 +210,7 @@ class TemplateMedicalModel extends ParentModel
         return $nik;
     }
 
-    ## Active templates in force in $tahun whose 5 fields match $atribut, as [['kode', 'nama']]
+    ## Active templates in force in $tahun whose 6 fields match $atribut, as [['kode', 'nama']]
     ## With $index from versi_tahun the kodes the NIK is on the list of are in ['nik'] of it
     public static function template_cocok($atribut, $index)
     {
@@ -215,7 +229,7 @@ class TemplateMedicalModel extends ParentModel
     ## Returns ['karyawan' => Collection keyed by nik, 'keluarga' => [nik => Collection of living family], 'gaji_pokok' => [nik => upah], 'aktif' => [nik => true]]
     public static function data_karyawan($nik, $tanggal)
     {
-        $query = BiodataModel::select('nik', 'nama', 'jenis_kelamin', 'kode_status_pernikahan', 'tanggal_bergabung')
+        $query = BiodataModel::select('nik', 'nama', 'jenis_kelamin', 'kode_status_pernikahan', 'tanggal_bergabung', 'kewarganegaraan')
             ->with([
                 'riwayat_posisi.trn_posisi.trn_department',
                 'riwayat_tingkat_jabatan.tingkat_jabatan',
@@ -800,7 +814,7 @@ class TemplateMedicalModel extends ParentModel
             'created_at' => $now,
         ]);
 
-        ## matched by the 5 fields (no NIK assignment yet): put the NIK on the template's list so the assignment screen shows it
+        ## matched by the 6 fields (no NIK assignment yet): put the NIK on the template's list so the assignment screen shows it
         if (empty($index['nik'][$nik])) {
             self::tetapkan_karyawan((string)$nik, $versi->kode, $tahun, $by);
         }
@@ -908,10 +922,10 @@ class TemplateMedicalModel extends ParentModel
             }
         }
 
-        return $index;
+        return self::isi_opsional($index);
     }
 
-    ## Whether an employee's 5 values ($atribut) match a field index
+    ## Whether an employee's 6 values ($atribut) match a field index
     public static function field_match($field, $atribut)
     {
         foreach (self::$fields as $key) {
@@ -958,7 +972,19 @@ class TemplateMedicalModel extends ParentModel
             $field[$item->field][$item->nilai] = true;
         }
 
-        return $field;
+        return self::isi_opsional($field);
+    }
+
+    ## An optional field without values means every value
+    private static function isi_opsional($index)
+    {
+        foreach (self::$fields_opsional as $key) {
+            if (empty($index[$key])) {
+                $index[$key] = ['*' => true];
+            }
+        }
+
+        return $index;
     }
 
     private static function field_overlap($a, $b)

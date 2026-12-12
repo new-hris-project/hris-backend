@@ -507,6 +507,20 @@ class DinasTripFormatter
         ];
     }
 
+    private function unavailable_reschedule($row): ?array
+    {
+        if ($row->active_reschedule || ! $row->current_round || ! $row->current_round->relationLoaded('reschedules')) {
+            return null;
+        }
+        $latest = $row->current_round->reschedules->sortByDesc('id')->first();
+        if (! $latest || $latest->status !== 'unavailable') {
+            return null;
+        }
+
+        return ['id' => $latest->id, 'reason' => $latest->decision_note() ?? $latest->reason, 'request_reason' => $latest->reason,
+            'requested' => $latest->requested_values, 'at' => $latest->updated_at];
+    }
+
     // Shared booking / issue part of a transport or hotel row.
     private function row_common($row, TrnDinasNewModel $trip, Collection $passengers, Collection $names, string $number): array
     {
@@ -525,8 +539,12 @@ class DinasTripFormatter
                 // Passenger link ids that already have a replacement ticket staged; web must not read issued_values for this.
                 'replaced_passengers' => $row->active_reschedule->items->whereNotNull('issued_values')->pluck('id_passenger_link')->map(fn ($id): int => (int) $id)->values()->all()] : null,
             // The superior rejected a reschedule of this row: it keeps its booking and cannot be rescheduled again.
+            // reason = the superior's note (rows rejected before 12-12-2026 kept it in the request), request_reason = the requester's
             'reschedule_rejected' => $row->relationLoaded('rejected_reschedule') && $row->rejected_reschedule
-                ? ['id' => $row->rejected_reschedule->id, 'reason' => $row->rejected_reschedule->reason] : null,
+                ? ['id' => $row->rejected_reschedule->id, 'reason' => $row->rejected_reschedule->decision_note() ?? $row->rejected_reschedule->reason,
+                    'request_reason' => $row->rejected_reschedule->reason] : null,
+            // OM answered the latest reschedule request of this booking with "not available" (F-F); null once a new request is made
+            'reschedule_unavailable' => $this->unavailable_reschedule($row),
             'capabilities' => $this->booking_capabilities($row, $trip),
             'pending_change' => $row->pending_change,
             'booking_file_path' => $row->booking_file_path,

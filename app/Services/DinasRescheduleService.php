@@ -109,16 +109,26 @@ class DinasRescheduleService
         if (! $approve) {
             $request->pending_key = null;
         }
-        $request->reason = $reason !== '' ? $reason : $request->reason;
+        // the requester's reason is kept; the superior's note goes to the round's history (F-E)
         $request->decided_at = Carbon::now();
         $request->decided_by = $by;
         $request->updated_by = $by;
         $request->save();
         if (! $approve) {
+            $this->decision_event($request, 'reschedule_superior_rejected', $reason, $by);
             app(DinasNotificationService::class)->reschedule_rejected((string) $request->id_dinas, (int) $request->id, $reason);
         }
 
         return $request;
+    }
+
+    // Logs the superior's / OM's note on the booking round, so the request keeps the requester's reason.
+    private function decision_event(TrnDinasRescheduleRequestModel $request, string $type, string $reason, string $by): void
+    {
+        $round = TrnDinasBookingRoundModel::find($request->id_round);
+        if ($round) {
+            (new DinasBookingRoundService())->event($request->booking(), $round, $type, $by, trim($reason) !== '' ? trim($reason) : null);
+        }
     }
 
     public function process_available(TrnDinasRescheduleRequestModel $request, bool $available, string $reason, int $fee, string $by): TrnDinasRescheduleRequestModel
@@ -132,10 +142,10 @@ class DinasRescheduleService
             $request->pending_key = null;
         }
         $request->biaya_reschedule = $fee;
-        $request->reason = $reason !== '' ? $reason : $request->reason;
         $request->updated_by = $by;
         $request->save();
         if (! $available) {
+            $this->decision_event($request, 'reschedule_unavailable', $reason, $by);
             app(DinasNotificationService::class)->reschedule_unavailable((string) $request->id_dinas, (int) $request->id, $reason);
         }
 

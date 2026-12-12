@@ -43,6 +43,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **installer:** hris:legal-masters export/import of the legal and general masters for a new installation (tax, BPJS, minimum wages, general lists; no company, employee or salary data)
 - **pph21-final:** a move to another company that came after the last month at the old company was posted is a PPh21 Final case (reason Transfer, old company, months at the old company; id = the PCN to the new company)
 - **api:** v1 data for the Face Card of mobile ESS
+- **medical:** nationality criterion for medical templates; reschedule decision keeps requester reason
 
 ### Changed
 
