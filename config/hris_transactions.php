@@ -73,7 +73,8 @@ return [
         // one employee cannot have it twice (the user, 04-12-2026)
         'unique' => ['same' => ['tanggal_efektif'], 'label' => ['effective date']],
         'date' => 'tanggal_efektif', 'effective' => 'tanggal_efektif', 'description' => 'deskripsi',
-        'number' => ['pay', 'sk'], 'posting' => ['pay', 'post_sk'], 'positive' => ['upah_baru'],
+        // a basic salary of 0 is allowed (the user, 12-12-2026: trainees and interns get only their allowance); the money type refuses below 0
+        'number' => ['pay', 'sk'], 'posting' => ['pay', 'post_sk'],
     ],
     '/employee_loan' => [
         'module' => Transactions\LoanModule::class, 'payroll' => ['effective_date'],

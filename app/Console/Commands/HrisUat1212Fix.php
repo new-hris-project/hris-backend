@@ -22,6 +22,9 @@ use Illuminate\Support\Facades\DB;
 class HrisUat1212Fix extends Command
 {
     protected $signature = 'hris:uat-1212-fix {--dry : only count what would change, change nothing} {--salary-map= : TSV file, company code TAB template}
+        {--salary-items= : TSV file, template name TAB salary items (comma separated): a template that is not in the master is made}
+        {--from= : the start date of the salary template members}
+        {--bpc-group= : the business group that gets the BPC rules of the user (12-12-2026)} {--bpc-eff= : the effective date of its island amounts}
         {--backup= : the folder of the backup (default tools/data-fix-backup)}';
 
     protected $description = 'Fills the settings of the user\'s answers of 12-12-2026 (PCN Type rules, Salary Template members)';
@@ -60,6 +63,26 @@ class HrisUat1212Fix extends Command
             }
             $out[] = 'PCN Type changed: '.($changed ? implode(', ', $changed) : 'none');
 
+            // 3a. the salary templates of the user's file, next to SILVER: the items of the file and the items of SILVER that are
+            // not income items (the deductions and the system items), so the payroll keeps calculating them
+            $made = [];
+            $silver = json_decode((string) $db->table('master_records')->where('collection', '/template_gaji')->where('record_key', 'SILVER')->value('data'), true) ?: [];
+            $keep = array_values(array_filter(array_map('trim', explode(',', (string) ($silver['tpl_items'] ?? ''))), fn ($c) => $c !== '' && ! str_starts_with($c, 'I')));
+            foreach ($this->tsv('salary-items') as [$name, $items]) {
+                $key = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $name));
+                if ($db->table('master_records')->where('collection', '/template_gaji')->where(fn ($q) => $q->where('record_key', $key)->orWhere('name', $name))->exists()) {
+                    continue;
+                }
+                $list = array_values(array_unique(array_merge(array_filter(array_map('trim', explode(',', $items))), $keep)));
+                $made[] = "$key (".count($list).' items)';
+                $backup[] = ['master_records', '(new)', '/template_gaji', $key, 0, '(none)'];
+                if (! $dry) {
+                    $db->table('master_records')->insert(['collection' => '/template_gaji', 'record_key' => $key, 'name' => $name, 'status' => 'Active', 'version' => 1,
+                        'data' => json_encode(['kode' => $key, 'nama' => $name, 'kode_perusahaan' => '', 'tpl_items' => implode(',', $list), 'mem_dims' => 'Company'], JSON_UNESCAPED_SLASHES), 'created_at' => HrisTime::now()]);
+                }
+            }
+            $out[] = 'Salary templates made: '.($made ? implode(', ', $made) : 'none');
+
             // 3. Salary Template › Members
             if ($map) {
                 $old = $store->query('_setting')->where('record_key', 'salTplMem')->lockForUpdate()->first();
@@ -68,7 +91,12 @@ class HrisUat1212Fix extends Command
                     $out[] = 'Salary Template members: the setting already has '.count($rows).' row(s), not changed';
                 } else {
                     $tpl = [];
-                    foreach ($db->table('master_records')->where('collection', '/template_gaji')->where('status', 'Active')->get(['record_key', 'name']) as $t) {
+                    $rowsT = $db->table('master_records')->where('collection', '/template_gaji')->where('status', 'Active')->get(['record_key', 'name'])->all();
+                    foreach ($dry ? $this->tsv('salary-items') : [] as [$name]) {
+                        // in a dry run the templates are not made: count them as if they were
+                        $rowsT[] = (object) ['record_key' => strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $name)), 'name' => $name];
+                    }
+                    foreach ($rowsT as $t) {
                         $tpl[strtolower((string) $t->record_key)] = (string) $t->record_key;
                         $tpl[strtolower((string) $t->name)] ??= (string) $t->record_key;
                     }
@@ -84,11 +112,22 @@ class HrisUat1212Fix extends Command
                         }
                         $by[$code][] = $co;
                     }
+                    // one member row per company (the user, 12-12-2026: a template chooses its combination, here Company)
                     $value = [];
                     foreach ($by as $code => $list) {
-                        $value[] = ['tpl' => $code, 'co' => array_values(array_unique($list)), 'loc' => [], 'typ' => []];
+                        foreach (array_values(array_unique($list)) as $co) {
+                            $value[] = ['tpl' => $code, 'co' => [$co], 'loc' => [], 'typ' => []] + ((string) $this->option('from') !== '' ? ['from' => (string) $this->option('from')] : []);
+                        }
+                        $t = $db->table('master_records')->where('collection', '/template_gaji')->where('record_key', $code)->first();
+                        $td = $t ? (json_decode((string) $t->data, true) ?: []) : [];
+                        if ($t && ($td['mem_dims'] ?? '') === '') {
+                            $backup[] = ['master_records', $t->id, '/template_gaji', $code, $t->version, (string) $t->data];
+                            if (! $dry) {
+                                $db->table('master_records')->where('id', $t->id)->update(['data' => json_encode((object) ($td + ['mem_dims' => 'Company']), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'version' => $t->version + 1, 'updated_at' => HrisTime::now()]);
+                            }
+                        }
                     }
-                    $out[] = 'Salary Template members: '.count($value).' template(s), '.array_sum(array_map(fn ($v) => count($v['co']), $value)).' company(ies)'.($skip ? '; skipped '.implode(', ', $skip) : '');
+                    $out[] = 'Salary Template members: '.count($by).' template(s), '.count($value).' company(ies)'.($skip ? '; skipped '.implode(', ', $skip) : '');
                     $backup[] = ['module_records', $old->id ?? '', '_setting', 'salTplMem', $old->version ?? 0, '(no rows)'];
                     if (! $dry && $value) {
                         $cols = $store->columns('_setting', 'salTplMem', [], ['value' => $value]);
@@ -98,6 +137,39 @@ class HrisUat1212Fix extends Command
                             $db->table('module_records')->insert($cols + ['collection' => '_setting', 'record_key' => 'salTplMem', 'status' => 'Active', 'created_at' => HrisTime::now()]);
                         }
                     }
+                }
+            }
+
+            // 5. BPC rules of one business group (the user, 12-12-2026, from the BPC guide): at most 5 persons (employee, spouse and
+            // 3 children up to 23 years, unmarried and not working); a female employee alone; the island amounts (Rp 000 per person)
+            if (($grp = (string) $this->option('bpc-group')) !== '') {
+                $g = $db->table('master_records')->where('collection', '/group_bisnis')->where('record_key', $grp)->lockForUpdate()->first();
+                if (! $g) {
+                    $out[] = "BPC: business group $grp not found";
+                } else {
+                    $data = json_decode((string) $g->data, true) ?: [];
+                    $new = array_merge($data, ['bpc_max_persons' => '5', 'bpc_spouse' => 'Yes', 'bpc_child_max' => '3', 'bpc_child_age' => '23', 'bpc_child_single' => 'Yes', 'bpc_female_alone' => 'Yes', 'bpc_parents' => 'No']);
+                    $backup[] = ['master_records', $g->id, '/group_bisnis', $grp, $g->version, (string) $g->data];
+                    if (! $dry && $new != $data) {
+                        $db->table('master_records')->where('id', $g->id)->update(['data' => json_encode((object) $new, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'version' => $g->version + 1, 'updated_at' => HrisTime::now()]);
+                    }
+                    $isl = ['JAWA', 'SUMATERA', 'KALIMANTAN', 'SULAWESI', 'IRJA'];
+                    $amt = [[1500, 2000, 2700, 2000, 6000], [2000, 1500, 4000, 2800, 7500], [2700, 4000, 2000, 2400, 7000], [2000, 2800, 2400, 1500, 7500], [6000, 7500, 7000, 7500, 2500]];
+                    $eff = (string) ($this->option('bpc-eff') ?: '2026-01-01');
+                    $mx = $store->query('_setting')->where('record_key', 'ltaMx')->lockForUpdate()->first();
+                    $rowsM = $mx ? array_values(array_filter((array) ($store->fields($mx)['value'] ?? []), fn ($r) => ! (($r['grp'] ?? '') === $grp && ($r['eff'] ?? '') === $eff))) : [];
+                    foreach ($isl as $i => $from) {
+                        foreach ($isl as $j => $to) {
+                            $rowsM[] = ['from' => $from, 'to' => $to, 'amt' => $amt[$i][$j] * 1000, 'eff' => $eff, 'grp' => $grp];
+                        }
+                    }
+                    $backup[] = ['module_records', $mx->id ?? '', '_setting', 'ltaMx', $mx->version ?? 0, '(rows of other groups kept; '.$grp.' '.$eff.' replaced)'];
+                    if (! $dry) {
+                        $cols = $store->columns('_setting', 'ltaMx', [], ['value' => $rowsM]);
+                        $mx ? $db->table('module_records')->where('id', $mx->id)->update($cols + ['version' => $mx->version + 1, 'updated_at' => HrisTime::now()])
+                            : $db->table('module_records')->insert($cols + ['collection' => '_setting', 'record_key' => 'ltaMx', 'status' => 'Active', 'created_at' => HrisTime::now()]);
+                    }
+                    $out[] = "BPC rules of $grp set; island amounts from $eff: 25";
                 }
             }
 
@@ -128,6 +200,21 @@ class HrisUat1212Fix extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /** @return array<int, array{0:string,1:string}> the rows of a TSV option (none when not given or not readable) */
+    private function tsv(string $option): array
+    {
+        $file = (string) $this->option($option);
+        $rows = [];
+        foreach ($file !== '' && is_readable($file) ? preg_split('/\r?\n/', (string) file_get_contents($file)) : [] as $line) {
+            $a = array_map('trim', explode("\t", $line));
+            if (count($a) >= 2 && $a[0] !== '' && $a[1] !== '') {
+                $rows[] = [$a[0], $a[1]];
+            }
+        }
+
+        return $rows;
     }
 
     /** @return ?array<int, array{0:string,1:string}> null when the file cannot be read, [] when none is given */

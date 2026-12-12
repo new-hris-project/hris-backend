@@ -124,6 +124,24 @@ class PayrollTest extends HrisTestCase
         $this->assertTrue(DB::connection('hris')->table('payroll_results')->where('employee_id', '<>', $none)->exists());
     }
 
+    public function test_a_salary_decision_with_basic_0_and_an_allowance_is_accepted_and_processed(): void
+    {
+        // the user, 12-12-2026: trainees and interns have basic 0 and an allowance; only an employee without any SK is not processed
+        $this->employee('E1');
+        $trainee = $this->employee('E3', '0');
+        $this->master('/komponen_gaji', 'T01', ['metode' => 'Individual', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No']);
+        $sk = fn (string $basic) => $this->api('POST', 'transactions', ['type' => '/trn_personal_salary', 'employee_no' => 'E3', 'request_id' => (string) Str::uuid(),
+            'data' => ['tanggal_efektif' => '2026-11-01', 'upah_baru' => $basic, 'sk_items' => '{"T01":"2500000"}']]);
+        $sk('-1')->assertStatus(422)->assertJsonPath('errors.upah_baru.0', 'Use an amount of 0 or more, with at most 2 decimals.');
+        $id = $sk('0')->assertStatus(201)->json('data.id');
+        foreach (['approve', 'post'] as $step) {
+            $this->api('POST', "transactions/$id/$step", ['version' => (int) DB::connection('hris')->table('transactions')->where('id', $id)->value('version')])->assertOk();
+        }
+        $errors = collect($this->generate()->assertOk()->json('data.errors'))->keyBy('employee_no');
+        $this->assertArrayNotHasKey('E3', $errors->all());
+        $this->assertTrue(DB::connection('hris')->table('payroll_results')->where('employee_id', $trainee)->exists());
+    }
+
     public function test_the_rule_check_shows_each_calculated_employee_of_the_month(): void
     {
         $this->employee('E1');

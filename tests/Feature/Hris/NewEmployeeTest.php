@@ -457,13 +457,28 @@ class NewEmployeeTest extends HrisTestCase
 
     public function test_the_salary_template_follows_the_members_of_company_location_and_employment_type(): void
     {
-        // Salary Template › Members (the user, 12-12-2026): the row that matches the most ticked lists wins
-        $this->master('/template_gaji', 'GEN', 'General', ['tpl_items' => 'I01,I13,I31,I50,I51,D01', 'kode_perusahaan' => '']);
+        // Salary Template › Members (the user, 12-12-2026): every template chooses its combination; one code of each part per
+        // member row; the row that matches the most parts wins
+        $this->master('/template_gaji', 'SIL', 'Silver', ['tpl_items' => 'I01,I13,I31,I50,I51,D01', 'kode_perusahaan' => '', 'mem_dims' => 'Company']);
+        $this->master('/template_gaji', 'GEN', 'General', ['tpl_items' => 'I01,I13,I31,I50,I51,D01', 'kode_perusahaan' => '', 'mem_dims' => 'Company + Employment Type']);
+        $this->master('/template_gaji', 'NOC', 'No combination', ['tpl_items' => 'I01', 'kode_perusahaan' => '']);
+        $this->master('/perusahaan', 'O09', 'Other company');
+        $refused = fn (array $value, string $text) => $this->api('PUT', 'settings/values/salTplMem', ['version' => 0, 'value' => $value])->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, $text));
+        $refused([['tpl' => 'NOC', 'co' => ['O01']]], 'set the member combination of salary template NOC first');
+        $refused([['tpl' => 'SIL', 'co' => ['O01', 'O09']]], 'Member row 1: choose one Company');
+        $refused([['tpl' => 'SIL', 'co' => ['O01'], 'typ' => ['PRB']]], 'does not combine Employment Type');
+        $refused([['tpl' => 'GEN', 'co' => ['O01'], 'typ' => ['ZZZ']]], 'Employment Type ZZZ is not an active code');
+        $refused([['tpl' => 'SIL', 'co' => ['O01']], ['tpl' => 'SIL', 'co' => ['O01']]], 'Member row 2: the same combination');
         $put = fn (array $value, int $version) => $this->api('PUT', 'settings/values/salTplMem', ['version' => $version, 'value' => $value])->assertOk();
-        $put([['tpl' => 'SIL', 'co' => ['ZZZ'], 'loc' => [], 'typ' => []]], 0);
+        $put([['tpl' => 'SIL', 'co' => ['O09'], 'loc' => [], 'typ' => []]], 0);
         $this->add()->assertStatus(422)->assertJsonPath('errors', fn ($e) => str_contains(json_encode($e), 'No salary template matches company'));
         $put([['tpl' => 'SIL', 'co' => ['O01'], 'loc' => [], 'typ' => []], ['tpl' => 'GEN', 'co' => ['O01'], 'loc' => [], 'typ' => ['PRB']]], 1);
         $this->posted();
         $this->assertSame('GEN', DB::connection('hris')->table('employee_assignments')->where('type', 'SALARY_TEMPLATE')->value('code'));
+        // a row with a start date counts from that date (the five templates start on 2027-01-01; SILVER until then)
+        $put([['tpl' => 'GEN', 'co' => ['O01'], 'loc' => [], 'typ' => ['PRB'], 'from' => '2027-01-01']], 2);
+        $e = ['company' => 'O01', 'location' => 'KP01', 'type' => 'PRB'];
+        $this->assertNull(\App\Services\Hris\Transactions\Membership::salaryTemplate($e, '2026-12-31'));
+        $this->assertSame('GEN', \App\Services\Hris\Transactions\Membership::salaryTemplate($e, '2027-01-01'));
     }
 }

@@ -91,13 +91,15 @@ final class Membership
     /**
      * The salary template of an employee from Salary Template › Members (the user, 12-12-2026): rows {tpl, co, loc, typ} of
      * company, work location and employment type; a list without ticks means any; the row that matches the most filled lists
-     * wins. Null when the setting has no rows yet (the template is chosen by hand, as before); refused when no row matches.
+     * wins. A row may have a start date (from; the user, 12-12-2026: the five templates start on 2027-01-01, SILVER until then):
+     * a row that starts after the date is not used. Null when no row is in force yet (the template is chosen by hand, as before);
+     * refused when rows are in force and none matches.
      *
      * @param array{company:string, location:string, type:string} $e
      */
-    public static function salaryTemplate(array $e): ?string
+    public static function salaryTemplate(array $e, string $date): ?string
     {
-        $rows = self::setting('salTplMem');
+        $rows = array_values(array_filter(self::setting('salTplMem'), fn ($m) => (string) ($m['from'] ?? '') <= $date));
         if (! $rows) {
             return null;
         }
@@ -200,6 +202,77 @@ final class Membership
                     + ['version' => $old->version + 1, 'updated_at' => $now, 'updated_by' => $user->id]);
             }
         }
+    }
+
+    /** the parts a salary template may combine for its members (the user, 12-12-2026: chosen when the template is made) */
+    public const SALARY_DIMS = ['Company' => ['co', '/perusahaan'], 'Work Location' => ['loc', '/lokasi'], 'Employment Type' => ['typ', '/tipe_karyawan']];
+
+    /**
+     * Salary Template › Members, checked on save (the user, 12-12-2026): every template chooses its combination (mem_dims,
+     * e.g. "Company + Work Location"); a member row of it gives one active code for each part of that combination and none
+     * for the other parts, an optional start date (from), and the same combination may not be twice with the same date.
+     *
+     * @return list<array{tpl:string, co:list<string>, loc:list<string>, typ:list<string>, from?:string}>
+     */
+    public static function checkSalaryMembers(array $rows): array
+    {
+        $db = DB::connection('hris');
+        $tpl = $db->table('master_records')->where('collection', '/template_gaji')->pluck('data', 'record_key')->map(fn ($d) => json_decode((string) $d, true) ?: [])->all();
+        $codes = [];
+        foreach (self::SALARY_DIMS as [, $c]) {
+            $codes[$c] = array_flip($db->table('master_records')->where('collection', $c)->where('status', 'Active')->pluck('record_key')->map('strval')->all());
+        }
+        $out = [];
+        $seen = [];
+        $bad = [];
+        foreach (array_values($rows) as $i => $m) {
+            $n = 'Member row '.($i + 1);
+            $code = (string) ($m['tpl'] ?? '');
+            if (! isset($tpl[$code])) {
+                $bad[] = "$n: salary template “{$code}” does not exist.";
+
+                continue;
+            }
+            $dims = array_filter(array_map('trim', explode('+', (string) ($tpl[$code]['mem_dims'] ?? ''))));
+            if (! $dims) {
+                $bad[] = "$n: set the member combination of salary template $code first.";
+
+                continue;
+            }
+            $r = ['tpl' => $code];
+            foreach (self::SALARY_DIMS as $label => [$k, $c]) {
+                $list = array_values(array_filter(array_map(fn ($x) => trim((string) $x), (array) ($m[$k] ?? [])), 'strlen'));
+                if (in_array($label, $dims, true)) {
+                    if (count($list) !== 1) {
+                        $bad[] = "$n: choose one $label.";
+                    } elseif (! isset($codes[$c][$list[0]])) {
+                        $bad[] = "$n: $label {$list[0]} is not an active code.";
+                    }
+                } elseif ($list) {
+                    $bad[] = "$n: template $code does not combine $label; leave it empty.";
+                }
+                $r[$k] = $list;
+            }
+            $from = (string) ($m['from'] ?? '');
+            if ($from !== '') {
+                $d = DateTimeImmutable::createFromFormat('!Y-m-d', $from);
+                if (! $d || $d->format('Y-m-d') !== $from) {
+                    $bad[] = "$n: Valid From must be a date.";
+                }
+                $r['from'] = $from;
+            }
+            $key = json_encode([$r['co'], $r['loc'], $r['typ'], $from]);
+            if (isset($seen[$key])) {
+                $bad[] = "$n: the same combination and Valid From is already in member row {$seen[$key]}.";
+            }
+            $seen[$key] = $i + 1;
+            $out[] = $r;
+        }
+        if ($bad) {
+            throw new HrisStop(422, 'INVALID', implode(' ', array_slice($bad, 0, 10)).(count($bad) > 10 ? ' … and '.(count($bad) - 10).' more.' : ''));
+        }
+
+        return $out;
     }
 
     private static function setting(string $key): array

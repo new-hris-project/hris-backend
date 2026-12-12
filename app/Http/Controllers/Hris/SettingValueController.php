@@ -61,6 +61,9 @@ class SettingValueController extends HrisController
         if (! is_array($value) || ($list && ! array_is_list($value)) || ($list && array_filter($value, fn ($x) => ! is_array($x))) || strlen(json_encode($value)) > 2_000_000) {
             throw new HrisStop(422, 'INVALID', $list ? 'This setting must be a list of records.' : 'This setting must be a group of values.');
         }
+        if ($key === 'salTplMem') {
+            $value = \App\Services\Hris\Transactions\Membership::checkSalaryMembers($value);
+        }
         if ($key === 'brand') {
             $value = $this->brandValue($value);
         }

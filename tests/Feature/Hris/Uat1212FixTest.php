@@ -39,12 +39,39 @@ class Uat1212FixTest extends HrisTestCase
         $this->assertArrayNotHasKey('r_day', $data('PCN003'));
         $store = app(ModuleStore::class);
         $value = $store->fields($store->query('_setting')->where('record_key', 'salTplMem')->first())['value'];
-        $this->assertSame([['tpl' => 'GEN', 'co' => ['O01', 'O03'], 'loc' => [], 'typ' => []], ['tpl' => 'SHP', 'co' => ['O02'], 'loc' => [], 'typ' => []]], $value);
+        // one member row per company; the templates combine Company
+        $this->assertSame([['tpl' => 'GEN', 'co' => ['O01'], 'loc' => [], 'typ' => []], ['tpl' => 'GEN', 'co' => ['O03'], 'loc' => [], 'typ' => []], ['tpl' => 'SHP', 'co' => ['O02'], 'loc' => [], 'typ' => []]], $value);
+        $this->assertSame('Company', json_decode((string) DB::connection('hris')->table('master_records')->where('collection', '/template_gaji')->where('record_key', 'SHP')->value('data'), true)['mem_dims']);
         $this->assertCount(1, glob($dir.'/uat-1212-fix-*.tsv'));
         $this->assertStringContainsString('hris:uat-1212-fix', (string) DB::connection('hris')->table('audit_logs')->orderByDesc('id')->value('detail'));
 
         // a second run changes nothing: the PCN types are set and the members are kept
         $this->artisan('hris:uat-1212-fix', ['--salary-map' => $map, '--backup' => $dir])->assertSuccessful();
         $this->assertSame($value, $store->fields($store->query('_setting')->where('record_key', 'salTplMem')->first())['value']);
+    }
+
+    public function test_new_templates_start_later_and_the_bpc_rules_of_a_business_group_are_set(): void
+    {
+        $this->master('/template_gaji', 'SILVER', 'SILVER', ['tpl_items' => 'I01,I13,D01,B01']);
+        $this->master('/perusahaan', 'O01', 'Company O01');
+        $this->master('/group_bisnis', 'SGN', 'Group', ['nama' => 'Group']);
+        $items = tempnam(sys_get_temp_dir(), 'itm');
+        file_put_contents($items, "Carbon\tI01,I02,B01\nSILVER\tI01\n");
+        $map = tempnam(sys_get_temp_dir(), 'map');
+        file_put_contents($map, "O01\tCarbon\n");
+        $dir = sys_get_temp_dir().'/uat1212-'.uniqid();
+        $this->artisan('hris:uat-1212-fix', ['--salary-items' => $items, '--salary-map' => $map, '--from' => '2027-01-01', '--bpc-group' => 'SGN', '--bpc-eff' => '2026-01-01', '--backup' => $dir])->assertSuccessful();
+        $tpl = json_decode((string) DB::connection('hris')->table('master_records')->where('collection', '/template_gaji')->where('record_key', 'CARBON')->value('data'), true);
+        // the items of the file and the non-income items of SILVER; SILVER itself is kept
+        $this->assertSame(['I01,I02,B01,D01', 'Company'], [$tpl['tpl_items'], $tpl['mem_dims']]);
+        $this->assertSame(1, DB::connection('hris')->table('master_records')->where('collection', '/template_gaji')->where('record_key', 'SILVER')->count());
+        $store = app(ModuleStore::class);
+        $this->assertSame([['tpl' => 'CARBON', 'co' => ['O01'], 'loc' => [], 'typ' => [], 'from' => '2027-01-01']], $store->fields($store->query('_setting')->where('record_key', 'salTplMem')->first())['value']);
+        $g = json_decode((string) DB::connection('hris')->table('master_records')->where('collection', '/group_bisnis')->where('record_key', 'SGN')->value('data'), true);
+        $this->assertSame(['5', 'Yes', '3', '23', 'Yes', 'Yes'], [$g['bpc_max_persons'], $g['bpc_spouse'], $g['bpc_child_max'], $g['bpc_child_age'], $g['bpc_child_single'], $g['bpc_female_alone']]);
+        $mx = collect($store->fields($store->query('_setting')->where('record_key', 'ltaMx')->first())['value']);
+        $this->assertCount(25, $mx);
+        $this->assertSame(7500000, $mx->first(fn ($r) => $r['from'] === 'SUMATERA' && $r['to'] === 'IRJA')['amt']);
+        $this->assertSame(['SGN'], $mx->pluck('grp')->unique()->values()->all());
     }
 }

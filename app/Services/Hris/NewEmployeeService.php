@@ -389,7 +389,7 @@ class NewEmployeeService
         // the template follows Salary Template › Members by company, work location and employment type (the user, 12-12-2026)
         try {
             $auto = Membership::salaryTemplate(['company' => (string) ($d['profile']['company_code'] ?? ''), 'location' => (string) ($d['profile']['physical_location_code'] ?? ''),
-                'type' => (string) ($d['profile']['employee_type_code'] ?? '')]);
+                'type' => (string) ($d['profile']['employee_type_code'] ?? '')], (string) (($d['profile']['join_date'] ?? '') ?: HrisTime::today()));
         } catch (HrisStop $x) {
             $this->error('salary.template', $x->getMessage());
 

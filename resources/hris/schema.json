@@ -317,6 +317,26 @@
     "bpc_child_age": {
      "type": "num",
      "required": false
+    },
+    "bpc_max_persons": {
+     "type": "num",
+     "required": false
+    },
+    "bpc_child_single": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "No",
+      "Yes"
+     ]
+    },
+    "bpc_female_alone": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "No",
+      "Yes"
+     ]
     }
    },
    "extra": [],
@@ -1579,6 +1599,19 @@
     "tpl_status": {
      "type": "text",
      "required": false
+    },
+    "mem_dims": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Company",
+      "Company + Work Location",
+      "Company + Employment Type",
+      "Company + Work Location + Employment Type",
+      "Work Location",
+      "Work Location + Employment Type",
+      "Employment Type"
+     ]
     }
    },
    "extra": [
