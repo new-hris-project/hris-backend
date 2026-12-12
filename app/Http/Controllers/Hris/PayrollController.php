@@ -498,12 +498,15 @@ class PayrollController extends HrisController
     {
         $v = $request->validate(['period' => ['required', 'date_format:Y-m'], 'employees' => ['required', 'array', 'min:1', 'max:1000'], 'employees.*' => ['string', 'max:30']]);
         $this->allow($request, self::TERMINATED, $this->schema->menus(self::TERMINATED)['edit'], $action === 'process' ? 'Add' : 'Delete');
+        // ungenerate: the result goes, the employee stays processed for the month, so his rights can be added in Other Income
+        // (a processed result locks Other Income; the user, 12-12-2026: ungenerate first) and Process calculates him again
         $me = $this->user($request);
         $p = $v['period'];
 
         return $this->ok($this->fresh(function () use ($v, $me, $p, $action) {
             $errors = [];
             $go = [];
+            $out = [];
             $run = $this->db()->table('payroll_runs')->where('type', 'Salary')->where('period', $p)->first();
             $people = $this->scope->employees($me)->whereIn('employees.employee_no', $v['employees'])->lockForUpdate()->get()->keyBy('employee_no');
             foreach (array_unique($v['employees']) as $no) {
@@ -528,12 +531,30 @@ class PayrollController extends HrisController
                         'company_code' => $e->company_code, 'location_code' => $e->physical_location_code ?? null, 'department_code' => $e->department_code, 'job_level_code' => $e->job_level_code ?? null,
                         'transaction_date' => $p.'-01', 'period' => $p, 'description' => 'Monthly Salary Terminated Employee', 'status' => 'Posted', 'posted_at' => $now, 'posted_by' => $me->id,
                         'data' => json_encode(['periode' => $p]), 'created_at' => $now, 'created_by' => $me->id]);
+                } elseif ($action === 'ungenerate') {
+                    if (! $mark) {
+                        $errors[] = ['employee_no' => $no, 'message' => 'Not processed for '.$p.'.'];
+
+                        continue;
+                    }
+                    $out[] = (int) $e->id;
+
+                    continue;
                 } elseif ($action === 'cancel' && $mark) {
                     $this->db()->table('transactions')->where('id', $mark->id)->update(['status' => 'Canceled', 'updated_at' => $now, 'updated_by' => $me->id]);
                 }
                 $go[$e->company_code][] = $no;
             }
             $n = 0;
+            if ($action === 'ungenerate') {
+                $mine = $run && $out ? $this->payroll->results($run)->whereIn('employee_id', $out)->pluck('employee_id')->all() : [];
+                if ($mine) {
+                    $n = $this->payroll->ungenerate($me, $run, $mine);
+                    $this->log($me, 'Terminated Employee Ungenerate', $run, $n.' employee(s)');
+                }
+
+                return ['employees' => $n, 'errors' => $errors];
+            }
             foreach ($go as $company => $numbers) {
                 [$r, $done] = $this->payroll->generate($me, 'Salary', '', $p, [(string) $company], $numbers);
                 $n += $done;

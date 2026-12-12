@@ -814,9 +814,15 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertFalse($list[0]['processed']);
         $this->api('POST', 'payroll/terminated/process', ['period' => '2026-12', 'employees' => ['E1', 'NOPE']])->assertOk()->assertJsonPath('data.errors.0.employee_no', 'NOPE');
         $this->assertSame('Processed', $result($dec)->status);
-        // his rights of the month (a processed result locks Other Income: the month is ungenerated for the test)
-        DB::connection('hris')->table('payroll_results')->where('run_id', $dec)->where('employee_id', $a)->update(['status' => 'Replaced']);
-        $this->income($a, '2000000', 'I12', '2026-12');
+        // his rights of the month: a processed result locks Other Income, so Ungenerate first (he stays processed), then Process again
+        $oi = $this->api('POST', 'transactions', ['type' => '/ScreenSalaryAdjustment', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
+            'data' => ['periode' => '2026-12', 'kode_komponen_gaji' => 'I12', 'upah' => '2000000']])->assertStatus(201)->json('data.id');
+        $this->api('POST', "transactions/$oi/approve", ['version' => 1])->assertOk();
+        $this->api('POST', "transactions/$oi/post", ['version' => 2])->assertStatus(409);
+        $this->api('POST', 'payroll/terminated/ungenerate', ['period' => '2026-12', 'employees' => ['E1']])->assertOk()->assertJsonPath('data.employees', 1);
+        $this->assertNull($result($dec));
+        $this->assertTrue($this->api('GET', 'payroll/terminated?period=2026-12')->json('data.rows.0.processed'));
+        $this->api('POST', "transactions/$oi/post", ['version' => 2])->assertOk();
         $this->api('POST', 'payroll/terminated/process', ['period' => '2026-12', 'employees' => ['E1']])->assertOk();
         $d = $totals($dec);
         // no salary, no BPJS: only the item; the year again up to the resign month, the payment is income of November
