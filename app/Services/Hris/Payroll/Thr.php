@@ -350,13 +350,15 @@ final class Thr
         // paid in a month after the resign month (the user, 12-12-2026): by the THR Name either as a Mantan Pegawai (PMK 168/2023 Pasal 16(6):
         // Pasal 17 x the bruto of the tax period, BP 21, the 1721-A1 does not change; the default) or by taxing the year again (Re-final, the
         // 1721-A1 is corrected; only in the year of the resignation, a closed year is always Mantan Pegawai)
-        $resign = substr((string) ($e['resign'] ?? ''), 0, 7);
+        // the tax period of a leaver ends in the resign month, or later when his PPh 21 Template ends later (PayrollData::taxEnd)
+        $resign = $this->data->taxEnd($e);
         if ($resign !== '' && $resign < $period && ($this->leaverTax !== 'Re-final' || substr($resign, 0, 4) !== substr($period, 0, 4))) {
             $m = $this->data->formerTax($employeeId, $period, $total);
 
             return ['pph' => $m['tax'], 'mantan' => $m] + $out;
         }
-        $again = $this->leaverFinal($e, $employeeId, $period, $total, $pph);
+        // a THR in the last month of an extended tax period gives the final tax of the year in that month
+        $again = $resign === $period && $resign > substr((string) $e['resign'], 0, 7) ? $this->extendedFinal($e, $employeeId, $period, $total, $pph) : $this->leaverFinal($e, $employeeId, $period, $total, $pph);
         if ($again !== null) {
             $out['thrTer'] = $pph;
             $out['refinal'] = $again;
@@ -374,7 +376,7 @@ final class Thr
      */
     private function leaverFinal(array $e, int $id, string $period, BigRational $total, BigRational $thrTax): ?array
     {
-        $resign = substr((string) ($e['resign'] ?? ''), 0, 7);
+        $resign = $this->data->taxEnd($e);
         $year = substr($period, 0, 4);
         if ($resign === '' || $resign >= $period || substr($resign, 0, 4) !== $year || ($this->data->termination($id, $year)['death'] ?? false)) {
             return null;
@@ -413,6 +415,41 @@ final class Thr
         return ['from' => sprintf('%s-%02d', $year, $first), 'to' => $resign, 'bruto' => $f['bruto'], 'bj' => $f['bj'], 'iur' => $f['iur'], 'neto' => $f['neto'], 'pt' => $f['pt'],
             'pkp' => $f['pkp'], 'tax' => $f['tax'], 'layers' => $f['layers'], 'taxDue' => $f['taxDue'], 'withheld' => $withheld, 'thrTer' => $thrTax,
             'back' => Q::sub($last, $thrTax), 'last' => $last, 'refund' => Q::cmp($last, 0) < 0];
+    }
+
+    /**
+     * The THR in the month the extended tax period ends (the PPh 21 Template ends after the resign month; the user, 12-12-2026, as the
+     * old HRIS): the year is final here. The months from the first one to this one count (the months after leaving with no income too,
+     * as the old HRIS keeps him in its tax period); what was paid is the tax withheld in the year, the THR adds its own TER first.
+     */
+    private function extendedFinal(array $e, int $id, string $period, BigRational $total, BigRational $thrTax): ?array
+    {
+        $year = substr($period, 0, 4);
+        if ($this->data->termination($id, $year)['death'] ?? false) {
+            return null;
+        }
+        $first = str_starts_with((string) $e['join'], $year) ? (int) substr((string) $e['join'], 5, 2) : 1;
+        $first = max($first, $this->data->companyMonth($id, $period) ?? 1);
+        $last = (int) substr($period, 5, 2);
+        $months = [];
+        $withheld = Q::n(0);
+        for ($k = $first; $k <= $last; $k++) {
+            $p = sprintf('%s-%02d', $year, $k);
+            $c = $this->data->posted($id, $p) ?? ['bruto' => 0, 'tkE' => 0, 'pph' => 0];
+            if (isset($c['gu'])) {
+                return null;
+            }
+            $thr = $k < $last ? $this->data->thr($id, $p, true, false) : ['amount' => 0, 'tax' => 0];
+            $months[] = ['bruto' => Q::add($c['bruto'], $thr['amount']), 'iur' => Q::n($c['tkE'] ?? 0), 'ter' => Q::n(0)];
+            $withheld = Q::add($withheld, $c['pph'] ?? 0, $thr['tax']);
+        }
+        $months[count($months) - 1]['bruto'] = Q::add($months[count($months) - 1]['bruto'], $total);
+        $f = $this->data->tax->yearly($months, $last - $first + 1, $this->data->taxStatus($id, $period), 'Resign');
+        $tax = Q::round(Q::sub($f['taxDue'], $withheld));
+
+        return ['from' => sprintf('%s-%02d', $year, $first), 'to' => $period, 'bruto' => $f['bruto'], 'bj' => $f['bj'], 'iur' => $f['iur'], 'neto' => $f['neto'], 'pt' => $f['pt'],
+            'pkp' => $f['pkp'], 'tax' => $f['tax'], 'layers' => $f['layers'], 'taxDue' => $f['taxDue'], 'withheld' => $withheld, 'thrTer' => $thrTax,
+            'back' => Q::sub($tax, $thrTax), 'last' => $tax, 'refund' => Q::cmp($tax, 0) < 0, 'extended' => true];
     }
 
     private function base(array $e, string $period, string $basis, string $code = ''): BigRational

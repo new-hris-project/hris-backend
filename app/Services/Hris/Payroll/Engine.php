@@ -62,7 +62,7 @@ class Engine
             try {
                 $e = $this->data->employee($employeeId, $p);
                 $c = $this->incomeMonth($e, $p);
-                $resigned = substr((string) ($e['resign'] ?: ($leaving['date'] ?? '')), 0, 7) === $p;
+                $resigned = ($e['resign'] ? $this->data->taxEnd($e) : substr((string) ($leaving['date'] ?? ''), 0, 7)) === $p;
                 $row = ['bruto' => $c['bruto'], 'allow' => IncomeMaster::allowance($c), 'iur' => $c['tkE'], 'pph' => $c['pph'], 'rate' => $c['rate'], 'final' => false];
                 if ($k === 12 || $resigned) {
                     $row = array_merge($row, $this->incomeFinal($e, $p, $c, $resigned ? (($leaving['death'] ?? false) ? 'Death' : 'Resign') : 'December'));
@@ -708,11 +708,12 @@ class Engine
         $year = substr($p, 0, 4);
         $m = (int) substr($p, 5, 2);
         $leaving = $this->data->termination($e['id'], $year);
-        $resignMonth = substr((string) ($e['resign'] ?? ''), 0, 7);
+        // the tax period ends in the resign month, or later when the PPh 21 Template of the employee ends later (taxEnd)
+        $resignMonth = $this->data->taxEnd($e);
         if ($resignMonth !== '' && $resignMonth < $p && $this->data->terminatedPay($e['id'], $p)) {
             return $this->afterLeaving($e, $p, $x, $resignMonth, (bool) ($leaving['death'] ?? false));
         }
-        $resigned = substr((string) ($e['resign'] ?: ($leaving['date'] ?? '')), 0, 7) === $p;
+        $resigned = ($e['resign'] ? $resignMonth : substr((string) ($leaving['date'] ?? ''), 0, 7)) === $p;
         // a move to another company in the group ends the tax period at the old one, which gives the final tax (as the old HRIS; the user, 08-12-2026)
         $moving = $m !== 12 && ! $resigned && $this->data->leavesCompany($e['id'], $p);
         if ($m !== 12 && ! $resigned && ! $moving) {

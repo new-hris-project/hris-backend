@@ -775,6 +775,36 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertTrue(Q::cmp($f['taxDue'], $n['final']['taxDue']) > 0);
     }
     /**
+     * A PPh 21 Template that ends after the resign month (the PPh 21 end date of the old HRIS, extended for a THR; the user, 12-12-2026):
+     * the resign month stays a TER month and the THR in the month the template ends gives the final tax of the year.
+     */
+    public function test_a_pph_template_ending_later_moves_the_final_tax_to_the_thr_month(): void
+    {
+        $a = $this->employee('E1', '30000000', ['join_date' => '2026-10-01']);
+        $setup = ['kode' => 'THRN', 'nama' => 'THR Natal', 'agama' => '', 'cutoff' => '2026-12-20', 'min_mos' => '1', 'prorata' => 'Days worked / 365', 'basis' => 'Basic salary', 'kali' => '1',
+            'kode_komponen_gaji' => 'T01', 'add_code' => '', 'resign_rule' => 'Paid if within 30 days before the holiday', 'excl_type' => '', 'tka_rule' => 'Not paid'];
+        DB::connection('hris')->table('module_records')->insert(app(ModuleStore::class)->columns('/thr_setup', 'THRN', $setup) + ['collection' => '/thr_setup', 'record_key' => 'THRN', 'status' => 'Active', 'created_at' => HrisTime::now()]);
+        DB::connection('hris')->table('employee_assignments')->insert(['employee_id' => $a, 'type' => 'PPH_TEMPLATE', 'code' => 'UMUM', 'is_active' => true, 'effective_from' => '2026-10-01', 'effective_to' => '2026-12-31', 'created_at' => HrisTime::now()]);
+        $totals = fn (int $run) => app(PayrollService::class)->totals(DB::connection('hris')->table('payroll_results')->where('run_id', $run)->where('employee_id', $a)->where('status', '<>', 'Replaced')->first());
+        $oct = $this->generate('2026-10')->assertOk()->json('data.id');
+        $this->act($oct, 'post')->assertOk();
+        DB::connection('hris')->table('employees')->where('id', $a)->update(['employment_status' => 'Inactive', 'resign_date' => '2026-11-30']);
+        $nov = $this->generate('2026-11')->assertOk()->json('data.id');
+        $this->act($nov, 'post')->assertOk();
+        $n = $totals($nov);
+        $this->assertArrayNotHasKey('final', $n);
+
+        $thr = $this->generate('2026-12', ['type' => 'THR', 'code' => 'THRN', 'cutoff' => '2026-12-20'])->assertOk()->json('data.id');
+        $t = $totals($thr);
+        $this->assertArrayNotHasKey('mantan', $t);
+        $f = $t['refinal'];
+        $this->assertSame(['2026-10', '2026-12', true], [$f['from'], $f['to'], $f['extended']]);
+        $this->assertSame((string) Q::add($totals($oct)['pph'], $n['pph']), (string) Q::n($f['withheld']));
+        $this->assertSame((string) Q::add($totals($oct)['bruto'], $n['bruto'], $t['total']), (string) Q::n($f['bruto']));
+        $this->assertSame((string) Q::sub($f['taxDue'], $f['withheld']), (string) Q::n($t['pph']));
+    }
+
+    /**
      * Pay after the resign month (the user, 12-12-2026): THR by default as a Mantan Pegawai (Pasal 17 x bruto, BP 21, not in the
      * 1721-A1); other rights only through Monthly Salary Terminated Employee (the year again) or Mantan Pegawai; Other Income refuses
      * an employee who left unless he was processed for that month.

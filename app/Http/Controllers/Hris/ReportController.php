@@ -236,7 +236,7 @@ class ReportController extends HrisController
 
         // paid after the resign month: as a Mantan Pegawai (BP 21, not in the 1721-A1) or taxed again in the year (in the A1; the user, 12-12-2026)
         return $this->numbers(['upah' => $t['total'], 'pph' => $t['pph'], 'parts' => $t['parts']] + $this->row($run, $r, $names, $saved))
-            + ['mantan' => isset($t['mantan']), 'refinal' => isset($t['refinal'])];
+            + ['mantan' => isset($t['mantan']), 'refinal' => $t['refinal']['to'] ?? false];
     }
 
     /** Amounts as numbers for the screens. Codes and IDs stay text. */

@@ -792,6 +792,27 @@ class PayrollData
     }
 
     /** Monthly Salary Terminated Employee put this employee, who left before month $p, in the payroll of $p (the user, 12-12-2026). */
+    /**
+     * The last month of the tax period of someone who left: the resign month, or the month of the end date of his Employee PPh 21
+     * Template when that is later (the PPh 21 end date of the old HRIS, extended for a THR paid later; the user, 12-12-2026: the year is
+     * then final in that month, the resign month is a TER month). '' for someone who has not left.
+     */
+    public function taxEnd(array $e): string
+    {
+        $resign = substr((string) ($e['resign'] ?? ''), 0, 10);
+        if ($resign === '') {
+            return '';
+        }
+        $end = '';
+        foreach ($this->rows['PPH_TEMPLATE'][$e['id']] ?? [] as $r) {
+            if ($r['to'] && $r['to'] > $end) {
+                $end = (string) $r['to'];
+            }
+        }
+
+        return substr($end > $resign && substr($end, 0, 4) === substr($resign, 0, 4) ? $end : $resign, 0, 7);
+    }
+
     public function terminatedPay(int $id, string $p): bool
     {
         return in_array($p, array_column($this->rows['terminated'][$id] ?? [], 'period'), true);
