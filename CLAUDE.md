@@ -99,7 +99,7 @@ Daftar lengkap (database, tabel, constraint, kolom, tujuan lama): `database/full
 - `HRIS_DB_HOST`, `HRIS_DB_PORT`, `HRIS_DB_DATABASE`, `HRIS_DB_USERNAME`, `HRIS_DB_PASSWORD`: `hris_api`, akun aplikasi
 - `HRIS_OWNER_USERNAME`, `HRIS_OWNER_PASSWORD`: akun pemilik, hanya untuk `hris:migrate`
 - `HRIS_USERS_DB_*`: pindah dari `hr_master_2026` ke `hr_access_api` (langkah 4)
-- `DB_ESS_MASTER_DATABASE`, `DB_ESS_TRN_DATABASE`, `HRIS_ESS_CONNECTION`, `HRIS_ESS_MASTER_CONNECTION`: hilang setelah HRIS memakai API ESS
+- `DB_ESS_MASTER_DATABASE`, `DB_ESS_TRN_DATABASE`, `HRIS_ESS_CONNECTION`, `HRIS_ESS_MASTER_CONNECTION`: hilang setelah HRIS memakai API ESS (12-12-2026: penarik `hris:ess-pull` sudah lewat API ESS; `HRIS_ESS_CONNECTION`, `HRIS_ESS_PREFIX`, `HRIS_ESS_MASTER_CONNECTION` tidak dipakai lagi)
 - `DB_HR_MASTER_DATABASE`, `DB_HR_TRANSAKSI_DATABASE`, `DB_PAYROLL_DATABASE`, `HRIS_LEGACY*`: hilang bersama LegacySync
 - `APP_KEY`, `HRIS_DATA_KEY`, `HRIS_SALARY_KEY`, `HRIS_HASH_KEY`, `HRIS_AUDIT_KEY`: **harus sama dengan 3300** sebelum data dipindah (langkah 3), supaya data terenkripsi tetap terbaca. Di 3388 sekarang masih kunci baru (database masih kosong).
 
@@ -322,6 +322,7 @@ Hitungan awal SQL mentah (11-12-2026, perkiraan dengan grep):
 - Akun dan token login (`users`, `personal_access_token*`) sekarang ada di `hr_access_api`.
 - Notifikasi (`notification*`, `approval_email_token`) sekarang ada di `ess_transaction_api`.
 - 12-12-2026 (tim Evan): modul tim Evan (BT, Medical, Time ESS, IDP/PDR/TD, Mass Leave) membaca HRIS lewat `app/Models/Compat/*` (view hanya-baca di koneksi `hris` dengan nama tabel/kolom lama) dan `LegacyMasterLists`; tidak ada lagi query ke DB lama. Gaji pokok Medical memakai `SalaryService`. Detail: `hris-web-frontend/docs/QA-FULL-API-MODUL-HRIS-11-12-2026.md`.
+- 12-12-2026 (tim Evan): penarik ESS (`Bridge/Ess{Leave,Permit,Attendance,Medical}Pull`) membaca api-ess `hris/pull_final` / `hris/pull_gone` lewat `EssPullSource`, bukan DB ESS. Hasil yang ditulis ke HRIS (transaksi, `ess_links`, `/medical_claim_payroll`) tidak berubah.
 - _Ditambah setiap ada perubahan yang menyentuh modul tim Evan._
 
 ---

@@ -12,37 +12,37 @@ use Illuminate\Support\Facades\DB;
  * - a permit with hours (start and end time) => "Paid Permit" for the 1st or 2nd half of the day, or the full day when it spans both;
  * - anything else => "Paid Permit".
  * Days of the same kind and part of the day that follow each other become one transaction. A permit canceled or rejected in ESS
- * after it was taken is reversed, as for leave. Nothing is written to ESS.
+ * after it was taken is reversed, as for leave. Nothing is written to ESS; ESS is read through its API (full-api, 12-12-2026).
  */
 class EssPermitPull extends EssLeavePull
 {
     public const SOURCE = 'trn_izin';
 
+    protected const KIND = 'permit';
+
     protected const LABEL = 'ESS permit #';
 
     private const LATE = 'Late Present';
 
-    protected function finalNotTaken(int $limit)
+    /** the Activity master of ESS of the permits of the last finalNotTaken() */
+    private array $activities = [];
+
+    protected function finalNotTaken(int $limit): array
     {
         $done = DB::connection('hris')->table('ess_links')->where('source', static::SOURCE)->where('state', '!=', 'error')->distinct()->pluck('source_id')->all();
-        $detail = $this->table('trn_izin_detail');
+        $answer = $this->source->final(static::KIND, (string) config('hris_ess.from'), $done, $limit);
+        $this->activities = $answer['activities'] ?? [];
 
-        return $this->ess()->table($this->table('trn_izin').' as c')
-            ->whereNotNull('c.approved_at')->whereNull('c.rejected_at')->whereNull('c.canceled_at')
-            ->whereExists(fn ($d) => $d->from($detail.' as d')->whereColumn('d.id_header', 'c.id')->where('d.date', '>=', config('hris_ess.from')))
-            ->when($done, fn ($q) => $q->whereNotIn('c.id', $done))
-            ->orderBy('c.id')->limit($limit)->get(['c.id', 'c.nik', 'c.reason']);
+        return array_map(fn (array $r) => (object) $r, $answer['rows'] ?? []);
     }
 
-    protected function runs(int $id): array
+    protected function runs(object $head): array
     {
-        $days = $this->ess()->table($this->table('trn_izin_detail'))->where('id_header', $id)->orderBy('date')->get(['date', 'kode_activity', 'start_time', 'end_time']);
-        $acts = DB::connection(config('hris_ess.master_connection'))->table(config('hris_ess.prefix').'mst_activity')
-            ->whereIn('kode', $days->pluck('kode_activity')->unique()->all())->get()->keyBy('kode');
         $runs = [];
-        foreach ($days as $d) {
+        foreach ($head->days as $d) {
+            $d = (object) $d;
             $date = substr((string) $d->date, 0, 10);
-            $a = $acts[$d->kode_activity] ?? null;
+            $a = isset($this->activities[$d->kode_activity]) ? (object) $this->activities[$d->kode_activity] : null;
             $kind = match (true) {
                 $a !== null && ((int) ($a->is_cuti_tidak_dibayar ?? 0) === 1 || stripos((string) $a->nama, 'mangkir') !== false) => self::UNPAID,
                 $a !== null && (int) ($a->is_late ?? 0) === 1 => self::LATE,

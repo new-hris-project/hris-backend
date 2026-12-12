@@ -24,11 +24,14 @@ use Throwable;
  *   days of the balance or borrowed are "Annual Leave", days without the balance (special leave) are "Paid Permit". ESS already checked the balance and the notice, so HRIS takes it as it is.
  * - Each is saved, approved and posted with the rights of the HRIS user of HRIS_ESS_USER, once (ess_links).
  * - A request canceled in ESS after it was taken is unposted, unapproved and canceled in HRIS.
- * Nothing is written to ESS.
+ * Nothing is written to ESS. full-api (12-12-2026): ESS is read through its API (EssPullSource), not its database.
  */
 class EssLeavePull
 {
     public const SOURCE = 'trn_cuti';
+
+    /** the kind of hris/pull_final of ESS */
+    protected const KIND = 'leave';
 
     protected const LABEL = 'ESS leave #';
 
@@ -38,7 +41,7 @@ class EssLeavePull
 
     protected const PAID = 'Paid Permit';
 
-    public function __construct(protected SessionService $sessions, protected LeaveService $leave)
+    public function __construct(protected SessionService $sessions, protected LeaveService $leave, protected EssPullSource $source)
     {
     }
 
@@ -63,47 +66,28 @@ class EssLeavePull
         return $out;
     }
 
-    protected function ess()
-    {
-        return DB::connection(config('hris_ess.connection'));
-    }
-
-    protected function table(string $name): string
-    {
-        return config('hris_ess.prefix').$name;
-    }
-
-    protected function finalNotTaken(int $limit)
+    /** the final requests not taken yet, each with its days (ESS: hris/pull_final) */
+    protected function finalNotTaken(int $limit): array
     {
         $done = DB::connection('hris')->table('ess_links')->where('source', static::SOURCE)->where('state', '!=', 'error')->distinct()->pluck('source_id')->all();
-        $detail = $this->table('trn_cuti_detail');
 
-        return $this->ess()->table($this->table('trn_cuti').' as c')
-            ->whereNotNull('c.approved_at')->whereNull('c.rejected_at')->whereNull('c.canceled_at')
-            ->where(fn ($q) => $q->whereNotNull('c.approved_final_at')
-                ->orWhereNotExists(fn ($d) => $d->from($detail.' as d')->whereColumn('d.id_header', 'c.id')->where('d.tipe', 'potong_gaji')))
-            ->whereExists(fn ($d) => $d->from($detail.' as d')->whereColumn('d.id_header', 'c.id')->where('d.date', '>=', config('hris_ess.from')))
-            ->when($done, fn ($q) => $q->whereNotIn('c.id', $done))
-            ->orderBy('c.id')->limit($limit)->get(['c.id', 'c.nik', 'c.reason']);
+        return array_map(fn (array $r) => (object) $r, $this->source->final(static::KIND, (string) config('hris_ess.from'), $done, $limit)['rows'] ?? []);
     }
 
-    protected function canceledTaken(int $limit)
+    /** the requests taken and posted that were canceled or rejected in ESS since (ESS: hris/pull_gone) */
+    protected function canceledTaken(int $limit): array
     {
         $taken = DB::connection('hris')->table('ess_links')->where('source', static::SOURCE)->where('state', 'posted')->distinct()->pluck('source_id')->all();
-        if (! $taken) {
-            return [];
-        }
 
-        return $this->ess()->table($this->table(static::SOURCE))->whereIn('id', $taken)
-            ->where(fn ($q) => $q->whereNotNull('canceled_at')->orWhereNotNull('rejected_at'))->limit($limit)->pluck('id')->all();
+        return array_column($this->source->gone(static::KIND, $taken, $limit), 'id');
     }
 
     /** the days in runs: the same kind, and no working day between two days that is not in the request */
-    protected function runs(int $id): array
+    protected function runs(object $head): array
     {
-        $days = $this->ess()->table($this->table('trn_cuti_detail'))->where('id_header', $id)->orderBy('date')->get(['date', 'tipe']);
         $runs = [];
-        foreach ($days as $d) {
+        foreach ($head->days as $d) {
+            $d = (object) $d;
             $date = substr((string) $d->date, 0, 10);
             // ESS: plafon = the balance, pinjam = borrowed from the balance, potong_gaji = unpaid, empty = leave without the balance (special leave)
             $kind = match ($d->tipe) { 'potong_gaji' => self::UNPAID, 'plafon', 'pinjam' => LeaveService::ANNUAL, default => self::PAID };
@@ -140,7 +124,7 @@ class EssLeavePull
 
     protected function parts(object $head, object $user, int &$part): void
     {
-        foreach ($this->runs((int) $head->id) as $run) {
+        foreach ($this->runs($head) as $run) {
             $part++;
             $hash = md5('ess|'.static::SOURCE.'|'.$head->id.'|'.$part);
             $body = ['type' => self::TYPE, 'employee_no' => (string) $head->nik,

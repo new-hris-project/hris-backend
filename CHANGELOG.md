@@ -43,6 +43,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 ### Changed
 
 - **reports:** Q::text without the deprecated stripTrailingZeros (a deprecation on every call); Salary Slip of a month 16.6 s -> 3.5 s, same text
+- **hris:** read ESS pulls through the ESS API
 
 ### Fixed
 

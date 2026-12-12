@@ -38,7 +38,8 @@ class EssMedicalPullTest extends HrisTestCase
                 $t->dateTime($c)->nullable();
             }
         });
-        config(['hris_ess.enabled' => true, 'hris_ess.connection' => 'hris', 'hris_ess.prefix' => '', 'hris_ess.user' => 'ess', 'hris_ess.from' => '2026-11-01']);
+        config(['hris_ess.enabled' => true, 'hris_ess.user' => 'ess', 'hris_ess.from' => '2026-11-01']);
+        $this->app->instance(\App\Services\Hris\Bridge\EssPullSource::class, new TableEssPullSource);
     }
 
     protected function tearDown(): void
