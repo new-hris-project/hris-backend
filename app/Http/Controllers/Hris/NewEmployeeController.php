@@ -53,12 +53,19 @@ class NewEmployeeController extends HrisController
             'with_data' => ['nullable', 'boolean'],
             'page' => ['nullable', 'integer', 'between:1,100000'],
             'limit' => ['nullable', 'integer', 'between:1,250'],
+            // the period filter of the list: the join date (the user, 13-12-2026: a November hire showed in a December period)
+            'date_from' => ['nullable', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'date_format:Y-m-d'],
         ]);
         $this->may($request);
         $limit = (int) ($v['limit'] ?? 50);
         // the number of records of each status, for the status filter (the user, 03-12-2026)
-        $counts = isset($v['counts']) ? $this->query($request)->groupBy('transactions.status')->pluck(DB::raw('count(*) as n'), 'transactions.status') : null;
+        $counts = isset($v['counts']) ? $this->query($request)->when($v['date_from'] ?? null, fn ($q, $x) => $q->where('transactions.transaction_date', '>=', $x))
+            ->when($v['date_to'] ?? null, fn ($q, $x) => $q->where('transactions.transaction_date', '<=', $x))->groupBy('transactions.status')->pluck(DB::raw('count(*) as n'), 'transactions.status') : null;
         $q = $this->query($request)->when($v['status'] ?? null, fn ($q, $x) => $q->whereIn('transactions.status', explode(',', $x)));
+        $period = fn ($q) => $q->when($v['date_from'] ?? null, fn ($q, $x) => $q->where('transactions.transaction_date', '>=', $x))
+            ->when($v['date_to'] ?? null, fn ($q, $x) => $q->where('transactions.transaction_date', '<=', $x));
+        $period($q);
         if (($v['search'] ?? '') !== '') {
             $like = '%'.addcslashes($v['search'], '%_\\').'%';
             $q->where(fn ($w) => $w->where('transactions.subject_name', 'like', $like)->orWhere('transactions.number', 'like', $like));

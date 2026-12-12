@@ -352,6 +352,9 @@ class NewEmployeeTest extends HrisTestCase
         $this->account('hr1', $g);
         $this->signIn('hr1')->assertOk();
         $this->api('GET', 'new-employees')->assertOk()->assertJsonPath('data.total', 1)->assertJsonPath('data.rows.0.id', $id);
+        // the period filter reads the join date (2026-11-03)
+        $this->api('GET', 'new-employees?date_from=2026-12-01&date_to=2026-12-31&counts=1')->assertOk()->assertJsonPath('data.total', 0)->assertJsonPath('data.counts', []);
+        $this->api('GET', 'new-employees?date_from=2026-11-01&date_to=2026-11-30')->assertOk()->assertJsonPath('data.total', 1);
         $this->api('GET', "new-employees/$other")->assertStatus(404);
         $this->act($other, 'cancel', 'x')->assertStatus(404);
         $this->act($id, 'approve')->assertStatus(403);
