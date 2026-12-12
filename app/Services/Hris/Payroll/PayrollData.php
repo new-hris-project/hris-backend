@@ -308,6 +308,23 @@ class PayrollData
         return $posted !== '' ? $posted : (string) ($this->employee($id, $p)['company'] ?? '');
     }
     /** The employee with the job and the basic salary at the end of the month. */
+    /** Salary data for the month: a basic salary above 0, or a posted Salary Decision effective up to its last day (the user, 12-12-2026). */
+    public function hasSalary(int $id, string $p): bool
+    {
+        $basic = $this->employee($id, $p)['basic'] ?? null;
+        if ($basic !== null && Q::n($basic)->isGreaterThan(0)) {
+            return true;
+        }
+        $end = Rules::last($p);
+        foreach ($this->rows['salary'][$id] ?? [] as $s) {
+            if ($s['from'] <= $end) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function employee(int $id, string $p): array
     {
         $e = $this->employees[$id] ?? throw new RuntimeException('This employee was not loaded.');

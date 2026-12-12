@@ -113,6 +113,17 @@ class PayrollTest extends HrisTestCase
         $this->assertSame('2026-11-20', substr((string) DB::connection('hris')->table('payroll_runs')->where('type', 'Salary')->value('cutoff_date'), 0, 10));
     }
 
+    public function test_an_employee_without_salary_data_is_not_processed(): void
+    {
+        // no basic salary and no posted Salary Decision: not processed, shown in the errors (the user, 12-12-2026)
+        $this->employee('E1');
+        $none = $this->employee('E2', '0');
+        $errors = collect($this->generate()->assertOk()->json('data.errors'))->keyBy('employee_no');
+        $this->assertSame(PayrollService::NO_SALARY, $errors['E2']['message'] ?? null);
+        $this->assertFalse(DB::connection('hris')->table('payroll_results')->where('employee_id', $none)->exists());
+        $this->assertTrue(DB::connection('hris')->table('payroll_results')->where('employee_id', '<>', $none)->exists());
+    }
+
     public function test_the_rule_check_shows_each_calculated_employee_of_the_month(): void
     {
         $this->employee('E1');

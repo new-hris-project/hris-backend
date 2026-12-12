@@ -20,6 +20,8 @@ class PayrollService
 {
     public const OPEN = ['Processed', 'Posted'];
 
+    public const NO_SALARY = 'No salary data: no basic salary and no posted Salary Decision up to this month. The payroll is not processed; post a Salary Decision first.';
+
     /** @var array<int, array{employee_no:string, message:string}> employees whose calculation failed in the last generate */
     public array $errors = [];
 
@@ -73,6 +75,13 @@ class PayrollService
             // an employee who moved to another company still has the old result: it is replaced too
             $mine = in_array($e['company'], $companies, true) || ($old && in_array($old->company_code, $companies, true));
             if (! $mine || ($old && $old->status === 'Posted')) {
+                continue;
+            }
+            // no salary data (no basic salary and no posted Salary Decision up to the month): not processed (the user, 12-12-2026)
+            if ($type !== 'THR' && in_array($e['company'], $companies, true) && $this->data->rules->eligible($e, $period) && ! $this->data->hasSalary($id, $period)) {
+                $this->errors[] = ['employee_no' => $e['no'], 'message' => self::NO_SALARY];
+                $this->replace($old, $user);
+
                 continue;
             }
             // an employee whose calculation fails is reported and the others go on (Message Error of the screen, 03-12-2026)
@@ -130,7 +139,7 @@ class PayrollService
         foreach ($rows as $old) {
             $e = $this->data->employee($old->employee_id, $run->period);
             $totals = $run->type === 'THR' ? $thr->calculate($old->employee_id, $run->period, $setup)
-                : ($this->data->rules->eligible($e, $run->period) ? $engine->calculate($old->employee_id, $run->period) : null);
+                : ($this->data->rules->eligible($e, $run->period) && $this->data->hasSalary($old->employee_id, $run->period) ? $engine->calculate($old->employee_id, $run->period) : null);
             if ($totals === null) {
                 $gone[] = $e['no'];
 
