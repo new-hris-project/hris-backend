@@ -73,7 +73,8 @@ class LegacyFullMerge
             $this->owned($db, 'employee_bpjs_health_family', ['employee_id']);
             $this->profiles($db);
             $say('THR and bonus of every year ...');
-            $this->allowances($db);
+            // not the THR/bonus runs of the old HRIS: the same THR/bonus is already in its salary slips, and taken twice it doubled item 07
+            // of the final PPh 21 (the user, 12-12-2026)
             $say('inactive bank accounts (history) ...');
             $this->oldAccounts($db);
             $say('end dates of the history rows ...');

@@ -258,7 +258,8 @@ class FinalTaxService
     {
         $out = [];
         foreach ($this->paid([$employee])[$employee] ?? [] as $r) {
-            if ($r->status !== 'Posted' || substr($r->period, 0, 4) !== substr($resign, 0, 4) || $r->period > $to) {
+            // a THR / Bonus of the old HRIS (migrated) is already in the salary slip of its month there (the user's colleague, 12-12-2026)
+            if ($r->status !== 'Posted' || substr($r->period, 0, 4) !== substr($resign, 0, 4) || $r->period > $to || ($r->type === 'THR' && $r->is_historical)) {
                 continue;
             }
             $m = $out[$r->period] ?? ['p' => $r->period, 'b' => Q::n(0), 'X' => Q::n(0), 'C' => Q::n(0), 'iur' => Q::n(0), 'iurC' => Q::n(0), 'w' => Q::n(0), 'thr' => Q::n(0), 'gu' => false, 'ptkp' => null];

@@ -380,14 +380,15 @@ final class Thr
             if (isset($c['gu'])) {
                 return null;
             }
-            $thr = $this->data->thr($id, $p, true);
+            // a THR of the old HRIS (migrated) is already in the salary slip of its month
+            $thr = $this->data->thr($id, $p, true, false);
             $months[] = ['bruto' => Q::add($c['bruto'], $thr['amount']), 'iur' => Q::n($c['tkE'] ?? 0), 'ter' => Q::n(0)];
             $withheld = Q::add($withheld, $c['pph'] ?? 0, $thr['tax']);
         }
         // THRs paid after leaving and before this one, and this THR, are income of the last month (they add no month for the job cost)
         $after = Q::n($total);
         for ($k = $last + 1; $k < (int) substr($period, 5, 2); $k++) {
-            $thr = $this->data->thr($id, sprintf('%s-%02d', $year, $k), true);
+            $thr = $this->data->thr($id, sprintf('%s-%02d', $year, $k), true, false);
             $after = Q::add($after, $thr['amount']);
             $withheld = Q::add($withheld, $thr['tax']);
         }

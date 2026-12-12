@@ -434,7 +434,9 @@ class LegacyFullImport
         $this->assignments($b, $mine, $place);
         $b['payruns'] = $this->payroll($in, $place, $job);
         if ($this->full()) {
-            $b['thr'] = $this->allowances($mine, $place, $job);
+            // not the THR/bonus of trn_tunjangan: the same THR/bonus is already in the salary slips (trn_gaji_final); taken twice it doubled
+            // item 07 of the final PPh 21 (the user, 12-12-2026)
+            $b['thr'] = [];
             // PTKP Changes of the old HRIS (PTKP diary): every request with its status (the user, 12-12-2026: 100% of the backup)
             foreach ($this->old()->table($this->src('payroll_2026').'.trn_ptkp_diary')->orderBy('id')->get() as $r) {
                 $was = json_decode((string) $r->before, true) ?: [];

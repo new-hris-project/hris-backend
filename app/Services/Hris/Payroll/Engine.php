@@ -89,7 +89,8 @@ class Engine
             $q = sprintf('%s-%02d', $year, $k);
             $r = $this->data->posted($e['id'], $q) ?? $this->incomeMonth($e, $q) ?? $this->data->lastPosted($e['id'], $q) ?? $this->monthly($e, $q);
             $gu = $r['gu'] ?? null;
-            $thr = $this->data->thr($e['id'], $q, false);
+            // a THR / Bonus of the old HRIS (migrated) is already in the salary slip of its month there: counted once (the user's colleague, 12-12-2026)
+            $thr = $this->data->thr($e['id'], $q, false, false);
             $rows[] = ['b' => Q::add(Q::sub($r['bruto'], $gu['X'] ?? 0), $thr['amount']), 'X' => Q::n($gu['X'] ?? 0), 'C' => Q::add($gu ? $gu['N'] : $r['bruto'], $gu ? 0 : $thr['amount']),
                 'iur' => Q::n($r['tkE']), 'own' => $gu ? Q::n(0) : Q::n($r['tkE']), 'w' => Q::add($r['pph'], $thr['tax']), 'irr' => $gu ? Q::n(0) : Q::n($thr['amount'])];
         }
@@ -724,7 +725,7 @@ class Engine
         $spt = $this->data->lastSpt($e['id']);
         $f = $this->data->tax->yearly($months, $this->data->taxMonths($e, (int) $year, $first, $m, array_column($months, 'bruto')), $x['ptkp'], $reason, $spt['net'], $spt['tax']);
         // the THR of this month already paid its own tax: it is taken off the last tax like the tax of the other months (as Blue; the user, 04-12-2026)
-        $thrTax = $this->data->thr($e['id'], $p, false)['tax'];
+        $thrTax = $this->data->thr($e['id'], $p, false, false)['tax'];
         if (! Q::zero($thrTax)) {
             $f['terPaid'] = Q::add($f['terPaid'], $thrTax);
             $f['last'] = Q::sub($f['last'], $thrTax);
@@ -772,7 +773,8 @@ class Engine
             $posted = ['bruto' => 0, 'tkE' => 0, 'pph' => 0];
         }
         $c = $now ?? $posted ?? ($now === null ? $this->incomeMonth($e, $p) : null) ?? $this->data->lastPosted($e['id'], $p) ?? $this->monthly($e, $p);
-        $thr = $this->data->thr($e['id'], $p, $posted !== null);
+        // a THR / Bonus of the old HRIS (migrated) is already in the salary slip of its month there: counted once (the user's colleague, 12-12-2026)
+        $thr = $this->data->thr($e['id'], $p, $posted !== null, false);
 
         return ['bruto' => Q::add($c['bruto'], $thr['amount']), 'iur' => Q::n($c['tkE']), 'ter' => Q::add($c['pph'], $thr['tax'])];
     }
@@ -806,7 +808,7 @@ class Engine
             $c = $this->data->posted($e['id'], $q) ?? $this->incomeMonth($e, $q) ?? $this->calculate($e['id'], $q);
             $gu = $c['gu'] ?? null;
             $any = $any || $gu;
-            $thr = $this->data->thr($e['id'], $q, false);
+            $thr = $this->data->thr($e['id'], $q, false, false);
             // THR and bonus of a gross-up month are borne by the company, those of a netto month by the employee (the user's PPh Check sheet, 12-12-2026)
             $rows[] = ['b' => Q::add(Q::sub($c['bruto'], $gu['X'] ?? 0), $thr['amount']), 'X' => Q::n($gu['X'] ?? 0), 'C' => Q::add($gu ? $gu['N'] : $c['bruto'], $gu ? 0 : $thr['amount']),
                 'iur' => Q::n($c['tkE']), 'own' => $gu ? Q::n(0) : Q::n($c['tkE']), 'w' => Q::add($c['pph'], $thr['tax']), 'irr' => $gu ? Q::n(0) : Q::n($thr['amount'])];
@@ -814,7 +816,7 @@ class Engine
         if (! $any) {
             return $x;
         }
-        $thr = $this->data->thr($e['id'], $p, false);
+        $thr = $this->data->thr($e['id'], $p, false, false);
         $rows[] = ['b' => Q::add($x['bruto'], $thr['amount']), 'X' => Q::n(0), 'C' => $up($method) ? $this->split($e['id'], $p, $x, $method)[1] : Q::add($x['bruto'], $thr['amount']),
             'iur' => $x['tkE'], 'own' => $up($method) ? Q::n(0) : $x['tkE'], 'w' => $thr['tax'], 'irr' => $up($method) ? Q::n(0) : Q::n($thr['amount'])];
         $sum = fn (string $k) => Q::add(0, ...array_column($rows, $k));
