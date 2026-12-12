@@ -69,6 +69,31 @@ class UatNotesTest extends HrisTestCase
         $this->add('/employee_loan', $loan)->assertStatus(201);
     }
 
+    public function test_the_loan_type_members_of_the_user_are_filled_and_a_loan_outside_them_is_refused(): void
+    {
+        // the user, 12-12-2026: Motor all locations but OF*, levels C1-C5 and D1-D4; FKO only OF* locations, grades E-I; FKMK inactive
+        $this->master('/lokasi', 'OF01-01', 'Office');
+        foreach (['C5', 'D4', 'E1', 'I2', 'J'] as $l) {
+            $this->master('/tingkat_jabatan', $l, 'Name '.$l);
+        }
+        $this->master('/tipe_pinjaman', 'L03', 'PINJAMAN MOTOR');
+        $this->master('/tipe_pinjaman', 'L09', 'PINJAMAN FKO');
+        $this->master('/tipe_pinjaman', 'L02', 'PINJAMAN FKMK');
+        $dir = sys_get_temp_dir().'/uat1212-'.uniqid();
+        $this->artisan('hris:uat-1212-fix', ['--loan-types' => true, '--dry' => true])->assertSuccessful();
+        $this->assertSame('Active', DB::connection('hris')->table('master_records')->where('collection', '/tipe_pinjaman')->where('record_key', 'L02')->value('status'));
+        $this->artisan('hris:uat-1212-fix', ['--loan-types' => true, '--backup' => $dir])->assertSuccessful();
+        $data = fn (string $k) => json_decode((string) DB::connection('hris')->table('master_records')->where('collection', '/tipe_pinjaman')->where('record_key', $k)->value('data'), true);
+        $this->assertStringNotContainsString('OF01-01', $data('L03')['allowed_locations']);
+        $this->assertContains('KP01', explode(',', $data('L03')['allowed_locations']));
+        $this->assertSame(['C2', 'C5', 'D4'], array_values(array_intersect(explode(',', $data('L03')['allowed_levels']), ['C2', 'C5', 'D4', 'E1', 'J'])));
+        $this->assertSame(['OF01-01', 'E1,I2'], [$data('L09')['allowed_locations'], $data('L09')['allowed_levels']]);
+        $this->assertSame('Inactive', DB::connection('hris')->table('master_records')->where('collection', '/tipe_pinjaman')->where('record_key', 'L02')->value('status'));
+        $loan = fn (string $type) => ['loan_type' => $type, 'handover_date' => '2026-12-01', 'effective_date' => '2026-12-01', 'total' => '1200000', 'tenor' => '12', 'amount_per_month' => '100000'];
+        $this->add('/employee_loan', $loan('L09'))->assertStatus(422)->assertJsonPath('errors.loan_type.0', 'This loan type is not for work location KP01 (Loan Type › Allowed Locations).');
+        $this->add('/employee_loan', $loan('L03'))->assertStatus(201);
+    }
+
     public function test_termination_dates_follow_the_open_payroll_month_and_the_notice_is_not_checked(): void
     {
         $this->master('/policy', 'trm', 'Termination', ['notice' => 30]);

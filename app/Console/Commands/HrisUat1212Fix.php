@@ -25,6 +25,7 @@ class HrisUat1212Fix extends Command
         {--salary-items= : TSV file, template name TAB salary items (comma separated): a template that is not in the master is made}
         {--from= : the start date of the salary template members}
         {--bpc-group= : the business group that gets the BPC rules of the user (12-12-2026)} {--bpc-eff= : the effective date of its island amounts}
+        {--loan-types : set the members of the loan types and make the unused ones inactive (the user, 12-12-2026)}
         {--backup= : the folder of the backup (default tools/data-fix-backup)}';
 
     protected $description = 'Fills the settings of the user\'s answers of 12-12-2026 (PCN Type rules, Salary Template members)';
@@ -171,6 +172,52 @@ class HrisUat1212Fix extends Command
                     }
                     $out[] = "BPC rules of $grp set; island amounts from $eff: 25";
                 }
+            }
+
+            // 6. Loan Type members (the user, 12-12-2026): picked from the location and level masters as they are today (a member
+            // list, not a rule: a location made later is not a member until someone adds it). Found by the name of the loan type.
+            if ($this->option('loan-types')) {
+                $codes = fn (string $c) => $db->table('master_records')->where('collection', $c)->where('status', 'Active')->orderBy('record_key')->pluck('record_key')->map(fn ($x) => (string) $x)->all();
+                $locs = $codes('/lokasi');
+                $levels = $codes('/tingkat_jabatan');
+                $notOf = array_values(array_filter($locs, fn ($c) => ! str_starts_with(strtoupper($c), 'OF')));
+                $of = array_values(array_filter($locs, fn ($c) => str_starts_with(strtoupper($c), 'OF')));
+                $cd = array_values(array_filter($levels, fn ($c) => preg_match('/^(C[1-5]|D[1-4])$/i', $c)));
+                $efghi = array_values(array_filter($levels, fn ($c) => preg_match('/^[EFGHI]\d*$/i', $c)));
+                $plan = ['PINJAMAN PERUSAHAAN' => [[], []], 'PINJAMAN LAPTOP' => [[], []], 'PINJAMAN KOPERASI' => [[], []], 'PINJAMAN MOTOR' => [$notOf, $cd], 'PINJAMAN HT' => [$notOf, []],
+                    'PINJAMAN FKO' => [$of, $efghi], 'PINJAMAN FKMK' => null, 'PINJAMAN GPS' => null, 'PINJAMAN COP' => null];
+                $done = [];
+                foreach ($plan as $name => $set) {
+                    $t = $db->table('master_records')->where('collection', '/tipe_pinjaman')->whereRaw('UPPER(TRIM(name)) = ?', [$name])->lockForUpdate()->get();
+                    if ($t->count() !== 1) {
+                        $done[] = "$name: ".($t->count() ? 'found '.$t->count().' times, not changed' : 'not found');
+
+                        continue;
+                    }
+                    $t = $t->first();
+                    $data = json_decode((string) $t->data, true) ?: [];
+                    $new = $data;
+                    $status = $t->status;
+                    if ($set === null) {
+                        $status = 'Inactive';
+                        if (array_key_exists('aktif', $data)) {
+                            $new['aktif'] = 'Inactive';
+                        }
+                        $done[] = "{$t->record_key} $name: inactive";
+                    } else {
+                        $new['allowed_locations'] = implode(',', $set[0]);
+                        $new['allowed_levels'] = implode(',', $set[1]);
+                        $done[] = "{$t->record_key} $name: ".($set[0] ? count($set[0]).' location(s)' : 'any location').', '.($set[1] ? count($set[1]).' level(s)' : 'any level');
+                    }
+                    if ($new == $data && $status === $t->status) {
+                        continue;
+                    }
+                    $backup[] = ['master_records', $t->id, '/tipe_pinjaman', $t->record_key, $t->version, $t->status.' '.(string) $t->data];
+                    if (! $dry) {
+                        $db->table('master_records')->where('id', $t->id)->update(['status' => $status, 'data' => json_encode((object) $new, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'version' => $t->version + 1, 'updated_at' => HrisTime::now()]);
+                    }
+                }
+                $out[] = 'Loan types: '.implode('; ', $done);
             }
 
             // 4. C&B Diary exceptions with an item by schedule: counted only
