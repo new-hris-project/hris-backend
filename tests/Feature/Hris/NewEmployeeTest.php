@@ -254,7 +254,7 @@ class NewEmployeeTest extends HrisTestCase
         $this->bad(['salary' => ['salary_items' => '{"I13":"1"}']], 'salary.salary_items', 'Enter the basic salary.');
         // an employment type may allow a basic salary of 0 (Magang paid only JKK JKM; the user, 12-12-2026)
         $this->master('/tipe_karyawan', 'PRB', 'Probation', ['bulan' => 3, 'zero_basic' => 'Yes']);
-        $r = $this->add(['salary' => ['salary_items' => '{"I01":0}'], 'lists' => ['id_card' => [['tipe' => 'Paspor']]]])->assertStatus(422);
+        $r = $this->add(['salary' => ['salary_items' => '{}'], 'lists' => ['id_card' => [['tipe' => 'Paspor']]]])->assertStatus(422);
         $this->assertSame(['lists.id_card.0.exp'], array_keys($r->json('errors')));
         $this->master('/tipe_karyawan', 'PRB', 'Probation', ['bulan' => 3]);
         // an Editable item is taken, as the old New Employee did (api-hris: Individual, Editable, Tunjangan Prestasi)
