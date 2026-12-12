@@ -27,6 +27,7 @@ class HrisUat1212Fix extends Command
         {--bpc-group= : the business group that gets the BPC rules of the user (12-12-2026)} {--bpc-eff= : the effective date of its island amounts}
         {--bpc-matrix= : TSV file of the island amounts of the group (from TAB to TAB rupiah per person; 0 = no BPC); without it the First Resources amounts}
         {--bpc-no-rules : set only the island amounts, not the persons rules of First Resources}
+        {--bpc-areas : put Bali with NTT/NTB and Maluku with Sulawesi in the BPC islands (the user, 12-12-2026)}
         {--loan-types : set the members of the loan types and make the unused ones inactive (the user, 12-12-2026)}
         {--backup= : the folder of the backup (default tools/data-fix-backup)}';
 
@@ -178,6 +179,37 @@ class HrisUat1212Fix extends Command
                     }
                     $out[] = 'BPC '.($this->option('bpc-no-rules') ? '' : "rules of $grp set; ")."island amounts of $grp from $eff: ".($given ? count($given) : 25);
                 }
+            }
+
+            // 7. BPC islands (the user, 12-12-2026): Bali goes with NTT/NTB, Maluku with Sulawesi; a province is in one island only
+            if ($this->option('bpc-areas')) {
+                $move = ['BALI' => 'NTTNTB', 'MALUKU' => 'SULAWESI', 'MALUKUU' => 'SULAWESI'];
+                $known = array_flip($db->table('master_records')->where('collection', '/provinsi')->pluck('record_key')->map(fn ($x) => (string) $x)->all());
+                $ar = $store->query('_setting')->where('record_key', 'ltaArea')->lockForUpdate()->first();
+                $areas = $ar ? array_values((array) ($store->fields($ar)['value'] ?? [])) : [];
+                $codes = array_column($areas, 'kode');
+                $done = [];
+                foreach ($move as $prov => $to) {
+                    if (! isset($known[$prov]) || ! in_array($to, $codes, true)) {
+                        $done[] = "$prov: ".(isset($known[$prov]) ? "island $to not found" : 'province not found');
+
+                        continue;
+                    }
+                    foreach ($areas as &$a) {
+                        $m = array_values(array_filter((array) ($a['members'] ?? []), fn ($x) => $x !== $prov));
+                        $a['members'] = $a['kode'] === $to ? array_merge($m, [$prov]) : $m;
+                    }
+                    unset($a);
+                    $done[] = "$prov > $to";
+                }
+                $before = $ar ? (array) ($store->fields($ar)['value'] ?? []) : [];
+                if ($areas != $before) {
+                    $backup[] = ['module_records', $ar->id ?? '', '_setting', 'ltaArea', $ar->version ?? 0, json_encode($before)];
+                    if (! $dry) {
+                        $db->table('module_records')->where('id', $ar->id)->update($store->columns('_setting', 'ltaArea', [], ['value' => $areas]) + ['version' => $ar->version + 1, 'updated_at' => HrisTime::now()]);
+                    }
+                }
+                $out[] = 'BPC islands: '.implode(', ', $done).($areas == $before ? ' (already so)' : '');
             }
 
             // 6. Loan Type members (the user, 12-12-2026): picked from the location and level masters as they are today (a member

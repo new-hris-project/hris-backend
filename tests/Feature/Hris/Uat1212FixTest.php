@@ -50,6 +50,22 @@ class Uat1212FixTest extends HrisTestCase
         $this->assertSame($value, $store->fields($store->query('_setting')->where('record_key', 'salTplMem')->first())['value']);
     }
 
+    public function test_bali_goes_with_ntt_and_maluku_with_sulawesi(): void
+    {
+        foreach (['BALI', 'MALUKU', 'NTB', 'SULSEL'] as $p) {
+            $this->master('/provinsi', $p, 'Province '.$p);
+        }
+        $store = app(ModuleStore::class);
+        DB::connection('hris')->table('module_records')->insert($store->columns('_setting', 'ltaArea', [], ['value' => [['kode' => 'NTTNTB', 'members' => ['NTB']], ['kode' => 'SULAWESI', 'members' => ['SULSEL']], ['kode' => 'JAWA', 'members' => ['BALI']]]])
+            + ['collection' => '_setting', 'record_key' => 'ltaArea', 'status' => 'Active', 'created_at' => HrisTime::now()]);
+        $dir = sys_get_temp_dir().'/uat1212-'.uniqid();
+        $this->artisan('hris:uat-1212-fix', ['--bpc-areas' => true, '--dry' => true])->assertSuccessful();
+        $this->artisan('hris:uat-1212-fix', ['--bpc-areas' => true, '--backup' => $dir])->assertSuccessful();
+        $areas = collect($store->fields($store->query('_setting')->where('record_key', 'ltaArea')->first())['value'])->pluck('members', 'kode')->all();
+        // Bali moves from JAWA to NTT/NTB; MALUKUU is not a province here, so it is not added
+        $this->assertSame(['NTTNTB' => ['NTB', 'BALI'], 'SULAWESI' => ['SULSEL', 'MALUKU'], 'JAWA' => []], $areas);
+    }
+
     public function test_new_templates_start_later_and_the_bpc_rules_of_a_business_group_are_set(): void
     {
         $this->master('/template_gaji', 'SILVER', 'SILVER', ['tpl_items' => 'I01,I13,D01,B01']);
