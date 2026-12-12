@@ -88,6 +88,8 @@ class FieldRules
                 return [$v, filter_var($v, FILTER_VALIDATE_EMAIL) && mb_strlen($v) <= 255 ? null : 'This is not an e-mail address.'];
             case 'sel':
                 if (isset($f['options_from'])) {
+                    // other words of the same value, e.g. the Yes of the migrated rows for Working
+                    $v = (string) ($f['alias'][$v] ?? $v);
                     $name = $this->choice($f, $v);
 
                     // free: a value of the master becomes its name, any other words are kept (emergency relation, QA 08-12-2026)

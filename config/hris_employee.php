@@ -54,7 +54,8 @@ return [
             // janda), and the Employee ID when the family member also works for the company
             'kawin' => ['type' => 'sel', 'options_from' => '/status_pernikahan'],
             'nik_karyawan' => ['type' => 'emp'],
-            'kerja' => ['type' => 'sel', 'options_from' => '/family_work_status'],
+            // BPC counts a child who is Belum Nikah and Not Working (the user, 12-12-2026); the migrated rows have Yes for working
+            'kerja' => ['type' => 'sel', 'options_from' => '/family_work_status', 'alias' => ['Yes' => 'WRK', '1' => 'WRK', 'No' => 'NWRK', '0' => 'NWRK']],
             'pek' => ['type' => 'text'],
             'pers' => ['type' => 'text'],
             'pend' => $education,

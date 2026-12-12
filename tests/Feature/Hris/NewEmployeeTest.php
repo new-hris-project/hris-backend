@@ -455,6 +455,17 @@ class NewEmployeeTest extends HrisTestCase
         $this->assertSame(['KPP K2', 'BPJS_HEALTH NK2', 'BPJS_EMPLOYMENT NT2'], $codes);
     }
 
+    public function test_the_employment_status_of_a_family_member_takes_the_master_and_the_yes_of_the_migrated_rows(): void
+    {
+        // BPC counts a child who is Belum Nikah and Not Working (the user, 12-12-2026); the migrated rows have Yes for working
+        $this->master('/family_work_status', 'WRK', 'Working');
+        $this->master('/family_work_status', 'NWRK', 'Not Working');
+        $fam = fn (string $kerja) => ['lists' => ['family' => [['rel' => 'Child', 'nama' => 'Anak Contoh', 'jk' => 'Male', 'tgl' => '2020-01-01', 'hidup' => 'Yes', 'kawin' => 'M1', 'kes' => 'No', 'kerja' => $kerja]]]];
+        $this->bad($fam('Maybe'), 'lists.family.0.kerja', 'Choose an active value from the master.');
+        $id = $this->add($fam('Yes'))->assertStatus(201)->json('data.id');
+        $this->assertSame('Working', $this->api('GET', "new-employees/$id")->json('data.data.lists.family.0.kerja'));
+    }
+
     public function test_the_salary_template_follows_the_members_of_company_location_and_employment_type(): void
     {
         // Salary Template › Members (the user, 12-12-2026): every template chooses its combination; one code of each part per
