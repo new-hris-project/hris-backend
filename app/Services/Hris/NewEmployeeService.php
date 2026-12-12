@@ -32,8 +32,12 @@ class NewEmployeeService
     public function lock(): void
     {
         $key = ['sequence_key' => 'lock.new_employee', 'reset_key' => 'all'];
-        $this->db()->table('number_sequences')->insertOrIgnore($key + ['last_number' => 0, 'updated_at' => HrisTime::now()]);
-        $this->db()->table('number_sequences')->where($key)->lockForUpdate()->first();
+        // insert only the first time: an INSERT IGNORE of a row that exists takes locks too, and saves sent together (the upload)
+        // then deadlock (40001; 13-12-2026)
+        if ($this->db()->table('number_sequences')->where($key)->lockForUpdate()->first() === null) {
+            $this->db()->table('number_sequences')->insertOrIgnore($key + ['last_number' => 0, 'updated_at' => HrisTime::now()]);
+            $this->db()->table('number_sequences')->where($key)->lockForUpdate()->first();
+        }
     }
 
     /**
