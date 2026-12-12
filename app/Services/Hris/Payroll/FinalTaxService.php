@@ -189,7 +189,7 @@ class FinalTaxService
         // an imported join month paid again with the next imported month counts once (PayrollData::carriedJoin)
         foreach ($months as $k => $m) {
             if ($this->data->carriedJoin($c['employee_id'], $m['p'])) {
-                $months[$k] = array_merge($m, ['b' => Q::n($m['thr']), 'C' => Q::n($m['thr']), 'X' => Q::n(0), 'iur' => Q::n(0), 'iurC' => Q::n(0)]);
+                $months[$k] = array_merge($m, ['b' => Q::n($m['thr']), 'C' => Q::n($m['gu'] ? 0 : $m['thr']), 'X' => Q::n(0), 'iur' => Q::n(0), 'iurC' => Q::n(0)]);
             }
         }
         $last = end($months);
@@ -222,7 +222,7 @@ class FinalTaxService
         $method = $this->data->taxMethod($c['employee_id'], $c['period']);
         $before = ['bruto' => Q::add($last['b'], $last['X']), 'pph' => $last['w'], 'tunj' => $last['X']];
         if (in_array($method, ['Gross Up', 'Mix'], true) || in_array(true, array_column($months, 'gu'), true)) {
-            $y = $this->data->tax->grossUpYear($sum('b', $months), $sum('C', $months), $sum('iur', $months), $sum('iurC', $months), $count, $status, $reason);
+            $y = $this->data->tax->grossUpYear($sum('b', $months), $sum('C', $months), $sum('iur', $months), $sum('iurC', $months), $count, $status, $reason, 0, 0, $sum('irr', $months));
             $x = Q::sub($y['X'], $sum('X', $earlier));
             $paid = $sum('w', $earlier);
             $after = ['bruto' => Q::add($last['b'], $x), 'pph' => Q::sub($y['tax'], $paid), 'tunj' => $x];
@@ -264,8 +264,9 @@ class FinalTaxService
             $m = $out[$r->period] ?? ['p' => $r->period, 'b' => Q::n(0), 'X' => Q::n(0), 'C' => Q::n(0), 'iur' => Q::n(0), 'iurC' => Q::n(0), 'w' => Q::n(0), 'thr' => Q::n(0), 'gu' => false, 'ptkp' => null];
             $t = $this->payroll->totals($r);
             if ($r->type === 'THR') {
-                foreach (['b', 'C', 'thr'] as $k) {
-                    $m[$k] = Q::add($m[$k], $t['total']);
+                // THR and bonus of a gross-up month are borne by the company, those of a netto month by the employee (the user's PPh Check sheet, 12-12-2026)
+                foreach ($m['gu'] ? ['b', 'thr'] : ['b', 'C', 'thr', 'irr'] as $k) {
+                    $m[$k] = Q::add($m[$k] ?? 0, $t['total']);
                 }
             } else {
                 $gu = $t['gu'] ?? null;

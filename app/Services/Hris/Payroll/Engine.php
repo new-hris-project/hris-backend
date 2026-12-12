@@ -90,8 +90,8 @@ class Engine
             $r = $this->data->posted($e['id'], $q) ?? $this->incomeMonth($e, $q) ?? $this->data->lastPosted($e['id'], $q) ?? $this->monthly($e, $q);
             $gu = $r['gu'] ?? null;
             $thr = $this->data->thr($e['id'], $q, false);
-            $rows[] = ['b' => Q::add(Q::sub($r['bruto'], $gu['X'] ?? 0), $thr['amount']), 'X' => Q::n($gu['X'] ?? 0), 'C' => Q::add($gu ? $gu['N'] : $r['bruto'], $thr['amount']),
-                'iur' => Q::n($r['tkE']), 'own' => $gu ? Q::n(0) : Q::n($r['tkE']), 'w' => Q::add($r['pph'], $thr['tax'])];
+            $rows[] = ['b' => Q::add(Q::sub($r['bruto'], $gu['X'] ?? 0), $thr['amount']), 'X' => Q::n($gu['X'] ?? 0), 'C' => Q::add($gu ? $gu['N'] : $r['bruto'], $gu ? 0 : $thr['amount']),
+                'iur' => Q::n($r['tkE']), 'own' => $gu ? Q::n(0) : Q::n($r['tkE']), 'w' => Q::add($r['pph'], $thr['tax']), 'irr' => $gu ? Q::n(0) : Q::n($thr['amount'])];
         }
         $gu = $c['gu'] ?? null;
         $rows[] = ['b' => Q::sub($c['bruto'], $gu['X'] ?? 0), 'X' => Q::n(0), 'C' => $gu ? Q::n($gu['N']) : $c['bruto'], 'iur' => Q::n($c['tkE']), 'own' => $gu ? Q::n(0) : Q::n($c['tkE']), 'w' => Q::n(0)];
@@ -99,7 +99,7 @@ class Engine
         $count = $this->data->taxMonths($e, (int) $year, $first, $m, array_map(fn ($r) => Q::add($r['b'], $r['X']), $rows));
         $paid = $sum('w');
         if (array_filter($rows, fn ($r) => Q::pos($r['X'])) || $gu) {
-            $y = $this->data->tax->grossUpYear($sum('b'), $sum('C'), $sum('iur'), $sum('own'), $count, $status, $reason, $spt['net'], $spt['tax']);
+            $y = $this->data->tax->grossUpYear($sum('b'), $sum('C'), $sum('iur'), $sum('own'), $count, $status, $reason, $spt['net'], $spt['tax'], $sum('irr'));
             $allow = Q::sub($y['X'], $sum('X'));
 
             return ['bruto' => Q::add($rows[count($rows) - 1]['b'], $allow), 'allow' => $allow, 'pph' => Q::sub($y['tax'], $paid), 'final' => true, 'reason' => $reason,
@@ -774,7 +774,7 @@ class Engine
         $c = $now ?? $posted ?? ($now === null ? $this->incomeMonth($e, $p) : null) ?? $this->data->lastPosted($e['id'], $p) ?? $this->monthly($e, $p);
         $thr = $this->data->thr($e['id'], $p, $posted !== null);
 
-        return ['bruto' => Q::add($c['bruto'], $thr['amount']), 'iur' => Q::n($c['tkE']), 'ter' => Q::add($c['pph'], $thr['tax']), 'irr' => Q::n($thr['amount'])];
+        return ['bruto' => Q::add($c['bruto'], $thr['amount']), 'iur' => Q::n($c['tkE']), 'ter' => Q::add($c['pph'], $thr['tax'])];
     }
 
     private function withGrossUp(array $e, string $p, array $x): array
@@ -807,17 +807,19 @@ class Engine
             $gu = $c['gu'] ?? null;
             $any = $any || $gu;
             $thr = $this->data->thr($e['id'], $q, false);
-            $rows[] = ['b' => Q::add(Q::sub($c['bruto'], $gu['X'] ?? 0), $thr['amount']), 'X' => Q::n($gu['X'] ?? 0), 'C' => Q::add($gu ? $gu['N'] : $c['bruto'], $thr['amount']),
-                'iur' => Q::n($c['tkE']), 'own' => $gu ? Q::n(0) : Q::n($c['tkE']), 'w' => Q::add($c['pph'], $thr['tax'])];
+            // THR and bonus of a gross-up month are borne by the company, those of a netto month by the employee (the user's PPh Check sheet, 12-12-2026)
+            $rows[] = ['b' => Q::add(Q::sub($c['bruto'], $gu['X'] ?? 0), $thr['amount']), 'X' => Q::n($gu['X'] ?? 0), 'C' => Q::add($gu ? $gu['N'] : $c['bruto'], $gu ? 0 : $thr['amount']),
+                'iur' => Q::n($c['tkE']), 'own' => $gu ? Q::n(0) : Q::n($c['tkE']), 'w' => Q::add($c['pph'], $thr['tax']), 'irr' => $gu ? Q::n(0) : Q::n($thr['amount'])];
         }
         if (! $any) {
             return $x;
         }
-        $rows[] = ['b' => $x['bruto'], 'X' => Q::n(0), 'C' => $up($method) ? $this->split($e['id'], $p, $x, $method)[1] : $x['bruto'],
-            'iur' => $x['tkE'], 'own' => $up($method) ? Q::n(0) : $x['tkE'], 'w' => $this->data->thr($e['id'], $p, false)['tax']];
+        $thr = $this->data->thr($e['id'], $p, false);
+        $rows[] = ['b' => Q::add($x['bruto'], $thr['amount']), 'X' => Q::n(0), 'C' => $up($method) ? $this->split($e['id'], $p, $x, $method)[1] : Q::add($x['bruto'], $thr['amount']),
+            'iur' => $x['tkE'], 'own' => $up($method) ? Q::n(0) : $x['tkE'], 'w' => $thr['tax'], 'irr' => $up($method) ? Q::n(0) : Q::n($thr['amount'])];
         $sum = fn (string $k) => Q::add(0, ...array_column($rows, $k));
         $spt = $this->data->lastSpt($e['id']);
-        $y = $this->data->tax->grossUpYear($sum('b'), $sum('C'), $sum('iur'), $sum('own'), $this->data->taxMonths($e, (int) $year, $first, $m, array_map(fn ($r) => Q::add($r['b'], $r['X']), $rows)), $x['ptkp'], $x['final']['reason'], $spt['net'], $spt['tax']);
+        $y = $this->data->tax->grossUpYear($sum('b'), $sum('C'), $sum('iur'), $sum('own'), $this->data->taxMonths($e, (int) $year, $first, $m, array_map(fn ($r) => Q::add($r['b'], $r['X']), $rows)), $x['ptkp'], $x['final']['reason'], $spt['net'], $spt['tax'], $sum('irr'));
         $paid = $sum('w');
         $this->addAllowance($x, Q::sub($y['X'], $sum('X')));
         $x['pph'] = Q::sub($y['tax'], $paid);

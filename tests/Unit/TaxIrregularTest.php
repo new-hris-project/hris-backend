@@ -5,31 +5,44 @@ namespace Tests\Unit;
 use App\Services\Hris\Payroll\Tax;
 use PHPUnit\Framework\TestCase;
 
-/** THR and bonus are irregular income in the yearly tax (the user, 12-12-2026) */
+/** The yearly PPh 21 follows the user's sheets "PPh - Check", "PPh - Pajak Mix" and "PPh Meninggal dunia" (12-12-2026) */
 class TaxIrregularTest extends TestCase
 {
-    private function tax(): Tax
+    private function tax(string $status, int $ptkp): Tax
     {
-        return new Tax([], [['pendapatan_mulai' => 0, 'pendapatan_akhir' => 60000000, 'persentase' => 5], ['pendapatan_mulai' => 60000001, 'pendapatan_akhir' => 250000000, 'persentase' => 15]],
-            [['jenis_ptkp' => 'TK/0', 'ptkp' => 54000000]], ['persentase' => 5, 'maximum_biaya' => 500000], [], []);
+        $layers = [['pendapatan_mulai' => 0, 'pendapatan_akhir' => 60000000, 'persentase' => 5], ['pendapatan_mulai' => 60000001, 'pendapatan_akhir' => 250000000, 'persentase' => 15],
+            ['pendapatan_mulai' => 250000001, 'pendapatan_akhir' => 500000000, 'persentase' => 25], ['pendapatan_mulai' => 500000001, 'pendapatan_akhir' => 5000000000, 'persentase' => 30],
+            ['pendapatan_mulai' => 5000000001, 'pendapatan_akhir' => 0, 'persentase' => 35]];
+
+        return new Tax([], $layers, [['jenis_ptkp' => $status, 'ptkp' => $ptkp]], ['persentase' => 5, 'maximum_biaya' => 500000], [], []);
     }
 
-    public function test_a_death_makes_only_the_regular_income_a_year(): void
+    public function test_gross_up_months_then_netto_months(): void
     {
-        // three months of 10,000,000 and a THR of 10,000,000 in the last month
-        $months = [['bruto' => 10000000, 'iur' => 0, 'ter' => 0], ['bruto' => 10000000, 'iur' => 0, 'ter' => 0], ['bruto' => 20000000, 'iur' => 0, 'ter' => 0, 'irr' => 10000000]];
-        $f = $this->tax()->yearly($months, 3, 'TK/0', 'Death');
-        // cost 1,500,000 (maximum); neto 38,500,000; irregular neto 10,000,000 - 1,500,000 x 1/4 = 9,625,000;
-        // regular 28,875,000 / 3 x 12 = 115,500,000; with the irregular neto 125,125,000
-        $this->assertSame('125125000', (string) $f['netoTax']);
-        $this->assertSame('10000000', (string) $f['irr']);
+        // sheet "PPh - Check (Metode 1-6 Grossup, 7-12 Netto)": all income 206,288,902 without the allowance, netto income 94,483,465 of which
+        // a bonus of 5,242,465; pension 3,129,498 of which 1,575,000 in the netto months
+        $y = $this->tax('K/2', 63000000)->grossUpYear('206288902', '94483465', '3129498', '1575000', 12, 'K/2', 'December', 0, 0, '5242465');
+        $this->assertSame('14502700', (string) $y['X']);   // 02 Tunjangan PPh = 15,512,850 - 1,010,150
+        $this->assertSame('1010150', (string) $y['tC']);   // the netto column
+        $this->assertSame('16299300', (string) $y['tax']); // the Mix column
     }
 
-    public function test_a_resign_takes_the_thr_once_in_the_year(): void
+    public function test_a_death_makes_all_neto_a_year(): void
     {
-        $months = [['bruto' => 10000000, 'iur' => 0, 'ter' => 0], ['bruto' => 20000000, 'iur' => 0, 'ter' => 0, 'irr' => 10000000]];
-        $f = $this->tax()->yearly($months, 2, 'TK/0', 'Resign');
-        // 30,000,000 - cost 1,000,000 = 29,000,000: not made a year
+        // sheet "PPh Meninggal dunia": April to December, TK/0, bruto 88,320,143 (THR 6,558,904 included), pension 2,104,345
+        $months = array_fill(0, 8, ['bruto' => 0, 'iur' => 0, 'ter' => 0]);
+        $months[] = ['bruto' => '88320143', 'iur' => '2104345', 'ter' => 0];
+        $f = $this->tax('TK/0', 54000000)->yearly($months, 9, 'TK/0', 'Death');
+        $this->assertSame('4416007', (string) $f['bj']);       // 4,416,007.15, not rounded in the sum
+        $this->assertSame('109066388', (string) $f['netoTax']); // 81,799,790.85 / 9 x 12
+        $this->assertSame('55066000', (string) $f['pkp']);
+        $this->assertSame('2753300', (string) $f['taxDue']);
+    }
+
+    public function test_a_resign_is_not_made_a_year(): void
+    {
+        $months = [['bruto' => 10000000, 'iur' => 0, 'ter' => 0], ['bruto' => 20000000, 'iur' => 0, 'ter' => 0]];
+        $f = $this->tax('TK/0', 54000000)->yearly($months, 2, 'TK/0', 'Resign');
         $this->assertSame('29000000', (string) $f['netoTax']);
     }
 }

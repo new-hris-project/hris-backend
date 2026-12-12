@@ -108,6 +108,15 @@ final class Tax
         return Q::min(Q::pct($gross, $this->job['persentase'] ?? 5), Q::mul($months, $this->job['maximum_biaya'] ?? 500000));
     }
 
+    /**
+     * The neto of the year. On a death all neto of this employer, THR and bonus included, is made a year: neto / months x 12; the neto of the
+     * previous employer is added as it is (the user's sheet "PPh Meninggal dunia", 12-12-2026).
+     */
+    private static function annual(BigRational $net, int $count, string $reason): BigRational
+    {
+        return $reason === 'Death' && $count > 0 ? Q::mul(Q::div($net, $count), 12) : $net;
+    }
+
     private function deathProrated(string $reason): bool
     {
         return $reason === 'Death' && ($this->policy['death_prorate'] ?? 'No') === 'Yes';
@@ -123,15 +132,10 @@ final class Tax
         $sum = fn (string $k, array $rows) => Q::add(0, ...array_column($rows, $k));
         $gross = $sum('bruto', $months);
         $pension = $sum('iur', $months);
-        $cost = Q::round($this->jobCost($gross, $count));
+        // the job cost is not rounded, as the user's PPh sheets (12-12-2026)
+        $cost = $this->jobCost($gross, $count);
         $net = Q::sub($gross, $cost, $pension);
-        $forTax = Q::add($net, $previousNet);
-        // THR and bonus are irregular income: on a death only the regular neto is made a year, the irregular neto is added once (the user, 12-12-2026)
-        $irr = $sum('irr', array_map(fn ($r) => ['irr' => $r['irr'] ?? 0], $months));
-        if ($reason === 'Death') {
-            $irrNet = Q::pos($gross) ? Q::sub($irr, Q::div(Q::mul($cost, $irr), $gross)) : Q::n(0);
-            $forTax = Q::add(Q::mul(Q::div(Q::sub($forTax, $irrNet), $count), 12), $irrNet);
-        }
+        $forTax = Q::add(self::annual($net, $count, $reason), $previousNet);
         $free = $this->free($status);
         $taxable = Q::max(0, Q::mul(Q::floor(Q::div(Q::sub($forTax, $free), 1000)), 1000));
         $year = $this->progressive($taxable);
@@ -144,9 +148,9 @@ final class Tax
         };
         $last = $reason === 'Death' && ! $this->deathProrated($reason) ? Q::round(Q::sub(Q::round($due), $paid)) : Q::round(Q::sub($due, $paid));
 
-        return ['n' => $count, 'bruto' => $gross, 'bj' => $cost, 'iur' => $pension, 'neto' => $net, 'prevNeto' => Q::n($previousNet), 'netoTax' => Q::round($forTax), 'pt' => $free,
+        return ['n' => $count, 'bruto' => $gross, 'bj' => Q::round($cost), 'iur' => $pension, 'neto' => Q::round($net), 'prevNeto' => Q::n($previousNet), 'netoTax' => Q::round($forTax), 'pt' => $free,
             'pkp' => $taxable, 'tax' => Q::round($year['tax']), 'layers' => $year['layers'], 'prevTax' => Q::n($previousTax), 'taxDue' => Q::round($due), 'terPaid' => $paid,
-            'last' => $last, 'refund' => Q::cmp($last, 0) < 0, 'irr' => $irr];
+            'last' => $last, 'refund' => Q::cmp($last, 0) < 0];
     }
 
     /** The company pays the tax of $up; the employee pays the tax of $own. @return array{G:BigRational, N:BigRational, X:BigRational, tG:BigRational, tN:BigRational, rate:BigRational} */
@@ -171,23 +175,29 @@ final class Tax
         return ['G' => Q::n($up), 'N' => Q::n($own), 'X' => Q::round($x), 'tG' => $tax($all), 'tN' => $ownTax, 'rate' => $this->rate($category, $all)];
     }
 
-    /** The allowance of the whole year. $gross is without the allowance; $own is the income of which the employee pays the tax. */
-    public function grossUpYear(mixed $gross, mixed $own, mixed $pension, mixed $ownPension, int $count, string $status, string $reason, mixed $previousNet = 0, mixed $previousTax = 0): array
+    /**
+     * The allowance of the whole year. $gross is without the allowance; $own is the income of which the employee pays the tax.
+     * $ownIrregular: THR and bonus of the months in which the employee pays the tax (in $gross and in $own). As the user's sheet
+     * "PPh - Check (Metode 1-6 Grossup, 7-12 Netto)" (12-12-2026): the allowance is the tax of the gross-up side minus the tax of the
+     * netto side, both without that THR and bonus; the tax of the year takes all income and the allowance.
+     */
+    public function grossUpYear(mixed $gross, mixed $own, mixed $pension, mixed $ownPension, int $count, string $status, string $reason, mixed $previousNet = 0, mixed $previousTax = 0, mixed $ownIrregular = 0): array
     {
         $year = function (mixed $g, mixed $pension) use ($count, $status, $reason, $previousNet): array {
             $cost = $this->jobCost($g, $count);
             $net = Q::sub($g, $cost, $pension);
             // the neto of the previous employer (Last SPT) counts for the year, as in yearly()
-            $withPrevious = Q::add($net, $previousNet);
-            $forTax = $reason === 'Death' ? Q::mul(Q::div($withPrevious, $count), 12) : $withPrevious;
+            $forTax = Q::add(self::annual($net, $count, $reason), $previousNet);
             $taxable = Q::max(0, Q::mul(Q::floor(Q::div(Q::sub($forTax, $this->free($status)), 1000)), 1000));
             $p = $this->progressive($taxable);
 
             return ['bj' => $cost, 'neto' => $net, 'net' => $forTax, 'pkp' => $taxable, 'layers' => $p['layers'],
                 'tax' => $this->deathProrated($reason) ? Q::mul(Q::div($p['tax'], 12), $count) : $p['tax']];
         };
+        $own = Q::sub($own, $ownIrregular);
         $ownTax = Q::pos($own) ? $year($own, $ownPension)['tax'] : Q::n(0);
-        $x = Q::max(0, $this->settle(fn (BigRational $x) => Q::sub($year(Q::add($gross, $x), $pension)['tax'], $ownTax)));
+        $side = Q::sub($gross, $ownIrregular);
+        $x = Q::max(0, $this->settle(fn (BigRational $x) => Q::sub($year(Q::add($side, $x), $pension)['tax'], $ownTax)));
         $final = $year(Q::add($gross, $x), $pension);
 
         // the PPh 21 of the previous employer (Last SPT) was paid there
