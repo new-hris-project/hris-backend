@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers\Hris;
 
-use App\Models\GroupTingkatJabatanModel;
+use App\Models\Compat\GroupTingkatJabatanModel;
 use App\Services\Hris\LegacyModuleAccess;
 use App\Services\Hris\TimeEssAccess;
 use Illuminate\Http\Request;
@@ -22,6 +22,9 @@ class TimeEssController extends LegacyModuleController
     protected const LOOKUP = ['GET perusahaan', 'GET agama', 'GET tingkat_jabatan'];
 
     protected const OPEN = ['GET lokasi'];
+
+    /** the key of the company master (Attendance Correction Setting saves with it) must not edit the company itself (Core HR) */
+    protected const DENY = ['PUT perusahaan'];
 
     protected function rights(): LegacyModuleAccess
     {

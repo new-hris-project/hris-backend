@@ -1781,7 +1781,7 @@ class HRMasterInputController extends BaseController
         $token = $request->bearerToken();
         $nik = $this->getNik($token);
 
-        $model = PerusahaanModel::where('kode', $kode)->first();
+        $model = \App\Models\Compat\PerusahaanModel::where('kode', $kode)->first();
 
         if (!$model) {
             $res['message'] = 'Perusahaan not found';
@@ -1821,7 +1821,7 @@ class HRMasterInputController extends BaseController
         $token = $request->bearerToken();
         $nik = $this->getNik($token);
 
-        $model = PerusahaanModel::where('kode', $kode)->first();
+        $model = \App\Models\Compat\PerusahaanModel::where('kode', $kode)->first();
 
         if (!$model) {
             $res['message'] = 'Perusahaan not found';
