@@ -38,6 +38,9 @@ class PayrollData
     /** @var array<int, array<string, ?string>> the company of each posted salary month */
     private array $resultCompany = [];
 
+    /** @var array<int, array<string, array<string, string>>> employee id => month => the job of its posted salary slip */
+    private array $resultJob = [];
+
     /** @var array<int, array<string, array>> */
     private array $thr = [];
 
@@ -64,7 +67,7 @@ class PayrollData
 
     public function load(?array $ids, string $year): static
     {
-        $this->rows = $this->results = $this->thr = $this->employees = $this->masters = $this->criteria = $this->annualRates = [];
+        $this->rows = $this->results = $this->thr = $this->employees = $this->masters = $this->criteria = $this->annualRates = $this->resultCompany = $this->resultJob = [];
         $this->masters();
         $db = $this->db();
         $this->postedMonths = array_flip($db->table('payroll_runs')->where('type', 'Salary')->whereIn('status', ['Posted', 'Transferred', 'Paid'])->whereBetween('period', [$year.'-01', $year.'-12'])->distinct()->pluck('period')->all());
@@ -318,6 +321,15 @@ class PayrollData
             }
             $e[$k] = (string) $value;
         }
+        // a migrated PCN that only counts later (no old values kept): before it, the job of the last posted slip before this month
+        // (the master already has the new job; the user, 12-12-2026: Generate again gives the old company and its final tax)
+        if ($job = $this->jobBefore($id, $p)) {
+            foreach ($job as $k => $v) {
+                if ($v !== null && $v !== '') {
+                    $e[$k] = (string) $v;
+                }
+            }
+        }
         $e['basic'] = $e['opening'];
         foreach ($this->rows['salary'][$id] ?? [] as $s) {
             if ($s['from'] <= $end && $s['basic'] !== null) {
@@ -332,6 +344,20 @@ class PayrollData
         $e['items'] = array_values(array_filter(array_map('trim', explode(',', (string) ($this->master('/template_gaji', (string) $template)['tpl_items'] ?? '')))));
 
         return $e;
+    }
+
+    /** The job of the last posted slip before month $p, when a migrated PCN starts after $p; null otherwise. */
+    private function jobBefore(int $id, string $p): ?array
+    {
+        $end = Rules::last($p);
+        $later = array_filter($this->rows['moves'][$id] ?? [], fn ($m) => ($m['migrated'] ?? false) && $m['from'] > $end);
+        if (! $later) {
+            return null;
+        }
+        $before = array_filter($this->resultJob[$id] ?? [], fn ($k) => $k < $p, ARRAY_FILTER_USE_KEY);
+        ksort($before);
+
+        return $before ? end($before) : null;
     }
 
     public function item(string $code, ?string $field = null): mixed
@@ -888,7 +914,7 @@ class PayrollData
             $lines[$l->transaction_id][] = [$l->item_code, Q::n($this->vault->open(SalaryVault::purpose('transaction_lines.amount', $l->employee_id), $l->amount_encrypted)), $l->quantity];
         }
         $all = $db->table('transactions')->whereIn('employee_id', $ids)->where('status', 'Posted')->whereIn('type', [...$types, '/trn_pelanggaran', '/employee_movement'])
-            ->orderBy('id')->get(['id', 'type', 'employee_id', 'effective_date', 'effective_to', 'period', 'reason_code', 'posted_at', 'undo_data', 'data'])->all();
+            ->orderBy('id')->get(['id', 'type', 'employee_id', 'effective_date', 'effective_to', 'period', 'reason_code', 'posted_at', 'undo_data', 'data', 'is_historical', 'company_code'])->all();
         // Mass Salary Changes (the user, 11-12-2026): one SK of many employees; each employee gets it as a salary decision of its own
         $massLines = $db->table('transaction_lines as l')->join('transactions as t', 't.id', '=', 'l.transaction_id')->where('t.type', \App\Services\Hris\SalaryService::MASS)
             ->where('t.status', 'Posted')->whereIn('l.employee_id', $ids)->orderBy('l.line_no')->get(['l.transaction_id', 'l.employee_id', 'l.item_code', 'l.amount_encrypted', 't.effective_date']);
@@ -939,7 +965,8 @@ class PayrollData
                         $add('moves', ['from' => $locFrom, 'order' => $t->posted_at, 'changes' => ['physical_location_code' => $changes['physical_location_code']]]);
                         unset($changes['physical_location_code']);
                     }
-                    $add('moves', ['from' => $t->effective_date, 'order' => $t->posted_at, 'changes' => $changes]);
+                    // a migrated PCN keeps no old values: the months before it take the job of the last posted slip (the user, 12-12-2026)
+                    $add('moves', ['from' => $t->effective_date, 'order' => $t->posted_at, 'changes' => $changes, 'migrated' => $t->type === '/employee_movement' && $t->is_historical && empty($undo['employee'])]);
                     // items of the salary decision that the PCN stops (MovementModule::criteriaStops): 0 from its date
                     if (! empty($undo['criteria_stop']) && $t->effective_date) {
                         $add('salary', ['from' => $t->effective_date, 'id' => $t->id, 'basic' => null, 'items' => array_fill_keys($undo['criteria_stop'], Q::n(0))]);
@@ -994,12 +1021,17 @@ class PayrollData
     {
         $rows = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->whereIn('r.employee_id', $ids)->where('r.status', '<>', 'Replaced')
             ->whereIn('p.type', ['Salary', 'THR'])->whereBetween('p.period', [$year.'-01', $year.'-12'])
-            ->where(fn ($q) => $q->where('p.type', 'THR')->orWhere('r.status', 'Posted'))->get(['r.employee_id', 'r.status', 'r.totals_encrypted', 'p.type', 'p.period', 'p.code', 'r.company_code']);
+            ->where(fn ($q) => $q->where('p.type', 'THR')->orWhere('r.status', 'Posted'))->get(['r.employee_id', 'r.status', 'r.totals_encrypted', 'p.type', 'p.period', 'p.code', 'r.company_code', 'r.physical_location_code', 'r.payroll_location_code',
+                'r.department_code', 'r.job_title_code', 'r.job_level_code', 'r.employee_type_code', 'r.cost_center_code']);
         foreach ($rows as $r) {
             $t = json_decode($this->vault->open(SalaryVault::purpose('payroll_results.totals', $r->employee_id), $r->totals_encrypted), true, 64, JSON_THROW_ON_ERROR);
             if ($r->type === 'Salary') {
                 $this->results[$r->employee_id][$r->period] = $t;
                 $this->resultCompany[$r->employee_id][$r->period] = $r->company_code;
+                if ($r->status === 'Posted') {
+                    $this->resultJob[$r->employee_id][$r->period] = ['company' => $r->company_code, 'location' => $r->physical_location_code, 'payroll_location' => $r->payroll_location_code,
+                        'department' => $r->department_code, 'title' => $r->job_title_code, 'level' => $r->job_level_code, 'type' => $r->employee_type_code, 'cost_center' => $r->cost_center_code];
+                }
             } else {
                 // the taxable part counts for the tax of the month (THR Item Master PPh = No, Generate PPh = No; the user, 06-12-2026)
                 $this->thr[$r->employee_id][$r->period][] = ['amount' => Q::n($t['taxable'] ?? $t['total']), 'tax' => Q::n($t['pph']), 'posted' => $r->status === 'Posted', 'code' => (string) $r->code,

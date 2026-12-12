@@ -804,6 +804,38 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->api('POST', "payroll/final/{$r['id']}/cancel", ['version' => $r['version']])->assertOk();
         $this->api('GET', 'payroll/final/cases')->assertOk()->assertJsonPath('data.0.id', $pcn);
     }
+    /**
+     * A migrated PCN keeps no old values and the master already has the new company: the months before it take the job of the
+     * last posted slip, so the last month at the old company is paid there with the final tax (the user, 12-12-2026).
+     */
+    public function test_the_months_before_a_migrated_pcn_keep_the_job_of_the_last_posted_slip(): void
+    {
+        $id = $this->employee('E1', '30000000', ['join_date' => '2026-09-01']);
+        $db = DB::connection('hris');
+        $totals = fn (int $run) => app(PayrollService::class)->totals($db->table('payroll_results')->where('run_id', $run)->where('employee_id', $id)->where('status', '<>', 'Replaced')->first());
+        foreach (['2026-09', '2026-10'] as $p) {
+            $this->act($this->generate($p)->assertOk()->json('data.id'), 'post')->assertOk();
+        }
+        $old = (array) $db->table('employees')->where('id', $id)->first(['physical_location_code', 'payroll_location_code', 'department_code']);
+        $db->table('employees')->where('id', $id)->update(['company_code' => 'J26', 'department_code' => 'NEWDEPT']);
+        $db->table('transactions')->insert(['type' => '/employee_movement', 'employee_id' => $id, 'company_code' => 'J26', 'transaction_date' => '2026-11-20', 'effective_date' => '2026-12-01',
+            'status' => 'Posted', 'is_historical' => true, 'posted_at' => HrisTime::now(), 'data' => '{}', 'created_at' => HrisTime::now()]);
+        $data = app(PayrollData::class)->load([$id], '2026');
+        $this->assertSame(['O01', $old['department_code']], [$data->employee($id, '2026-11')['company'], $data->employee($id, '2026-11')['department']]);
+        $this->assertSame(['J26', 'NEWDEPT'], [$data->employee($id, '2026-12')['company'], $data->employee($id, '2026-12')['department']]);
+        $this->assertTrue($data->leavesCompany($id, '2026-11'));
+        // November at the old company, final over September to November
+        $this->generate('2026-11', ['companies' => ['J26']])->assertOk()->assertJsonPath('data.employees', 0);
+        $nov = $this->generate('2026-11')->assertOk()->assertJsonPath('data.employees', 1)->json('data.id');
+        $r = $db->table('payroll_results')->where('run_id', $nov)->where('employee_id', $id)->where('status', '<>', 'Replaced')->first();
+        $this->assertSame(['O01', $old['department_code']], [$r->company_code, $r->department_code]);
+        $this->assertSame(['Transfer', 3], [$totals($nov)['final']['reason'], $totals($nov)['final']['n']]);
+        $this->act($nov, 'post')->assertOk();
+        // December at the new company, a new tax period
+        $dec = $this->generate('2026-12', ['companies' => ['J26']])->assertOk()->assertJsonPath('data.employees', 1)->json('data.id');
+        $this->assertSame(['December', 1], [$totals($dec)['final']['reason'], $totals($dec)['final']['n']]);
+        $this->assertSame('NEWDEPT', $db->table('payroll_results')->where('run_id', $dec)->where('employee_id', $id)->value('department_code'));
+    }
     /** Joined before the cut-off day but entered after that month was posted: the days are paid the next month (as the old HRIS; the user, 08-12-2026). */
     public function test_a_hire_entered_after_the_join_month_was_posted_gets_those_days_next_month(): void
     {
