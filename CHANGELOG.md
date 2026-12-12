@@ -45,6 +45,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **api:** v1 data for the Face Card of mobile ESS
 - **pcn:** a PCN posted before its effective date waits (scheduled) and changes the employee on that date
 - **medical:** nationality criterion for medical templates; reschedule decision keeps requester reason
+- **api:** superior filters on employees, inactive detail rows and paged leave balances
 
 ### Changed
 
@@ -67,7 +68,11 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **business-trip:** upload folders from env, supplier cancellation file, notifications without the old database
 - **medical:** family ids, relations and repeated template re-generate
 - **payroll:** the yearly tax counts no income for a month posted without the employee (paid the next month) and counts an imported join month paid again by the next imported month once
+- **payroll:** a negative amount of an Income item (migrated I07 Rapel (+) -641.060) is a negative income: it lowers the gross, the BPJS TK base and the bruto, and the slip shows it as Income -641.060 (as the old HRIS)
 - **time:** leave posting, leave regulation grade groups and attendance correction setting read HRIS, not the old database
+- **payroll:** an employee without salary data (no basic salary and no posted Salary Decision up to the month) is not processed at Generate or Post and is listed in Message Error
+- **business-trip:** dashboard channel cards group by travel agent
+- **payslip:** ESS payslip components from the HRIS salary items
 
 ### Other
 

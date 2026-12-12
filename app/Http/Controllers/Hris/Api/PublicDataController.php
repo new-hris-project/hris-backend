@@ -327,11 +327,14 @@ class PublicDataController extends Controller
             return ApiClients::error(400, 'bad_request', 'type must be family, education or work-experience', ['type' => 'invalid']);
         }
 
+        // all=1: inactive rows too (like GET employees/{no}/{type}), with "active"
+        $all = $r->boolean('all');
+
         return $this->perEmployee($r, fn (array $ids) => DB::connection('hris')->table('employee_details')->where('section', $section)
-            ->where('is_active', true)->whereIn('employee_id', array_keys($ids))->orderBy('employee_id')->orderBy('sequence')->get()
+            ->when(! $all, fn ($q) => $q->where('is_active', true))->whereIn('employee_id', array_keys($ids))->orderBy('employee_id')->orderBy('sequence')->get()
             ->map(fn ($d) => ['id' => (int) $d->id, 'employee_no' => $ids[(int) $d->employee_id], 'sequence' => (int) $d->sequence, 'name' => $d->name,
                 'type_code' => $d->type_code, 'date_from' => ApiEmployees::date($d->date_from), 'date_to' => ApiEmployees::date($d->date_to),
-                'attributes' => (object) (json_decode((string) $d->data, true) ?: [])])->all());
+                'attributes' => (object) (json_decode((string) $d->data, true) ?: [])] + ($all ? ['active' => (bool) $d->is_active] : []))->all());
     }
 
     /** POST employees/ptkp {employee_no[]}: the PTKP (tax status) of today */
