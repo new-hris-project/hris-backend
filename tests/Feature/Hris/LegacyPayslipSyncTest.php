@@ -180,6 +180,11 @@ class LegacyPayslipSyncTest extends HrisTestCase
                 ['D03', 'Deduction', '200000'], ['I60', 'Employer', '100000'], ['INFO', 'Information', '1']]);
             $this->payrollResult($nov, 'E2', 'Processed', [['I01', 'Income', '9000000']]);
             app(LegacyPayslipSync::class)->run();   // adds X99 to the old components
+            // full-api (12-12-2026): the payslip reads the component settings from the HRIS Salary Items, not the old table.
+            // HRIS has no take-home-pay setting: every item counts (in the real old table take_home_pay was 1 for all 98).
+            foreach ([['I07', 'Rapel (+)', 'Income'], ['D03', 'Jamsostek 2%', 'Deduction'], ['D04', 'PPh-21', 'Deduction'], ['I60', 'Jaminan Pensiun Comp', 'Income']] as [$k, $n, $iod]) {
+                $db->table('master_records')->insert(['collection' => '/komponen_gaji', 'record_key' => $k, 'name' => $n, 'status' => 'Active', 'data' => json_encode(['iod' => $iod]), 'created_at' => HrisTime::now()]);
+            }
             $db->table('master_records')->insert(['collection' => '/bank', 'record_key' => 'BK1', 'name' => 'Bank Satu', 'status' => 'Active', 'data' => '{}', 'created_at' => HrisTime::now()]);
             $db->table('employee_bank_accounts')->insert(['employee_id' => $this->emp['E1'], 'bank_code' => 'BK1', 'account_encrypted' => 'x', 'account_hash' => 'h', 'account_last4' => '4321',
                 'account_holder' => 'Person E1', 'is_active' => 1, 'effective_from' => '2020-01-15', 'created_at' => HrisTime::now()]);
@@ -187,9 +192,10 @@ class LegacyPayslipSyncTest extends HrisTestCase
 
             $r = $get('E1', 'year=2026&month=11')->assertOk()->assertHeader('Cache-Control', 'no-store, private');
             $d = $r->json('data');
-            $this->assertSame(['2026-11-15', '2026-11-26', 10300000, 500000, 9800000], [$d['periode'], $d['tanggal_posting'], $d['total_income'], $d['total_deduction'], $d['total_thp']]);
-            // I60 is not take home pay; I07 shown as a deduction is a negative income; sorted by code
-            $this->assertSame([['I01', 'Basic Salary', 10000000], ['I07', 'Rapel (+)', -200000], ['X99', 'Transport HRIS', 500000]],
+            $this->assertSame(['2026-11-15', '2026-11-26', 10400000, 500000, 9900000], [$d['periode'], $d['tanggal_posting'], $d['total_income'], $d['total_deduction'], $d['total_thp']]);
+            // I60 (Employer) counts as take home pay like in the real old table; I07 shown as a deduction is a negative income;
+            // names from the HRIS Salary Items; sorted by code
+            $this->assertSame([['I01', 'Basic salary HRIS', 10000000], ['I07', 'Rapel (+)', -200000], ['I60', 'Jaminan Pensiun Comp', 100000], ['X99', 'Transport HRIS', 500000]],
                 array_map(fn ($x) => [$x['kode'], $x['nama'], $x['upah']], $d['income']));
             $this->assertSame([['D03', 200000], ['D04', 300000]], array_map(fn ($x) => [$x['kode'], $x['upah']], $d['deduction']));
             $this->assertSame('Bank Satu - Person E1 ****4321', $d['bank']);

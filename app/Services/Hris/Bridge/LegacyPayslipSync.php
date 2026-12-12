@@ -171,13 +171,23 @@ class LegacyPayslipSync extends LegacySync
      */
     public function components(): array
     {
-        $p = config('hris_legacy.payroll');
-        try {
-            return DB::connection(config('hris_legacy.connection'))->table("$p.mst_komponen_gaji")->get(['kode', 'nama', 'iod', 'tipe_pembayaran', 'take_home_pay'])
-                ->keyBy(fn ($c) => mb_strtoupper((string) $c->kode))->all();
-        } catch (\Throwable) {
-            return [];
+        // full-api (12-12-2026): from the HRIS Salary Items (master /komponen_gaji), no longer the old payroll_2026.mst_komponen_gaji,
+        // which the full-api refuses (NoLegacyDatabases). Compared on 12-12-2026: kode, iod and tipe_pembayaran of all 98 items are
+        // the same as the old table, and take_home_pay was 1 for every one (HRIS has no such setting, so it is 1).
+        $out = [];
+        foreach (DB::connection('hris')->table('master_records')->where('collection', '/komponen_gaji')->where('status', '!=', 'Deleted')->orderBy('id')
+            ->get(['collection', 'record_key', 'name', 'data']) as $m) {
+            $code = (string) $m->record_key;
+            if ($code === '') {
+                continue;
+            }
+            $d = $this->vault->openJson(json_decode($m->data ?: '{}', true) ?: [], SalaryVault::purpose('master_records.data', $m->collection.'|'.$m->record_key));
+            $out[mb_strtoupper($code)] = (object) ['kode' => $code, 'nama' => (string) ($m->name ?: $code),
+                'iod' => ($d['iod'] ?? '') === 'Deduction' ? 'Deduction' : 'Income',
+                'tipe_pembayaran' => in_array($d['type'] ?? null, self::PAY_TYPES, true) ? $d['type'] : 'Upah', 'take_home_pay' => 1];
         }
+
+        return $out;
     }
 
     /**

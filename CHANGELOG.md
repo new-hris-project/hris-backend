@@ -72,6 +72,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **time:** leave posting, leave regulation grade groups and attendance correction setting read HRIS, not the old database
 - **payroll:** an employee without salary data (no basic salary and no posted Salary Decision up to the month) is not processed at Generate or Post and is listed in Message Error
 - **business-trip:** dashboard channel cards group by travel agent
+- **payslip:** ESS payslip components from the HRIS salary items
 
 ### Other
 
