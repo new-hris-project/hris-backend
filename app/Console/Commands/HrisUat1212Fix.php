@@ -256,8 +256,15 @@ class HrisUat1212Fix extends Command
                 $items = $db->table('master_records')->where('collection', '/komponen_gaji')->where('status', '!=', 'Deleted')->pluck('record_key')->flip()->all();
                 \App\Services\Hris\Payroll\ThrSetup::check($data, fn (string $code) => isset($items[$code]));
                 $old = $store->query('/thr_setup')->where('record_key', 'NATAL')->lockForUpdate()->first();
-                if ($old) {
-                    $out[] = 'THR Setup NATAL: already there ('.$old->status.'), not changed';
+                $have = $old ? $store->fields($old) : null;
+                if ($old && array_intersect_key($have, $data) == $data) {
+                    $out[] = 'THR Setup NATAL: already so ('.$old->status.'), not changed';
+                } elseif ($old) {
+                    $backup[] = ['module_records', $old->id, '/thr_setup', 'NATAL', $old->version, (string) $old->data];
+                    if (! $dry) {
+                        $db->table('module_records')->where('id', $old->id)->update($store->columns('/thr_setup', 'NATAL', [], $data + $have) + ['version' => $old->version + 1, 'updated_at' => HrisTime::now()]);
+                    }
+                    $out[] = 'THR Setup NATAL: changed '.implode(', ', array_keys(array_diff_assoc(array_map('strval', $data), array_map('strval', array_intersect_key($have, $data)))));
                 } else {
                     $backup[] = ['module_records', '(new)', '/thr_setup', 'NATAL', 0, '(none)'];
                     if (! $dry) {
@@ -354,7 +361,8 @@ class HrisUat1212Fix extends Command
     /** @return array<int, array{0:string,1:string}> the rows of a TSV option (none when not given or not readable) */
     /** the old HRIS Natal group (mst_grup_tunjangan 3 with mst_tunjangan, mst_kriteria_tunjangan, mst_komponen_tunjangan) */
     private const NATAL = ['kode' => 'NATAL', 'nama' => 'THR Natal', 'jenis' => 'THR', 'komponen' => "T01 = I01+I02+I16+I99\nT04 = I31", 'agama' => 'AG001,AG002,AG003,AG004,AG006',
-        'excl_type' => 'EXP,MGN,MHS', 'tka_rule' => 'Not paid', 'ref_date' => 'Join Date', 'term_days' => '30', 'min_days' => '30', 'prorata' => 'Days worked / 365'];
+        // trainees are not employees, so no THR (the user, 12-12-2026)
+        'excl_type' => 'EXP,MGN,MHS,TRN', 'tka_rule' => 'Not paid', 'ref_date' => 'Join Date', 'term_days' => '30', 'min_days' => '30', 'prorata' => 'Days worked / 365'];
 
     /** THR NATAL for every employee, nothing saved: per religion and employee type the employees in scope, paid and with 0 */
     private function simulate(string $spec): void

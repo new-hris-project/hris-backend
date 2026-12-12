@@ -68,7 +68,11 @@ class Uat1212FixTest extends HrisTestCase
         $rows = DB::connection('hris')->table('module_records')->where('collection', '/thr_setup')->get();
         $this->assertSame([1, 'Active'], [$rows->count(), $rows[0]->status]);
         $f = app(ModuleStore::class)->fields($rows[0]);
-        $this->assertSame(["T01 = I01+I02+I16+I99\nT04 = I31", 'AG001,AG002,AG003,AG004,AG006', 'EXP,MGN,MHS', 'Not paid', 'Days worked / 365', ''], [$f['komponen'], $f['agama'], $f['excl_type'], $f['tka_rule'], $f['prorata'], (string) ($f['member'] ?? '')]);
+        // a setup made before is brought in line (the user, 12-12-2026: trainees get no THR)
+        DB::connection('hris')->table('module_records')->where('id', $rows[0]->id)->update(app(ModuleStore::class)->columns('/thr_setup', 'NATAL', [], ['excl_type' => 'EXP'] + $f));
+        $this->artisan('hris:uat-1212-fix', ['--thr-natal' => true, '--backup' => $dir])->assertSuccessful();
+        $f = app(ModuleStore::class)->fields(DB::connection('hris')->table('module_records')->where('collection', '/thr_setup')->first());
+        $this->assertSame(["T01 = I01+I02+I16+I99\nT04 = I31", 'AG001,AG002,AG003,AG004,AG006', 'EXP,MGN,MHS,TRN', 'Not paid', 'Days worked / 365', ''], [$f['komponen'], $f['agama'], $f['excl_type'], $f['tka_rule'], $f['prorata'], (string) ($f['member'] ?? '')]);
     }
 
     public function test_bali_goes_with_ntt_and_maluku_with_sulawesi(): void
