@@ -223,6 +223,14 @@ class NewEmployeeTest extends HrisTestCase
     {
         $this->bad(['profile' => ['job_level_code' => 'D1']], 'profile.job_level_code', 'Choose a job level of this job title: C1, C2.');
         $this->bad(['profile' => ['start_date' => '2026-11-02']], 'profile.start_date', 'The start date is before the join date.');
+        // payroll November closed: a late hire who started in November is taken (December pays those days too, Engine::plan;
+        // the user, 12-12-2026), an older start is refused
+        $run = DB::connection('hris')->table('payroll_runs')->insertGetId(['type' => 'Salary', 'period' => '2026-11', 'status' => 'Posted', 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
+        $r = $this->add(['profile' => ['start_date' => '2026-11-03'], 'lists' => ['id_card' => [['tipe' => 'Paspor']]]])->assertStatus(422);
+        $this->assertArrayNotHasKey('profile.start_date', $r->json('errors'));
+        DB::connection('hris')->table('payroll_runs')->where('id', $run)->update(['period' => '2026-12']);
+        $this->bad([], 'profile.start_date', 'Payroll 2026-12 is closed. The start date must be in 2027-01 or later.');
+        DB::connection('hris')->table('payroll_runs')->where('id', $run)->delete();
         $this->bad(['profile' => ['contract_end' => '2026-11-01']], 'profile.contract_end', 'The contract ends before it starts.');
         $this->bad(['profile' => ['point_of_hire_code' => 'JKT']], 'profile.point_of_hire_code', 'Choose the point of hire from the Province master.');
         $this->master('/policy', 'pay', 'pay', ['bpc_basis' => 'City']);

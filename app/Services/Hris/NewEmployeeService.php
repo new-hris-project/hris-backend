@@ -229,8 +229,11 @@ class NewEmployeeService
         if ($p['start_date'] < $p['join_date']) {
             $this->error('profile.start_date', 'The start date is before the join date.');
         }
-        // UAT New Hire II (11-12-2026): no start in a payroll month that is closed already
-        if ($p['start_date'] !== '' && ($closed = app(PayrollPeriod::class)->beforeOpen($p['start_date'], 'The start date')) !== null) {
+        // UAT New Hire II (11-12-2026): no start in a payroll month that is closed already. A late hire who started in the last
+        // closed month is taken: the first open payroll pays the days of that month too (Engine::plan, as the old HRIS; the
+        // user, 12-12-2026: "Rapel otomatis")
+        $period = app(PayrollPeriod::class);
+        if ($p['start_date'] !== '' && substr($p['start_date'], 0, 7) !== $period->closed() && ($closed = $period->beforeOpen($p['start_date'], 'The start date')) !== null) {
             $this->error('profile.start_date', $closed);
         }
         $months = (int) ($this->master('/tipe_karyawan', $p['employee_type_code'])['bulan'] ?? 0);
