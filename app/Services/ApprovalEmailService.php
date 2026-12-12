@@ -7,7 +7,7 @@ namespace App\Services;
 use RuntimeException;
 
 use App\Mail\ApprovalRequestEmail;
-use App\Models\BiodataModel;
+use App\Models\Compat\BiodataModel; // full-api: the employee (name, email) from hris_api, not mst_biodata
 use App\Models\TrnApprovalEmailTokenModel;
 use App\Models\TrnDinasCancellationModel;
 use App\Models\TrnDinasNewModel;

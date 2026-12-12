@@ -164,6 +164,18 @@ class BusinessTripTest extends HrisTestCase
         $this->assertSame($before, DB::connection('ess_transaction')->table('trn_dinas_new')->count());
     }
 
+    public function test_the_file_of_a_supplier_cancellation_can_be_opened_by_office_management(): void
+    {
+        // 12-12-2026: the refund proof Office Management attached was only visible in the mobile app
+        $this->account('om', $this->group('OM', 'Ordinary', ['/ess_transport_accommodation' => []]), ['employee_no' => 'E001']);
+        $this->signIn('om')->assertOk();
+        $this->api('GET', 'business-trip/dinas_file?type=nothing&id=1')->assertStatus(400)
+            ->assertJsonPath('success', false)->assertSee('booking_cancellation');
+        $this->api('GET', 'business-trip/dinas_file?type=booking_cancellation&id=0')->assertStatus(400)->assertJsonPath('message', 'File not found');
+        // a path that is not recorded for that cancellation is never served
+        $this->api('GET', 'business-trip/dinas_file?type=booking_cancellation&id=0&file_path=../../.env')->assertStatus(400);
+    }
+
     public function test_outside_callers_never_reach_the_old_api(): void
     {
         $this->getJson('/api/ess_dinas_trip_type')->assertStatus(404);

@@ -3,11 +3,14 @@
 namespace App\Models;
 
 // One row per email button (approve / reject). Only the SHA-256 of the token is stored; the raw token lives in the email.
-// Lives in hr_master_2026 (default connection, like notification), NOT in ess_transaction, so a write here is never in the same
-// transaction as the trip. See docs/sql/approval_email_token.sql.
+// full-api (12-12-2026): lives in ess_transaction_api (moved there from hr_master_2026), the database api-ess reads when the
+// emailed link is opened (/approval/{token}). The token is written after the trip commits (ApprovalEmailService), so it is never
+// in the same transaction as the trip. See docs/sql/approval_email_token.sql.
 class TrnApprovalEmailTokenModel extends ParentModel
 {
     const UPDATED_AT = null;
+
+    protected $connection = 'ess_transaction';
 
     protected $casts = [
         'revision' => 'integer',
@@ -19,7 +22,7 @@ class TrnApprovalEmailTokenModel extends ParentModel
     {
         parent::__construct();
         $this->fill($attributes);
-        $this->table = $this->hr_mst.'approval_email_token';
+        $this->table = 'approval_email_token';
     }
 
     public static function hash_token(string $token): string

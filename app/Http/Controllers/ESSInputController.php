@@ -868,7 +868,7 @@ class ESSInputController extends BaseController
 
     ## Create a medical template, or save a new version of it (tanggal_efektif must be 1 Jan)
     ## Payload: kode, nama, tanggal_efektif, masa_berlaku_tahun, regenerate_pcn, regenerate_keluarga,
-    ## assignment {lokasi, jenis_kelamin, status_pernikahan, grup_tingkat_jabatan, tipe_karyawan: [nilai or *]}, karyawan [nik],
+    ## assignment {lokasi, jenis_kelamin, status_pernikahan, grup_tingkat_jabatan, tipe_karyawan, kewarganegaraan (optional, WNI/WNA): [nilai or *]}, karyawan [nik],
     ## detail [{kode_medical, formula, max_amount, ..., expense [{kode_expense, max_amount, tipe_cap}]}]
     ## A version with the same tanggal_efektif is replaced while it has no balance yet, otherwise a later tanggal_efektif is needed
     public function save_ess_medical_template(Request $request)
@@ -1239,7 +1239,7 @@ class ESSInputController extends BaseController
         return $this->jsonTrue($res);
     }
 
-    ## Assigns every active employee whose 5 values match the latest version of a template, like insert_ess_medical_template_assignment
+    ## Assigns every active employee whose 6 values match the latest version of a template, like insert_ess_medical_template_assignment
     ## NIKs already on another active template's list are skipped and returned in `dilewati`
     public function generate_ess_medical_template_assignment(Request $request)
     {
@@ -1397,6 +1397,10 @@ class ESSInputController extends BaseController
                 return $item !== '';
             })));
 
+            if (empty($nilai) && in_array($field, TemplateMedicalModel::$fields_opsional)) {
+                $assignment[$field] = ['*'];
+                continue;
+            }
             if (empty($nilai)) {
                 $error[] = 'Assignment ' . str_replace('_', ' ', $field) . ' is required!';
                 continue;
@@ -1408,12 +1412,14 @@ class ESSInputController extends BaseController
 
             if ($field === 'jenis_kelamin') {
                 $salah = array_diff($nilai, ['L', 'P']);
+            } elseif ($field === 'kewarganegaraan') {
+                $salah = array_diff($nilai, array_keys(TemplateMedicalModel::$kewarganegaraan));
             } else {
                 $ada = $master[$field][0]::whereIn('kode', $nilai)->pluck('kode')->all();
                 $salah = array_diff($nilai, $ada);
             }
             if (!empty($salah)) {
-                $label = $field === 'jenis_kelamin' ? 'Jenis kelamin' : $master[$field][1];
+                $label = ['jenis_kelamin' => 'Jenis kelamin', 'kewarganegaraan' => 'Kewarganegaraan'][$field] ?? $master[$field][1];
                 $error[] = $label . ' not found: ' . implode(', ', $salah);
             }
             $assignment[$field] = $nilai;
@@ -1505,7 +1511,8 @@ class ESSInputController extends BaseController
                 ## employee types allowed to claim for the family, comma separated (or a list); empty = every type
                 'tipe_karyawan_keluarga' => is_array($row['tipe_karyawan_keluarga'] ?? null)
                     ? implode(',', array_filter(array_map('trim', $row['tipe_karyawan_keluarga'])))
-                    : ($row['tipe_karyawan_keluarga'] ?? 'PMN'),
+                    // sent empty (null after ConvertEmptyStringsToNull) = every type; PMN only when the field is left out (before: empty became PMN, 12-12-2026)
+                    : (array_key_exists('tipe_karyawan_keluarga', $row) ? (string)($row['tipe_karyawan_keluarga'] ?? '') : 'PMN'),
                 'pasangan_karyawan' => $row['pasangan_karyawan'] ?? 'suami',
                 'max_anak' => $row['max_anak'] ?? null,
                 'max_umur_anak' => $row['max_umur_anak'] ?? null,

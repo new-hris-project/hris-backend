@@ -23,6 +23,20 @@ class TrnDinasRescheduleRequestModel extends ParentModel
         return $this->hasMany(TrnDinasRescheduleItemModel::class, 'id_request', 'id');
     }
 
+    // Events holding the superior's / OM's note when they turn a request down; the request's own reason stays the requester's.
+    public const DECISION_EVENTS = ['reschedule_superior_rejected', 'reschedule_unavailable'];
+
+    // The superior's / OM's note on this request (latest decision event of its round after it was made), null when none.
+    public function decision_note(): ?string
+    {
+        if (! $this->id_round) {
+            return null;
+        }
+
+        return TrnDinasBookingEventModel::where('id_round', $this->id_round)->whereIn('tipe', self::DECISION_EVENTS)
+            ->where('created_at', '>=', $this->created_at)->orderByDesc('id')->value('alasan');
+    }
+
     public function booking(): TrnDinasTransportModel|TrnDinasHotelModel
     {
         $class = $this->item_type === 'transport' ? TrnDinasTransportModel::class : TrnDinasHotelModel::class;
