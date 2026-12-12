@@ -126,8 +126,11 @@ final class Tax
         $cost = Q::round($this->jobCost($gross, $count));
         $net = Q::sub($gross, $cost, $pension);
         $forTax = Q::add($net, $previousNet);
+        // THR and bonus are irregular income: on a death only the regular neto is made a year, the irregular neto is added once (the user, 12-12-2026)
+        $irr = $sum('irr', array_map(fn ($r) => ['irr' => $r['irr'] ?? 0], $months));
         if ($reason === 'Death') {
-            $forTax = Q::mul(Q::div($forTax, $count), 12);
+            $irrNet = Q::pos($gross) ? Q::sub($irr, Q::div(Q::mul($cost, $irr), $gross)) : Q::n(0);
+            $forTax = Q::add(Q::mul(Q::div(Q::sub($forTax, $irrNet), $count), 12), $irrNet);
         }
         $free = $this->free($status);
         $taxable = Q::max(0, Q::mul(Q::floor(Q::div(Q::sub($forTax, $free), 1000)), 1000));
@@ -143,7 +146,7 @@ final class Tax
 
         return ['n' => $count, 'bruto' => $gross, 'bj' => $cost, 'iur' => $pension, 'neto' => $net, 'prevNeto' => Q::n($previousNet), 'netoTax' => Q::round($forTax), 'pt' => $free,
             'pkp' => $taxable, 'tax' => Q::round($year['tax']), 'layers' => $year['layers'], 'prevTax' => Q::n($previousTax), 'taxDue' => Q::round($due), 'terPaid' => $paid,
-            'last' => $last, 'refund' => Q::cmp($last, 0) < 0];
+            'last' => $last, 'refund' => Q::cmp($last, 0) < 0, 'irr' => $irr];
     }
 
     /** The company pays the tax of $up; the employee pays the tax of $own. @return array{G:BigRational, N:BigRational, X:BigRational, tG:BigRational, tN:BigRational, rate:BigRational} */

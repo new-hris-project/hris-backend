@@ -774,7 +774,7 @@ class Engine
         $c = $now ?? $posted ?? ($now === null ? $this->incomeMonth($e, $p) : null) ?? $this->data->lastPosted($e['id'], $p) ?? $this->monthly($e, $p);
         $thr = $this->data->thr($e['id'], $p, $posted !== null);
 
-        return ['bruto' => Q::add($c['bruto'], $thr['amount']), 'iur' => Q::n($c['tkE']), 'ter' => Q::add($c['pph'], $thr['tax'])];
+        return ['bruto' => Q::add($c['bruto'], $thr['amount']), 'iur' => Q::n($c['tkE']), 'ter' => Q::add($c['pph'], $thr['tax']), 'irr' => Q::n($thr['amount'])];
     }
 
     private function withGrossUp(array $e, string $p, array $x): array
