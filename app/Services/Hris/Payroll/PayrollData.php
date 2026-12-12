@@ -45,6 +45,9 @@ class PayrollData
     /** @var array<int, array<string, array<string, string>>> employee id => month => the job of its posted salary slip */
     private array $resultJob = [];
 
+    /** @var array<int, array<string, bool>> employee id => month => its posted salary slip is imported history */
+    private array $resultHistorical = [];
+
     /** @var array<int, array<string, array>> */
     private array $thr = [];
 
@@ -71,7 +74,7 @@ class PayrollData
 
     public function load(?array $ids, string $year): static
     {
-        $this->rows = $this->results = $this->thr = $this->employees = $this->masters = $this->criteria = $this->annualRates = $this->resultCompany = $this->resultJob = [];
+        $this->rows = $this->results = $this->thr = $this->employees = $this->masters = $this->criteria = $this->annualRates = $this->resultCompany = $this->resultJob = $this->resultHistorical = [];
         $this->masters();
         $db = $this->db();
         $this->postedMonths = array_flip($db->table('payroll_runs')->where('type', 'Salary')->whereIn('status', ['Posted', 'Transferred', 'Paid'])->whereBetween('period', [$year.'-01', $year.'-12'])->distinct()->pluck('period')->all());
@@ -90,6 +93,14 @@ class PayrollData
             $this->transactions($part);
             $this->assignments($part);
             $this->loadResults($part, $year);
+        }
+        // an imported join month that the next imported month paid again is no income of its own for the tax (2026060747, the user 12-12-2026)
+        foreach ($this->resultHistorical as $id => $months) {
+            foreach (array_keys($months) as $p) {
+                if ($this->carriedJoin($id, $p)) {
+                    $this->results[$id][$p] = array_merge($this->results[$id][$p], ["bruto" => "0", "tkE" => "0"]);
+                }
+            }
         }
         // the medical claims of ESS to pay (EssMedicalPull, the user, 05-12-2026)
         foreach (['/cnb_exception' => 'exceptions', '/tp_ik_rate' => 'rates', EssMedicalPull::COLLECTION => 'medical'] as $collection => $kind) {
@@ -748,6 +759,18 @@ class PayrollData
         return $this->results[$id][$p] ?? null;
     }
 
+    /**
+     * An imported (old HRIS) slip of the join month of someone who joined on or after the cut-off day, when the next month is
+     * imported too: the old HRIS paid that month again with the next one (its TER base has it), as HRIS defers it. The tax of the
+     * year counts it once (as Blue: 32 of 34 such joiners of 2026; the user, 12-12-2026).
+     */
+    public function carriedJoin(int $id, string $p): bool
+    {
+        $e = $this->employees[$id] ?? null;
+
+        return $e !== null && isset($this->resultHistorical[$id][$p], $this->resultHistorical[$id][Rules::month($p, 1)]) && $this->rules->deferred($e['join'], $e['resign'], $p);
+    }
+
     /** The salary of month $p is posted (for anyone). */
     public function monthPosted(string $p): bool
     {
@@ -1048,13 +1071,16 @@ class PayrollData
         $rows = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->whereIn('r.employee_id', $ids)->where('r.status', '<>', 'Replaced')
             ->whereIn('p.type', ['Salary', 'THR'])->whereBetween('p.period', [$year.'-01', $year.'-12'])
             ->where(fn ($q) => $q->where('p.type', 'THR')->orWhere('r.status', 'Posted'))->get(['r.employee_id', 'r.status', 'r.totals_encrypted', 'p.type', 'p.period', 'p.code', 'r.company_code', 'r.physical_location_code', 'r.payroll_location_code',
-                'r.department_code', 'r.job_title_code', 'r.job_level_code', 'r.employee_type_code', 'r.cost_center_code']);
+                'r.department_code', 'r.job_title_code', 'r.job_level_code', 'r.employee_type_code', 'r.cost_center_code', 'p.is_historical']);
         foreach ($rows as $r) {
             $t = json_decode($this->vault->open(SalaryVault::purpose('payroll_results.totals', $r->employee_id), $r->totals_encrypted), true, 64, JSON_THROW_ON_ERROR);
             if ($r->type === 'Salary') {
                 $this->results[$r->employee_id][$r->period] = $t;
                 $this->resultCompany[$r->employee_id][$r->period] = $r->company_code;
                 if ($r->status === 'Posted') {
+                    if ($r->is_historical) {
+                        $this->resultHistorical[$r->employee_id][$r->period] = true;
+                    }
                     $this->resultJob[$r->employee_id][$r->period] = ['company' => $r->company_code, 'location' => $r->physical_location_code, 'payroll_location' => $r->payroll_location_code,
                         'department' => $r->department_code, 'title' => $r->job_title_code, 'level' => $r->job_level_code, 'type' => $r->employee_type_code, 'cost_center' => $r->cost_center_code];
                 }

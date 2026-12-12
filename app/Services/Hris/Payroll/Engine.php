@@ -749,12 +749,16 @@ class Engine
     }
 
     /**
-     * A month for the yearly tax: as posted; otherwise the PPh-21 Income Master of the month; otherwise as the last posted
-     * month of the year; otherwise calculated now.
+     * A month for the yearly tax: as posted; otherwise the PPh-21 Income Master of the month; otherwise nothing when the salary
+     * of the month is posted for others but not for this employee (not paid that month: 2026020193, the user 12-12-2026);
+     * otherwise as the last posted month of the year; otherwise calculated now.
      */
     private function paidMonth(array $e, string $p, ?array $now): array
     {
         $posted = $now === null ? $this->data->posted($e['id'], $p) : null;
+        if ($now === null && $posted === null && $this->data->monthPosted($p) && $this->incomeMonth($e, $p) === null) {
+            $posted = ['bruto' => 0, 'tkE' => 0, 'pph' => 0];
+        }
         $c = $now ?? $posted ?? ($now === null ? $this->incomeMonth($e, $p) : null) ?? $this->data->lastPosted($e['id'], $p) ?? $this->monthly($e, $p);
         $thr = $this->data->thr($e['id'], $p, $posted !== null);
 

@@ -185,6 +185,13 @@ class FinalTaxService
         $this->data->load([$c['employee_id']], substr($c['period'], 0, 4));
         $year = (int) substr($c['period'], 0, 4);
         $months = $this->months($c['employee_id'], $c['resign_date'], $c['period']);
+        $source = $this->source($months);
+        // an imported join month paid again with the next imported month counts once (PayrollData::carriedJoin)
+        foreach ($months as $k => $m) {
+            if ($this->data->carriedJoin($c['employee_id'], $m['p'])) {
+                $months[$k] = array_merge($m, ['b' => Q::n($m['thr']), 'C' => Q::n($m['thr']), 'X' => Q::n(0), 'iur' => Q::n(0), 'iurC' => Q::n(0)]);
+            }
+        }
         $last = end($months);
         if (! $last || $last['p'] !== $c['period'] || $last['ptkp'] === null) {
             throw new HrisStop(409, 'NOT_READY', $c['employee_no'].': the last paid month is not found.');
@@ -207,7 +214,6 @@ class FinalTaxService
         $from = min($to, $gap ? $firstPaid : $joined);
         $paid = array_filter($months, fn ($m) => (int) substr($m['p'], 5) >= $from && (int) substr($m['p'], 5) <= $to);
         $count = $this->data->taxMonths(['join' => $c['join_date'], 'resign' => $c['resign_date']], $year, $from, $to, array_map(fn ($m) => Q::add($m['b'], $m['X']), $paid));
-        $source = $this->source($months);
         $months = array_values(array_filter($months, fn ($m) => (int) substr($m['p'], 5) >= $joined));
         $sum = fn (string $k, array $rows) => Q::add(0, ...array_column($rows, $k));
         $earlier = array_slice($months, 0, -1);

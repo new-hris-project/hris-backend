@@ -836,6 +836,54 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertSame(['December', 1], [$totals($dec)['final']['reason'], $totals($dec)['final']['n']]);
         $this->assertSame('NEWDEPT', $db->table('payroll_results')->where('run_id', $dec)->where('employee_id', $id)->value('department_code'));
     }
+
+    /** Not paid in a month whose salary was posted for others (entered later, paid the next month): no income of that month in the final tax (2026020193, the user 12-12-2026). */
+    public function test_a_month_posted_without_the_employee_is_no_income_in_the_final_tax(): void
+    {
+        $this->employee('E0');
+        $this->act($this->generate('2026-09')->assertOk()->json('data.id'), 'post')->assertOk();
+        $id = $this->employee('E1', '8000000', ['join_date' => '2026-09-01']);
+        $db = DB::connection('hris');
+        $totals = fn (int $run) => app(PayrollService::class)->totals($db->table('payroll_results')->where('run_id', $run)->where('employee_id', $id)->where('status', '<>', 'Replaced')->first());
+        $oct = $this->generate('2026-10')->assertOk()->json('data.id');
+        $this->act($oct, 'post')->assertOk();
+        $db->table('employees')->where('id', $id)->update(['resign_date' => '2026-11-20']);
+        $nov = $this->generate('2026-11')->assertOk()->json('data.id');
+        $f = $totals($nov)['final'];
+        // September was paid with October: not taxed again, and no TER of September counts as paid
+        // the job cost months follow the policy (here From the join month: September to November)
+        $this->assertSame(['Resign', 3], [$f['reason'], $f['n']]);
+        $this->assertSame((string) Q::add($totals($oct)['bruto'], $totals($nov)['bruto']), (string) Q::n($f['bruto']));
+        $this->assertSame((string) Q::n($totals($oct)['pph']), (string) Q::n($f['terPaid']));
+    }
+
+    /** An imported join month after the cut-off day that the next imported month paid again counts once in the tax of the year (2026060747, the user 12-12-2026). */
+    public function test_an_imported_join_month_paid_again_next_month_counts_once(): void
+    {
+        $id = $this->employee('E1', '12000000', ['join_date' => '2026-09-01']);
+        $db = DB::connection('hris');
+        $totals = fn (int $run) => app(PayrollService::class)->totals($db->table('payroll_results')->where('run_id', $run)->where('employee_id', $id)->where('status', '<>', 'Replaced')->first());
+        $runs = [];
+        foreach (['2026-09', '2026-10'] as $p) {
+            $runs[$p] = $this->generate($p)->assertOk()->json('data.id');
+            $this->act($runs[$p], 'post')->assertOk();
+        }
+        // as imported from the old HRIS: joined after the cut-off day, the join month has its own slip
+        $db->table('employees')->where('id', $id)->update(['join_date' => '2026-09-20']);
+        $db->table('payroll_runs')->whereIn('id', $runs)->update(['is_historical' => true]);
+        $data = app(PayrollData::class)->load([$id], '2026');
+        $this->assertTrue($data->carriedJoin($id, '2026-09'));
+        $this->assertTrue(Q::zero($data->posted($id, '2026-09')['bruto']));
+        $this->assertSame((string) Q::n($totals($runs['2026-09'])['pph']), (string) Q::n($data->posted($id, '2026-09')['pph']));
+        $db->table('payroll_runs')->where('id', $runs['2026-10'])->update(['is_historical' => false]);
+        $this->assertFalse(app(PayrollData::class)->load([$id], '2026')->carriedJoin($id, '2026-09'));
+        $db->table('payroll_runs')->where('id', $runs['2026-10'])->update(['is_historical' => true]);
+        $db->table('employees')->where('id', $id)->update(['resign_date' => '2026-11-20']);
+        $nov = $this->generate('2026-11')->assertOk()->json('data.id');
+        $f = $totals($nov)['final'];
+        $this->assertSame((string) Q::add($totals($runs['2026-10'])['bruto'], $totals($nov)['bruto']), (string) Q::n($f['bruto']));
+        $this->assertSame((string) Q::add($totals($runs['2026-09'])['pph'], $totals($runs['2026-10'])['pph']), (string) Q::n($f['terPaid']));
+    }
     /** Joined before the cut-off day but entered after that month was posted: the days are paid the next month (as the old HRIS; the user, 08-12-2026). */
     public function test_a_hire_entered_after_the_join_month_was_posted_gets_those_days_next_month(): void
     {
