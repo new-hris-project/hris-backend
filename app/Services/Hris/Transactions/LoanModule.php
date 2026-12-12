@@ -54,7 +54,16 @@ class LoanModule extends Module
         if ($closed = app(\App\Services\Hris\PayrollPeriod::class)->beforeOpen($data['effective_date'] ?? null, 'The first deduction period')) {
             $out['effective_date'] = $closed;
         }
-        if ($this->policies->value('loan', 'multi') !== 'Yes' && $this->hasLoan($employee, $id)) {
+        // Loan Type › Allowed Locations / Allowed Job Levels (the user, 12-12-2026: e.g. MOP/HT not for corporate, FKO level E
+        // and below); an empty list means any. Checked at save and upload (both go through these problems).
+        $type = $this->master('/tipe_pinjaman', (string) ($data['loan_type'] ?? '')) ?? [];
+        $list = fn (string $k) => array_values(array_filter(array_map('trim', explode(',', (string) ($type[$k] ?? ''))), fn ($x) => $x !== ''));
+        if (($locs = $list('allowed_locations')) && ! in_array((string) $employee->physical_location_code, $locs, true)) {
+            $out['loan_type'] = 'This loan type is not for work location '.($employee->physical_location_code ?: '-').' (Loan Type › Allowed Locations).';
+        } elseif (($lvls = $list('allowed_levels')) && ! in_array((string) $employee->job_level_code, $lvls, true)) {
+            $out['loan_type'] = 'This loan type is not for job level '.($employee->job_level_code ?: '-').' (Loan Type › Allowed Job Levels).';
+        }
+        if (! isset($out['loan_type']) && $this->policies->value('loan', 'multi') !== 'Yes' && $this->hasLoan($employee, $id)) {
             $out['loan_type'] = 'This employee already has an active loan (Loan Policy).';
         }
         if (($data['loan_by'] ?? '') === 'By Amount') {

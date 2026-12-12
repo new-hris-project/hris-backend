@@ -48,9 +48,6 @@
      "Postponed 1 month"
     ]
    },
-   "pcn_kpp_months": {
-    "type": "num"
-   },
    "pcn_kpp_close": {
     "type": "num"
    },
@@ -280,7 +277,8 @@
     "type": "sel",
     "options": [
      "Employee only",
-     "Employee and dependents (PTKP)"
+     "Employee and dependents (PTKP)",
+     "Employee and living family (Business Group)"
     ]
    },
    "bpc_resign": {

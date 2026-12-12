@@ -454,4 +454,16 @@ class NewEmployeeTest extends HrisTestCase
             ->map(fn ($a) => $a->type.' '.($a->type === 'KPP' ? $a->code : $a->registration_code))->all();
         $this->assertSame(['KPP K2', 'BPJS_HEALTH NK2', 'BPJS_EMPLOYMENT NT2'], $codes);
     }
+
+    public function test_the_salary_template_follows_the_members_of_company_location_and_employment_type(): void
+    {
+        // Salary Template › Members (the user, 12-12-2026): the row that matches the most ticked lists wins
+        $this->master('/template_gaji', 'GEN', 'General', ['tpl_items' => 'I01,I13,I31,I50,I51,D01', 'kode_perusahaan' => '']);
+        $put = fn (array $value, int $version) => $this->api('PUT', 'settings/values/salTplMem', ['version' => $version, 'value' => $value])->assertOk();
+        $put([['tpl' => 'SIL', 'co' => ['ZZZ'], 'loc' => [], 'typ' => []]], 0);
+        $this->add()->assertStatus(422)->assertJsonPath('errors', fn ($e) => str_contains(json_encode($e), 'No salary template matches company'));
+        $put([['tpl' => 'SIL', 'co' => ['O01'], 'loc' => [], 'typ' => []], ['tpl' => 'GEN', 'co' => ['O01'], 'loc' => [], 'typ' => ['PRB']]], 1);
+        $this->posted();
+        $this->assertSame('GEN', DB::connection('hris')->table('employee_assignments')->where('type', 'SALARY_TEMPLATE')->value('code'));
+    }
 }

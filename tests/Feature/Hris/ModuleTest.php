@@ -159,6 +159,9 @@ class ModuleTest extends HrisTestCase
         $data = ['code' => 'I12', 'type' => 'Fixed amount', 'amount' => '7319555', 'from' => '2026-11-01', 'reason' => 'Rahasia pribadi'];
         $post('/cnb_exception', $data)->assertStatus(422);
         $post('/cnb_exception', ['type' => 'Other'] + $data, 'E1')->assertStatus(422);
+        // an item by schedule is entered in Salary by Schedule, not in the C&B Diary (the user, 12-12-2026)
+        $this->master('/komponen_gaji', 'I14', ['metode' => 'Items by Schedule']);
+        $post('/cnb_exception', ['code' => 'I14'] + $data, 'E1')->assertStatus(422)->assertJsonPath('message', 'Code: an item by schedule is entered in Salary by Schedule, not in the C&B Diary.');
         $request = (string) Str::uuid();
         $r = $post('/cnb_exception', $data, 'E1', $request)->assertStatus(201)->json('data');
         $this->assertSame($r['id'], $post('/cnb_exception', $data, 'E1', $request)->assertStatus(200)->json('data.id'));

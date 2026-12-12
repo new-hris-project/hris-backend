@@ -339,11 +339,13 @@ class ModuleController extends HrisController
 
                 return;
             }
-            // C&B Diary: only salary items by criteria or by schedule (UAT 11-12-2026)
+            // C&B Diary: only salary items by criteria (UAT 11-12-2026; the user, 12-12-2026: an item by schedule is entered in
+            // Salary by Schedule, not in the C&B Diary)
             $item = json_decode((string) $this->db()->table('master_records')->where('collection', '/komponen_gaji')->where('record_key', (string) ($data['code'] ?? ''))
                 ->where('status', 'Active')->value('data'), true) ?: [];
-            if (! in_array($item['metode'] ?? '', ['Items by Criteria', 'Items by Schedule'], true)) {
-                throw new HrisStop(422, 'CODE', 'Code: choose a salary item with method Items by Criteria or Items by Schedule.');
+            if (($item['metode'] ?? '') !== 'Items by Criteria') {
+                throw new HrisStop(422, 'CODE', ($item['metode'] ?? '') === 'Items by Schedule'
+                    ? 'Code: an item by schedule is entered in Salary by Schedule, not in the C&B Diary.' : 'Code: choose a salary item with method Items by Criteria.');
             }
 
             return;

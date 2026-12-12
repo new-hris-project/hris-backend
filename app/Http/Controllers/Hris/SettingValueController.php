@@ -17,7 +17,7 @@ use Illuminate\Http\Request;
 class SettingValueController extends HrisController
 {
     /** setting => [menu, must be a list] */
-    private const KEYS = ['ltaArea' => ['/bpc_rate', true], 'ltaMx' => ['/bpc_rate', true], 'kppMem' => ['/kpp', true], 'nppTkMem' => ['/npp_bpjs_tk', true], 'nppKesMem' => ['/npp_bpjs_kes', true], 'sevTab' => ['/severance_setup', false],
+    private const KEYS = ['ltaArea' => ['/bpc_rate', true], 'ltaMx' => ['/bpc_rate', true], 'kppMem' => ['/kpp', true], 'nppTkMem' => ['/npp_bpjs_tk', true], 'nppKesMem' => ['/npp_bpjs_kes', true], 'salTplMem' => ['/template_gaji', true], 'sevTab' => ['/severance_setup', false],
         'so' => ['/so_setup', true], 'bpjsPay' => ['/bpjs_premium', false], 'sev' => ['/severance', true],
         // the logo and the name of the company on the screens (the user, 05-12-2026)
         'brand' => ['/brand_setting', false],

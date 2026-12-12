@@ -89,6 +89,48 @@ final class Membership
     }
 
     /**
+     * The salary template of an employee from Salary Template › Members (the user, 12-12-2026): rows {tpl, co, loc, typ} of
+     * company, work location and employment type; a list without ticks means any; the row that matches the most filled lists
+     * wins. Null when the setting has no rows yet (the template is chosen by hand, as before); refused when no row matches.
+     *
+     * @param array{company:string, location:string, type:string} $e
+     */
+    public static function salaryTemplate(array $e): ?string
+    {
+        $rows = self::setting('salTplMem');
+        if (! $rows) {
+            return null;
+        }
+        $best = null;
+        $score = -1;
+        foreach ($rows as $m) {
+            $code = (string) ($m['tpl'] ?? '');
+            if ($code === '') {
+                continue;
+            }
+            $n = 0;
+            foreach (['company' => 'co', 'location' => 'loc', 'type' => 'typ'] as $k => $col) {
+                $list = array_map('strval', (array) ($m[$col] ?? []));
+                if (! $list) {
+                    continue;
+                }
+                if (! in_array((string) ($e[$k] ?? ''), $list, true)) {
+                    continue 2;
+                }
+                $n++;
+            }
+            if ($n > $score) {
+                [$best, $score] = [$code, $n];
+            }
+        }
+        if ($best === null) {
+            throw new HrisStop(409, 'NO_MAPPING', "No salary template matches company {$e['company']}, work location {$e['location']} and employment type {$e['type']}. Set it in Salary Template › Members first.");
+        }
+
+        return $best;
+    }
+
+    /**
      * The PPh 21 template of a company: the active template that has the company in its members (the user, 11-12-2026; one
      * template may serve several companies). Refused when no template or more than one has the company.
      */

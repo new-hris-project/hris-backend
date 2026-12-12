@@ -386,6 +386,18 @@ class NewEmployeeService
     private function salary(array &$d): void
     {
         $s = &$d['salary'];
+        // the template follows Salary Template › Members by company, work location and employment type (the user, 12-12-2026)
+        try {
+            $auto = Membership::salaryTemplate(['company' => (string) ($d['profile']['company_code'] ?? ''), 'location' => (string) ($d['profile']['physical_location_code'] ?? ''),
+                'type' => (string) ($d['profile']['employee_type_code'] ?? '')]);
+        } catch (HrisStop $x) {
+            $this->error('salary.template', $x->getMessage());
+
+            return;
+        }
+        if ($auto !== null) {
+            $s['template'] = $auto;
+        }
         $own = $this->masters('/template_gaji', fn ($m) => in_array($m['kode_perusahaan'] ?? '', ['', null, $d['profile']['company_code']], true), true);
         if ($s['template'] === '' && count($own) === 1) {
             $s['template'] = (string) array_key_first($own);

@@ -293,6 +293,30 @@
      "type": "ref",
      "required": false,
      "ref": "/unit_bisnis"
+    },
+    "bpc_spouse": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    "bpc_parents": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "No",
+      "Yes"
+     ]
+    },
+    "bpc_child_max": {
+     "type": "num",
+     "required": false
+    },
+    "bpc_child_age": {
+     "type": "num",
+     "required": false
     }
    },
    "extra": [],
@@ -2453,6 +2477,16 @@
       "Yes",
       "No"
      ]
+    },
+    "allowed_locations": {
+     "type": "refs",
+     "ref": "/lokasi",
+     "required": false
+    },
+    "allowed_levels": {
+     "type": "refs",
+     "ref": "/tingkat_jabatan",
+     "required": false
     }
    },
    "extra": [],

@@ -55,6 +55,20 @@ class UatNotesTest extends HrisTestCase
         $this->add('/employee_loan', ['effective_date' => '2026-12-01'] + $loan)->assertStatus(201);
     }
 
+    public function test_a_loan_type_can_be_limited_to_locations_and_job_levels(): void
+    {
+        // the user, 12-12-2026: Loan Type › Allowed Locations / Allowed Job Levels; empty = any
+        $loan = ['loan_type' => 'L01', 'handover_date' => '2026-12-01', 'effective_date' => '2026-12-01', 'total' => '1200000', 'tenor' => '12', 'amount_per_month' => '100000'];
+        $this->master('/lokasi', 'KP02', 'Name KP02');
+        $this->master('/tingkat_jabatan', 'E1', 'Name E1');
+        $this->master('/tipe_pinjaman', 'L01', 'Name L01', ['allowed_locations' => 'KP02']);
+        $this->add('/employee_loan', $loan)->assertStatus(422)->assertJsonPath('errors.loan_type.0', 'This loan type is not for work location KP01 (Loan Type › Allowed Locations).');
+        $this->master('/tipe_pinjaman', 'L01', 'Name L01', ['allowed_locations' => 'KP01,KP02', 'allowed_levels' => 'E1']);
+        $this->add('/employee_loan', $loan)->assertStatus(422)->assertJsonPath('errors.loan_type.0', 'This loan type is not for job level C2 (Loan Type › Allowed Job Levels).');
+        $this->master('/tipe_pinjaman', 'L01', 'Name L01', ['allowed_locations' => 'KP01', 'allowed_levels' => 'C2,E1']);
+        $this->add('/employee_loan', $loan)->assertStatus(201);
+    }
+
     public function test_termination_dates_follow_the_open_payroll_month_and_the_notice_is_not_checked(): void
     {
         $this->master('/policy', 'trm', 'Termination', ['notice' => 30]);

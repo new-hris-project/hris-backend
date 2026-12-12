@@ -913,6 +913,8 @@ class PayrollData
             $persons = 1;
             if ($policy['bpc_persons'] === 'Employee and dependents (PTKP)' && preg_match('#^(TK|K)/(\d)#', $this->taxStatus($e['id'], $pay), $m)) {
                 $persons += ($m[1] === 'K' ? 1 : 0) + (int) $m[2];
+            } elseif ($policy['bpc_persons'] === 'Employee and living family (Business Group)') {
+                $persons += $this->leaveFamily($e, $pay);
             }
 
             return ['months' => $count, 'rate' => $rate, 'persons' => $persons, 'location' => $last,
@@ -921,6 +923,46 @@ class PayrollData
         }
 
         return $none;
+    }
+
+    /**
+     * The family members counted for the BPC (the user, 12-12-2026): living members only (Alive not No, no date of death
+     * before the payment), by the rules of the business group of the company (Business Group: BPC spouse, parents, maximum
+     * children and the age of a child, empty = no limit). Default: spouse and children, no parents.
+     */
+    private function leaveFamily(array $e, string $pay): int
+    {
+        $group = $this->masters['/group_bisnis'][(string) ($this->masters['/perusahaan'][$e['company']]['kode_grup_bisnis'] ?? '')] ?? [];
+        $spouse = ($group['bpc_spouse'] ?? '') !== 'No';
+        $parents = ($group['bpc_parents'] ?? '') === 'Yes';
+        $maxChild = is_numeric($group['bpc_child_max'] ?? null) ? max(0, (int) $group['bpc_child_max']) : null;
+        $age = is_numeric($group['bpc_child_age'] ?? null) && (int) $group['bpc_child_age'] > 0 ? (int) $group['bpc_child_age'] : null;
+        $n = ['Spouse' => 0, 'Child' => 0, 'Parent' => 0];
+        $rows = $this->db()->table('employee_details')->where('employee_id', $e['id'])->where('section', 'family')->where('is_active', true)->orderBy('sequence')->get(['type_code', 'data']);
+        foreach ($rows as $r) {
+            $d = json_decode((string) $r->data, true) ?: [];
+            $rel = \App\Services\Hris\NewEmployeeService::relationRole((string) ($r->type_code ?: ($d['rel'] ?? '')));
+            $dead = ($d['hidup'] ?? '') === 'No' || (($d['tgl_wafat'] ?? '') !== '' && $d['tgl_wafat'] <= $pay);
+            if ($dead) {
+                continue;
+            }
+            if ($rel === 'Spouse' && $spouse) {
+                $n['Spouse'] = 1;
+            } elseif (($rel === 'Father' || $rel === 'Mother') && $parents) {
+                $n['Parent']++;
+            } elseif ($rel === 'Child') {
+                $born = (string) ($d['tgl'] ?? '');
+                if ($age !== null && ($born === '' || Rules::months($born, $pay) >= $age * 12)) {
+                    continue;
+                }
+                $n['Child']++;
+            }
+        }
+        if ($maxChild !== null) {
+            $n['Child'] = min($n['Child'], $maxChild);
+        }
+
+        return array_sum($n);
     }
 
     public function master(string $collection, string $code): array
