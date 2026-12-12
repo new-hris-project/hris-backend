@@ -39,6 +39,9 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **full-api:** Evan team modules without old databases; C&B Proposal Settings and payroll endpoints for the portal
 - **uat:** hris:uat-data-fix fills the points of job levels without points (1A-5E in the C bands, I2, J after I1)
 - **full-api:** recruitment masters, HRIS member rules for C&B, Time Management via ESS API
+- **uat:** hris:uat-data-fix sets Golongan Job Level Group MGR to E
+- **installer:** hris:legal-masters export/import of the legal and general masters for a new installation (tax, BPJS, minimum wages, general lists; no company, employee or salary data)
+- **pph21-final:** a move to another company that came after the last month at the old company was posted is a PPh21 Final case (reason Transfer, old company, months at the old company; id = the PCN to the new company)
 - **api:** v1 data for the Face Card of mobile ESS
 
 ### Changed
@@ -57,6 +60,8 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **hris:** key change covers daily wages and old payslips; PDC shows the last 4 of a number as stored; tests follow the UAT rules (PDC approval, loan installment rounded down, schedule items, C&B exception items)
 - **so:** a job level without points stays a valid start/end of a job title range; slots without a job title are marked needs_mapping
 - **business-trip:** city check and hotel GL initials on the HRIS masters
+- **payroll:** the months before a migrated PCN (no old values kept) take the job of the last posted slip, so Generate again pays the last month at the old company with the final Transfer tax
+- **business-trip:** issued replacement waits for its own realisation; rejected reschedule per side
 
 ### Other
 

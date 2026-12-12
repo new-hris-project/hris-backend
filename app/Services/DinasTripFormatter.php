@@ -70,6 +70,8 @@ class DinasTripFormatter
             'revision' => $trip->revision,
             'status' => $trip->status,
             'badges' => $this->badges($trip),
+            // Which side holds the rejected reschedule behind the "Reschedule Rejected" badge: transport, hotel or both.
+            'reschedule_rejected_sides' => $this->rejected_reschedule_sides($trip),
             'is_ongoing' => $this->is_ongoing($trip),
             'ever_approved_final' => $trip->ever_approved_final,
             'start_date' => $trip->start_date,
@@ -125,7 +127,7 @@ class DinasTripFormatter
     {
         return match ($trip->status) {
             TrnDinasNewModel::STATUS_PENDING_SUPERIOR, TrnDinasNewModel::STATUS_PENDING_OM => ['Pending'],
-            TrnDinasNewModel::STATUS_APPROVED => $this->has_rejected_reschedule($trip) ? ['Trip Approved', 'Reschedule Rejected'] : ['Trip Approved'],
+            TrnDinasNewModel::STATUS_APPROVED => $this->rejected_reschedule_sides($trip) !== [] ? ['Trip Approved', 'Reschedule Rejected'] : ['Trip Approved'],
             TrnDinasNewModel::STATUS_FINISHED => ['Finished'],
             TrnDinasNewModel::STATUS_REJECTED => ['Rejected'],
             TrnDinasNewModel::STATUS_CANCELED => ['Canceled'],
@@ -134,21 +136,26 @@ class DinasTripFormatter
     }
 
     /**
-     * Whether an active item has a reschedule its superior rejected. The list reads the counts from DinasListQueryService::with_counts;
-     * the detail reads the loaded rows (DETAIL_WITH). With neither loaded it returns false rather than query per trip.
+     * Sides (transport, hotel) with an active item whose reschedule the superior rejected. The list reads the counts from
+     * DinasListQueryService::with_counts; the detail reads the loaded rows (DETAIL_WITH). With neither loaded it returns [] rather
+     * than query per trip.
+     *
+     * @return array<int, string>
      */
-    private function has_rejected_reschedule(TrnDinasNewModel $trip): bool
+    private function rejected_reschedule_sides(TrnDinasNewModel $trip): array
     {
         if (isset($trip->rejected_reschedule_transport_count) || isset($trip->rejected_reschedule_hotel_count)) {
-            return (int) $trip->rejected_reschedule_transport_count + (int) $trip->rejected_reschedule_hotel_count > 0;
+            return array_keys(array_filter(['transport' => (int) $trip->rejected_reschedule_transport_count > 0,
+                'hotel' => (int) $trip->rejected_reschedule_hotel_count > 0]));
         }
         if (! $trip->relationLoaded('destinations')) {
-            return false;
+            return [];
         }
+        $legs = $trip->destinations->whereNull('canceled_at');
+        $has = fn (string $relation): bool => $legs->contains(fn ($leg): bool => $leg->{$relation}->whereNull('canceled_at')->contains(
+            fn ($row): bool => $row->relationLoaded('rejected_reschedule') && $row->rejected_reschedule !== null));
 
-        return $trip->destinations->whereNull('canceled_at')->contains(
-            fn ($leg): bool => $leg->transports->concat($leg->hotels)->whereNull('canceled_at')->contains(
-                fn ($row): bool => $row->relationLoaded('rejected_reschedule') && $row->rejected_reschedule !== null));
+        return array_keys(array_filter(['transport' => $has('transports'), 'hotel' => $has('hotels')]));
     }
 
     /**
@@ -292,6 +299,8 @@ class DinasTripFormatter
             'revision' => $trip->revision,
             'status' => $trip->status,
             'badges' => $this->badges($trip),
+            // Which side holds the rejected reschedule behind the "Reschedule Rejected" badge: transport, hotel or both.
+            'reschedule_rejected_sides' => $this->rejected_reschedule_sides($trip),
             'is_ongoing' => $this->is_ongoing($trip),
             'is_finished' => $trip->is_finished,
             'ever_approved_final' => $trip->ever_approved_final,
@@ -515,6 +524,9 @@ class DinasTripFormatter
                 'biaya_reschedule' => $row->active_reschedule->biaya_reschedule,
                 // Passenger link ids that already have a replacement ticket staged; web must not read issued_values for this.
                 'replaced_passengers' => $row->active_reschedule->items->whereNotNull('issued_values')->pluck('id_passenger_link')->map(fn ($id): int => (int) $id)->values()->all()] : null,
+            // The superior rejected a reschedule of this row: it keeps its booking and cannot be rescheduled again.
+            'reschedule_rejected' => $row->relationLoaded('rejected_reschedule') && $row->rejected_reschedule
+                ? ['id' => $row->rejected_reschedule->id, 'reason' => $row->rejected_reschedule->reason] : null,
             'capabilities' => $this->booking_capabilities($row, $trip),
             'pending_change' => $row->pending_change,
             'booking_file_path' => $row->booking_file_path,

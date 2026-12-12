@@ -285,6 +285,10 @@ class DinasRescheduleService
         foreach ($request->items as $replacement) {
             $link = $row->passengers()->where('id', $replacement->id_passenger_link)->firstOrFail();
             $link->forceFill($replacement->issued_values);
+            // The replacement is a new purchase: it waits for its own realisation (the old date belonged to the old ticket).
+            if ($link->tanggal_realisasi !== null && ! array_key_exists('tanggal_realisasi', $replacement->issued_values)) {
+                $link->tanggal_realisasi = null;
+            }
             $link->biaya_reschedule = $request->biaya_reschedule; // the fee OM set at process applies to every passenger on this ticket
             (new DinasBookingService())->recompute_harga_refund($link);
             $link->save();

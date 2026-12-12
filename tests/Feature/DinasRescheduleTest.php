@@ -117,6 +117,22 @@ class DinasRescheduleTest extends DinasDatabaseTestCase
         $this->assertSame(25, $request->fresh()->biaya_reschedule);
     }
 
+    public function test_issued_replacement_waits_for_its_own_realisation(): void
+    {
+        [$row, $passenger, $round] = $this->issuedTransport();
+        $passenger->forceFill(['tanggal_realisasi' => '2026-11-06'])->save();
+        $service = new DinasRescheduleService();
+        $request = $service->request($row, ['id_round' => $round->id, 'departure_at' => '2027-01-02 09:00:00', 'reason' => 'Meeting moved'], 'EMP');
+        $service->decide_superior($request, true, '', 'SUPERIOR');
+        $service->process_available($request, true, 'Available', 0, 'OM');
+        $service->book($row, 'replacement-booking.pdf', [], 'OM');
+        $this->assertSame('2026-11-06', (string) $passenger->fresh()->tanggal_realisasi);
+        (new DinasBookingRoundService())->confirm($row, $round->id, 2, true, null, 'EMP');
+        (new DinasBookingService())->issue($passenger, 'nomor_tiket', 'REPLACEMENT', 250, 'replacement.pdf', 'OM');
+        $this->assertSame('REPLACEMENT', $passenger->fresh()->nomor_tiket);
+        $this->assertNull($passenger->fresh()->tanggal_realisasi);
+    }
+
     public function test_requester_rejection_returns_reschedule_to_om_without_replacing_original_ticket(): void
     {
         [$row, $passenger, $round] = $this->issuedTransport();
