@@ -46,6 +46,16 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **pcn:** a PCN posted before its effective date waits (scheduled) and changes the employee on that date
 - **medical:** nationality criterion for medical templates; reschedule decision keeps requester reason
 - **api:** superior filters on employees, inactive detail rows and paged leave balances
+- **uat-1212:** Loan Type allowed locations/job levels checked at save and upload; BPC counts the living family by the Business Group rules (spouse, parents, maximum children, child age); Salary Template members by company, location and employment type used by New Employee; C&B Diary takes items by criteria only; no H+2 KPP policy; hris:uat-1212-fix fills the PCN Type rules and the salary template members with a backup and an audit row
+- **uat-1212:** Salary Template members by the combination each template chooses (checked on save), members from a start date, SK with basic 0 accepted, BPC rules per Business Group, fix command makes the 5 templates
+- **family:** Employment Status takes the master and the Yes/No of the migrated rows (alias), for the BPC rule Belum Nikah and Not Working
+- **uat-1212:** hris:uat-1212-fix --loan-types fills the loan type members of the user from the location and level masters and makes FKMK, GPS and COP inactive
+- **bpc:** amounts per business group (own rows first, then rows of no group); persons by the group rules (female alone, child up to the age, Belum Nikah and Not Working, maximum persons); a location city kept by its name finds its province; fix command reads a matrix file
+- **bpc:** a business group with its own BPC persons rules uses them; the other groups follow the Payroll Policy
+- **bpc:** hris:uat-1212-fix --bpc-areas puts Bali with NTT/NTB and Maluku with Sulawesi
+- **bpc:** the islands of a business group may differ (bpc_island_map, e.g. FR BALI=JAWA); fix command --bpc-island
+- **thr:** hris:uat-1212-fix --thr-natal adds the THR Setup NATAL of the old Natal group (checked as a save from the form); --thr-simulate calculates it without saving
+- **thr:** THR NATAL excludes trainees (TRN); --thr-natal brings an existing setup in line
 
 ### Changed
 
@@ -71,8 +81,14 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **payroll:** a negative amount of an Income item (migrated I07 Rapel (+) -641.060) is a negative income: it lowers the gross, the BPJS TK base and the bruto, and the slip shows it as Income -641.060 (as the old HRIS)
 - **time:** leave posting, leave regulation grade groups and attendance correction setting read HRIS, not the old database
 - **payroll:** an employee without salary data (no basic salary and no posted Salary Decision up to the month) is not processed at Generate or Post and is listed in Message Error
+- **payroll:** the minimum wage of a location is found by the city code or name in any case (278 active employees on 3388 had a location with the city name, UMR 0)
+- **kpp:** the server refuses a KPP record added, changed or removed by hand (records API and the legacy update_employee_kpp); only a PCN, a New Employee or the KPP mapping write it
+- **pcn:** a PCN Number with other characters than letters, digits and / . _ - gets a clear message
 - **business-trip:** dashboard channel cards group by travel agent
 - **payslip:** ESS payslip components from the HRIS salary items
+- **tax:** THR and bonus are irregular income in the yearly tax: a death makes only the regular neto a year and adds the irregular neto once
+- **migration:** an old loan without an approval (still paid by the old payroll) comes over approved on its loan date; the approval stamp of the move of the old HRIS (27-11-2026) becomes the loan date too
+- **medical:** a family member with the work status WRK (the master code since 12-12-2026) counts as working
 
 ### Other
 
@@ -86,6 +102,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - HRIS backend update 11-12-2026 (2): Generate fix, BPJS TK JP Wage Cap list and locked rates
 - HRIS backend update 11-12-2026 (3): payroll month lock, PCN acting and KPP rule, termination ends BPJS and tax records, PPh-21 Income Master, Time Management, Mass Salary Changes, New Employee and PDC validation
 - HRIS backend update 11-12-2026 (4): every Personal Data Center save is a Personal Data Change, ESS API for personal data changes
+- wip(migration): full import of every year of the backup (THR/bonus history with totals from the items, PTKP changes, basic stop) and hris:full-merge that adds it to 3388 without changing what is there; a migrated THR keeps the TER of its salary month apart
 
 <!-- unreleased:end -->
 
