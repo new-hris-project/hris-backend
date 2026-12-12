@@ -9,6 +9,7 @@ use App\Services\Hris\PayrollMonthLock;
 use App\Services\Hris\Payroll\PayrollData;
 use App\Services\Hris\Payroll\PayrollService;
 use App\Services\Hris\Payroll\Q;
+use App\Services\Hris\SalaryVault;
 use App\Services\Hris\SalaryStore;
 use App\Services\Hris\SensitiveData;
 use Illuminate\Support\Facades\DB;
@@ -883,6 +884,29 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $f = $totals($nov)['final'];
         $this->assertSame((string) Q::add($totals($runs['2026-10'])['bruto'], $totals($nov)['bruto']), (string) Q::n($f['bruto']));
         $this->assertSame((string) Q::add($totals($runs['2026-09'])['pph'], $totals($runs['2026-10'])['pph']), (string) Q::n($f['terPaid']));
+    }
+
+    /** A negative amount of an Income item (I07 Rapel (+) -641.060 takes back an overpayment) lowers the gross, the BPJS base and the bruto, as the old HRIS (2026060736, the user 12-12-2026). */
+    public function test_a_negative_income_item_lowers_the_gross_the_bpjs_base_and_the_bruto(): void
+    {
+        $this->master('/komponen_gaji', 'I07', ['metode' => 'Editable', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'Yes', 'bpjs_kes_base' => 'No']);
+        $a = $this->employee('E1', '10000000');
+        $b = $this->employee('E2', '10000000');
+        // the screen takes 0 or more; a negative amount comes only from the old HRIS (migrated)
+        $tx = $this->income($a, '1000000', 'I07');
+        DB::connection('hris')->table('transaction_lines')->where('transaction_id', $tx)
+            ->update(['amount_encrypted' => app(SalaryVault::class)->seal(SalaryVault::purpose('transaction_lines.amount', $a), '-1000000')]);
+        $run = $this->generate()->assertOk()->json('data.id');
+        $t = fn (int $id) => app(PayrollService::class)->totals(DB::connection('hris')->table('payroll_results')->where('run_id', $run)->where('employee_id', $id)->where('status', '<>', 'Replaced')->first());
+        [$ta, $tb] = [$t($a), $t($b)];
+        $this->assertSame((string) Q::sub($tb['tk']['base'], 1000000), (string) Q::n($ta['tk']['base']));
+        $this->assertSame((string) Q::sub($tb['gross'], 1000000), (string) Q::n($ta['gross']));
+        $this->assertSame((string) Q::n($tb['kesE']), (string) Q::n($ta['kesE']));
+        $this->assertTrue(Q::cmp($ta['bruto'], Q::sub($tb['bruto'], 1000000)) < 0);
+        $this->assertTrue(Q::zero($ta['ded']));
+        $this->assertContains(['I07', 'Income', '-1000000'], PayrollService::slip('Salary', $ta));
+        // take home pay: the gross less the employee BPJS and the tax, as before
+        $this->assertSame((string) Q::sub($ta['gross'], $ta['kesE'], $ta['tkE'], $ta['pph']), (string) Q::n($ta['thp']));
     }
     /** Joined before the cut-off day but entered after that month was posted: the days are paid the next month (as the old HRIS; the user, 08-12-2026). */
     public function test_a_hire_entered_after_the_join_month_was_posted_gets_those_days_next_month(): void

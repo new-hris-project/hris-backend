@@ -575,7 +575,7 @@ class Engine
         $kes = $this->data->health($e['id'], $p);
         $t = $tk['template'];
         $k = $kes['template'];
-        $in = array_filter($x['comp'], fn ($c) => Q::pos($c[1]));
+        $in = array_filter($x['comp'], fn ($c) => $this->isIncome($c));
         $sum = fn (array $rows) => Q::add(0, ...array_column($rows, 1));
         $extra = $sum(array_filter($in, fn ($c) => $this->data->item($c[0], 'bpjs_base') === 'Yes'));
         // BPJS Kesehatan base of a salary item (the user, 10-12-2026): empty or "Same as BPJS base" = the BPJS base;
@@ -677,10 +677,21 @@ class Engine
         $x['bruto'] = $taxed === [] ? Q::n(0) : Q::add(Q::max(0, Q::sub($x['gross'], $x['nonTax'], $less)), $b['kesC'], $b['jkk'], $b['jkm']);
     }
 
+    /**
+     * An income of the slip: a positive amount, or a negative amount of an Income item (e.g. I07 Rapel (+) -641.060 to take back
+     * an overpayment), which lowers the gross, the BPJS base and the bruto like in the old HRIS (2026060736, the user 12-12-2026).
+     */
+    private function isIncome(array $c): bool
+    {
+        return Q::pos($c[1]) || (Q::cmp($c[1], 0) < 0 && $this->data->item((string) $c[0], 'iod') === 'Income');
+    }
+
     private function totals(array &$x): void
     {
-        $x['allow'] = Q::add(0, ...array_column(array_filter($x['comp'], fn ($c) => Q::pos($c[1])), 1));
-        $x['ded'] = Q::add(0, ...array_column(array_filter($x['comp'], fn ($c) => Q::cmp($c[1], 0) < 0), 1))->negated();
+        $x['allow'] = Q::add(0, ...array_column(array_filter($x['comp'], fn ($c) => $this->isIncome($c)), 1));
+        // shown on the slip as a negative income, as the old HRIS
+        $x['minusIncome'] = array_values(array_unique(array_map(fn ($c) => (string) $c[0], array_filter($x['comp'], fn ($c) => Q::cmp($c[1], 0) < 0 && $this->isIncome($c)))));
+        $x['ded'] = Q::add(0, ...array_column(array_filter($x['comp'], fn ($c) => ! $this->isIncome($c)), 1))->negated();
         $x['gross'] = Q::add($x['basic'], $x['allow']);
     }
 

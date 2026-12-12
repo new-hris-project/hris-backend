@@ -456,7 +456,9 @@ class PayrollService
         $rows = [[config('hris.basic_items')[0], 'Income', $c['basic'] ?? 0]];
         foreach ($c['comp'] ?? [] as $x) {
             // [code, amount]; a result of port 3100 has [name, amount, code]
-            $rows[] = [(string) ($x[2] ?? $x[0]) ?: '-', Q::cmp($x[1], 0) < 0 ? 'Deduction' : 'Income', Q::n($x[1])->abs()];
+            // a negative amount of an Income item stays an income (Engine::isIncome); other negative amounts are deductions
+            $minus = Q::cmp($x[1], 0) < 0 && ! in_array((string) $x[0], $c['minusIncome'] ?? [], true);
+            $rows[] = [(string) ($x[2] ?? $x[0]) ?: '-', $minus ? 'Deduction' : 'Income', $minus ? Q::n($x[1])->abs() : Q::n($x[1])];
         }
         // a THR paid with this salary (Payment Monthly)
         foreach ($c['thrParts'] ?? [] as $x) {
