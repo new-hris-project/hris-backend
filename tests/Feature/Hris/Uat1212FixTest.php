@@ -50,6 +50,27 @@ class Uat1212FixTest extends HrisTestCase
         $this->assertSame($value, $store->fields($store->query('_setting')->where('record_key', 'salTplMem')->first())['value']);
     }
 
+    public function test_the_thr_natal_setup_is_added_once_and_passes_the_checks_of_the_form(): void
+    {
+        foreach (['AG001', 'AG002', 'AG003', 'AG004', 'AG006'] as $a) {
+            $this->master('/agama', $a, 'Religion '.$a);
+        }
+        $dir = sys_get_temp_dir().'/uat1212-'.uniqid();
+        // an item of the formula that is not in Salary Items stops the run, as a save from the form
+        $this->artisan('hris:uat-1212-fix', ['--thr-natal' => true, '--backup' => $dir])->assertFailed();
+        foreach (['I01', 'I02', 'I16', 'I99', 'I31', 'T01', 'T04'] as $c) {
+            $this->master('/komponen_gaji', $c, 'Item '.$c);
+        }
+        $this->artisan('hris:uat-1212-fix', ['--thr-natal' => true, '--dry' => true])->assertSuccessful();
+        $this->assertSame(0, DB::connection('hris')->table('module_records')->where('collection', '/thr_setup')->count());
+        $this->artisan('hris:uat-1212-fix', ['--thr-natal' => true, '--backup' => $dir])->assertSuccessful();
+        $this->artisan('hris:uat-1212-fix', ['--thr-natal' => true, '--backup' => $dir])->assertSuccessful();
+        $rows = DB::connection('hris')->table('module_records')->where('collection', '/thr_setup')->get();
+        $this->assertSame([1, 'Active'], [$rows->count(), $rows[0]->status]);
+        $f = app(ModuleStore::class)->fields($rows[0]);
+        $this->assertSame(["T01 = I01+I02+I16+I99\nT04 = I31", 'AG001,AG002,AG003,AG004,AG006', 'EXP,MGN,MHS', 'Not paid', 'Days worked / 365', ''], [$f['komponen'], $f['agama'], $f['excl_type'], $f['tka_rule'], $f['prorata'], (string) ($f['member'] ?? '')]);
+    }
+
     public function test_bali_goes_with_ntt_and_maluku_with_sulawesi(): void
     {
         foreach (['BALI', 'MALUKU', 'NTB', 'SULSEL'] as $p) {

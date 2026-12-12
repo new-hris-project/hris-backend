@@ -30,6 +30,8 @@ class HrisUat1212Fix extends Command
         {--bpc-areas : put Bali with NTT/NTB and Maluku with Sulawesi in the BPC islands (the user, 12-12-2026)}
         {--bpc-island=* : a province on another island for one business group, GROUP:PROVINCE=ISLAND (the user, 12-12-2026: FR:BALI=JAWA)}
         {--loan-types : set the members of the loan types and make the unused ones inactive (the user, 12-12-2026)}
+        {--thr-natal : add the THR Setup NATAL of the old HRIS Natal group (mst_grup_tunjangan 3; the user, 12-12-2026)}
+        {--thr-simulate= : PERIOD:CUTOFF, e.g. 2026-12:2026-12-25: calculate THR NATAL for every employee without saving anything}
         {--backup= : the folder of the backup (default tools/data-fix-backup)}';
 
     protected $description = 'Fills the settings of the user\'s answers of 12-12-2026 (PCN Type rules, Salary Template members)';
@@ -46,6 +48,7 @@ class HrisUat1212Fix extends Command
         if ($map === null) {
             return self::FAILURE;
         }
+        try {
         $db->transaction(function () use ($db, $dry, $store, $map, &$out, &$backup) {
             // 1 and 2. PCN Type
             $changed = [];
@@ -246,6 +249,24 @@ class HrisUat1212Fix extends Command
                 $out[] = "BPC island of $grp: $text";
             }
 
+            // 9. THR Natal (the user, 12-12-2026): the old Natal group as a THR Setup by components; the month and the cut-off are
+            // given at Generate and the tax comes from the TER of the month, so the setup has no fields for them
+            if ($this->option('thr-natal')) {
+                $data = app(\App\Services\Hris\FieldRules::class)->check(app(\App\Services\Hris\SchemaService::class)->modules()['/thr_setup']['fields'], self::NATAL);
+                $items = $db->table('master_records')->where('collection', '/komponen_gaji')->where('status', '!=', 'Deleted')->pluck('record_key')->flip()->all();
+                \App\Services\Hris\Payroll\ThrSetup::check($data, fn (string $code) => isset($items[$code]));
+                $old = $store->query('/thr_setup')->where('record_key', 'NATAL')->lockForUpdate()->first();
+                if ($old) {
+                    $out[] = 'THR Setup NATAL: already there ('.$old->status.'), not changed';
+                } else {
+                    $backup[] = ['module_records', '(new)', '/thr_setup', 'NATAL', 0, '(none)'];
+                    if (! $dry) {
+                        $db->table('module_records')->insert($store->columns('/thr_setup', 'NATAL', [], $data) + ['collection' => '/thr_setup', 'record_key' => 'NATAL', 'status' => 'Active', 'created_at' => HrisTime::now()]);
+                    }
+                    $out[] = 'THR Setup NATAL: added (Active)';
+                }
+            }
+
             // 6. Loan Type members (the user, 12-12-2026): picked from the location and level masters as they are today (a member
             // list, not a rule: a location made later is not a member until someone adds it). Found by the name of the loan type.
             if ($this->option('loan-types')) {
@@ -301,6 +322,12 @@ class HrisUat1212Fix extends Command
             }
             $out[] = "C&B Diary exceptions with an item by schedule: $n";
         });
+        } catch (\App\Http\Controllers\Hris\HrisStop $x) {
+            // nothing is written when a check refuses (the same checks as a save from the form)
+            $this->error($x->getMessage());
+
+            return self::FAILURE;
+        }
         if (! $dry && $backup) {
             $dir = (string) ($this->option('backup') ?: base_path('../tools/data-fix-backup'));
             if (! is_dir($dir) && ! @mkdir($dir, 0775, true)) {
@@ -314,6 +341,9 @@ class HrisUat1212Fix extends Command
             $db->transaction(fn () => $audit->add(['action' => 'Edit', 'route' => '/pcn_type', 'record' => 'UAT data fix', 'user_code' => 'system',
                 'detail' => 'hris:uat-1212-fix (the user, 12-12-2026): '.implode(' | ', $out)], null));
         }
+        if (($sim = (string) $this->option('thr-simulate')) !== '') {
+            $this->simulate($sim);
+        }
         foreach ($out as $line) {
             $this->line(($dry ? '[dry] ' : '').$line);
         }
@@ -322,6 +352,63 @@ class HrisUat1212Fix extends Command
     }
 
     /** @return array<int, array{0:string,1:string}> the rows of a TSV option (none when not given or not readable) */
+    /** the old HRIS Natal group (mst_grup_tunjangan 3 with mst_tunjangan, mst_kriteria_tunjangan, mst_komponen_tunjangan) */
+    private const NATAL = ['kode' => 'NATAL', 'nama' => 'THR Natal', 'jenis' => 'THR', 'komponen' => "T01 = I01+I02+I16+I99\nT04 = I31", 'agama' => 'AG001,AG002,AG003,AG004,AG006',
+        'excl_type' => 'EXP,MGN,MHS', 'tka_rule' => 'Not paid', 'ref_date' => 'Join Date', 'term_days' => '30', 'min_days' => '30', 'prorata' => 'Days worked / 365'];
+
+    /** THR NATAL for every employee, nothing saved: per religion and employee type the employees in scope, paid and with 0 */
+    private function simulate(string $spec): void
+    {
+        if (! preg_match('/^(\d{4}-\d{2}):(\d{4}-\d{2}-\d{2})$/', $spec, $m)) {
+            $this->error('Use --thr-simulate=2026-12:2026-12-25');
+
+            return;
+        }
+        [, $period, $cut] = $m;
+        $store = app(ModuleStore::class);
+        $row = $store->query('/thr_setup')->where('record_key', 'NATAL')->first();
+        $t = ($row ? $store->fields($row) : self::NATAL) + ['cutoff' => $cut, 'opt' => []];
+        $t['cutoff'] = $cut;
+        $ids = DB::connection('hris')->table('employees')->where('employee_no', 'not like', '~%')->orderBy('id')->pluck('id')->all();
+        $data = app(\App\Services\Hris\Payroll\PayrollData::class)->load($ids, substr($period, 0, 4));
+        $thr = new \App\Services\Hris\Payroll\Thr($data, new \App\Services\Hris\Payroll\Engine($data));
+        $rel = array_filter(explode(',', (string) $t['agama']));
+        $ex = array_filter(explode(',', (string) $t['excl_type']));
+        $tally = ['religion' => [], 'type' => []];
+        $sum = ['in scope' => 0, 'paid' => 0, 'zero' => 0, 'errors' => 0];
+        foreach ($ids as $id) {
+            $e = $data->employee($id, $period);
+            $working = $e['join'] && $e['join'] <= $cut && (! $e['resign'] || $e['resign'] >= substr($cut, 0, 8).'01');
+            if (! $working || ! in_array($e['religion'], $rel, true) || in_array($e['type'], $ex, true)) {
+                continue;
+            }
+            try {
+                $r = $thr->calculate($id, $period, $t);
+                $k = $r !== null && \App\Services\Hris\Payroll\Q::pos($r['total']) ? 'paid' : 'zero';
+                if ($k === 'zero') {
+                    $foreign = $e['foreign'] || ($e['nationality'] !== '' && ! in_array(strtoupper($e['nationality']), ['ID', 'IDN', 'WNI', 'INA'], true));
+                    $why = $foreign ? 'foreign (TKA not paid)' : (\App\Services\Hris\Payroll\Rules::days($e['join'], $cut) < 30 ? 'under 30 days of service' : ($e['resign'] && $e['resign'] < $cut ? 'left before the cut-off' : 'formula items are 0'));
+                    $sum['why'][$why] = ($sum['why'][$why] ?? 0) + 1;
+                }
+            } catch (\Throwable $x) {
+                $k = 'errors';
+            }
+            $sum['in scope']++;
+            $sum[$k]++;
+            foreach (['religion' => $e['religion'], 'type' => $e['type']] as $by => $v) {
+                $tally[$by][$v] ??= ['paid' => 0, 'zero' => 0, 'errors' => 0];
+                $tally[$by][$v][$k]++;
+            }
+        }
+        $this->line("THR NATAL $period cut-off $cut (nothing saved): ".json_encode($sum));
+        foreach ($tally as $by => $rows) {
+            ksort($rows);
+            foreach ($rows as $v => $c) {
+                $this->line("  $by $v: paid {$c['paid']}, zero {$c['zero']}, errors {$c['errors']}");
+            }
+        }
+    }
+
     private function tsv(string $option): array
     {
         $file = (string) $this->option($option);
