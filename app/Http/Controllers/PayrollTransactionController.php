@@ -1853,6 +1853,9 @@ class PayrollTransactionController extends BaseController
 
     public function update_employee_kpp(Request $request)
     {
+        // the user, 12-12-2026: the KPP changes only through a PCN, a New Employee or the KPP mapping
+        return $this->jsonFalse(['message' => 'The KPP changes only through a PCN, a New Employee or the KPP mapping.']);
+
         $input = $request->all();
 
         $id = $input['id'] ?? '';

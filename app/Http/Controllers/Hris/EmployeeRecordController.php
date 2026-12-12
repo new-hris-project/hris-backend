@@ -193,6 +193,11 @@ class EmployeeRecordController extends HrisController
     public function pdcItem(object $e, string $kind, string $op, ?int $record, ?int $version, array $data): array
     {
         $this->fieldsOf($kind) ?? throw new HrisStop(404, 'NOT_FOUND', 'This kind of record is not known.');
+        // the user, 12-12-2026: the KPP history is not added or changed by hand; it changes only through a PCN, a New Employee
+        // or the KPP mapping (KPP Master > Members), which write the records themselves. A C&B Diary exception stays its own way.
+        if ($kind === 'KPP') {
+            throw new HrisStop(409, 'READ_ONLY', 'The KPP changes only through a PCN, a New Employee or the KPP mapping.');
+        }
         $old = $record ? $this->record($e->id, $kind, $record) : null;
         if ($old && ($version !== null && (int) $old->version !== $version || ! $old->is_active)) {
             throw new HrisStop(409, 'CHANGED', 'Someone else changed this record. Reload it and try again.');

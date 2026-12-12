@@ -401,6 +401,12 @@ class NewEmployeeTest extends HrisTestCase
 
         $this->api('GET', $url('SALARY_TEMPLATE'))->assertOk()->assertJsonPath('data.0.code', 'SIL');
         $this->api('POST', $url('SALARY_TEMPLATE'), $new)->assertStatus(409);
+        // the KPP history is read-only (the user, 12-12-2026): only a PCN, a New Employee or the KPP mapping change it
+        $this->api('POST', $url('KPP'), ['data' => ['code' => 'KPP1', 'effective_from' => '2027-01-01']])->assertStatus(409);
+        foreach ($this->api('GET', $url('KPP'))->assertOk()->json('data') as $k) {
+            $edit('KPP', $k, ['effective_to' => '2027-12-31'])->assertStatus(409);
+            $edit('KPP', $k, [], false)->assertStatus(409);
+        }
         $this->api('GET', $url('OTHER'))->assertStatus(404);
         $this->api('GET', 'employees/999999/records/PTKP')->assertStatus(404);
         // the records in force of all employees at once (PPh-21 Employee Define)
