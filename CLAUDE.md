@@ -323,6 +323,7 @@ Hitungan awal SQL mentah (11-12-2026, perkiraan dengan grep):
 - Notifikasi (`notification*`, `approval_email_token`) sekarang ada di `ess_transaction_api`.
 - 12-12-2026 (tim Evan): modul tim Evan (BT, Medical, Time ESS, IDP/PDR/TD, Mass Leave) membaca HRIS lewat `app/Models/Compat/*` (view hanya-baca di koneksi `hris` dengan nama tabel/kolom lama) dan `LegacyMasterLists`; tidak ada lagi query ke DB lama. Gaji pokok Medical memakai `SalaryService`. Detail: `hris-web-frontend/docs/QA-FULL-API-MODUL-HRIS-11-12-2026.md`.
 - 12-12-2026 (tim Evan): penarik ESS (`Bridge/Ess{Leave,Permit,Attendance,Medical}Pull`) membaca api-ess `hris/pull_final` / `hris/pull_gone` lewat `EssPullSource`, bukan DB ESS. Hasil yang ditulis ke HRIS (transaksi, `ess_links`, `/medical_claim_payroll`) tidak berubah.
+- 12-12-2026 (tim Evan): folder upload dari `.env` (`App\Support\FileStorage`, `config/file_storage.php`: `FILE_STORAGE_PATH`, `ESS_STORAGE_PATH`); notifikasi Business Trip dari HRIS tanpa DB lama (email via `Compat\BiodataModel`, `approval_email_token` di `ess_transaction_api`, push lewat api-ess `POST hris/push`); `.env` `ESS_APPROVAL_LINK_BASE`.
 - _Ditambah setiap ada perubahan yang menyentuh modul tim Evan._
 
 ---

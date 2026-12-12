@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Mail\HRISEmail;
-use App\Models\BiodataModel;
+use App\Models\Compat\BiodataModel; // full-api: the employee (name, email) from hris_api, not mst_biodata
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Throwable;

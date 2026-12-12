@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-// Whether a stored booking / ticket path is really on disk. api-hris keeps these files in its own storage/ folder.
+// Whether a stored booking / ticket path is really on disk. HRIS keeps these files in its own folder (FILE_STORAGE_PATH).
 // ESS has its own version of this class (it also reads HRIS_STORAGE_PATH), so the two are not copied between the repos.
 class DinasFileAvailability
 {
@@ -17,14 +17,10 @@ class DinasFileAvailability
 
     public function exists(string $file_path): bool
     {
-        $file_path = trim($file_path);
-        if ($file_path === '' || str_contains($file_path, "\0")) {
-            return false;
-        }
-        $root = realpath(storage_path());
-        $real = realpath(storage_path(ltrim($file_path, '/')));
+        // booking / ticket files are uploaded in HRIS: this API's folder (FILE_STORAGE_PATH) only
+        $own = realpath(\App\Support\FileStorage::root());
 
-        return $root && $real && is_file($real) && str_starts_with($real, $root.DIRECTORY_SEPARATOR);
+        return $own !== false && \App\Support\FileStorage::resolve($file_path, [$own]) !== null;
     }
 
     // Type from the extension only, so the detail does not read every file.

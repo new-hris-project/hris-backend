@@ -27,7 +27,9 @@ class DinasEmployeeApprovalEmailTest extends TestCase
     public function test_token_model_is_loadable_without_database_access(): void
     {
         $model = new TrnApprovalEmailTokenModel();
-        $this->assertStringEndsWith('.approval_email_token', $model->getTable());
+        // full-api: the table lives in ess_transaction_api (connection ess_transaction), where api-ess reads the emailed link
+        $this->assertSame('approval_email_token', $model->getTable());
+        $this->assertSame('ess_transaction', $model->getConnectionName());
         $this->assertSame('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', $model->hash_token('abc'));
     }
 

@@ -424,12 +424,12 @@ class BaseController extends Controller
 
         $dir = trim($storageName, '/');
         $name = preg_replace('/[^a-zA-Z0-9_\-]+/', '_', (string) $namaFile);
-        if (! is_dir(storage_path($dir))) {
-            mkdir(storage_path($dir), 0777, true);
+        if (! is_dir(\App\Support\FileStorage::path($dir))) {
+            mkdir(\App\Support\FileStorage::path($dir), 0777, true);
         }
 
         $file_path = $dir.'/'.$name.'.'.$allowed_type[$file_type];
-        if (file_put_contents(storage_path($file_path), $decoded_file) === false) {
+        if (file_put_contents(\App\Support\FileStorage::path($file_path), $decoded_file) === false) {
             $res['message'] = "Failed to save the file in $storageName, please try again";
             $this->jsonFalse($res);
         }
@@ -452,10 +452,7 @@ class BaseController extends Controller
         $path = $this->validate_upload_path($base64File, $file_name, $dir);
 
         if ($old_path && $old_path !== $path) {
-            $old = realpath(storage_path(ltrim($old_path, '/')));
-            if ($old && is_file($old) && str_starts_with($old, realpath(storage_path()).DIRECTORY_SEPARATOR)) {
-                unlink($old);
-            }
+            \App\Support\FileStorage::delete($old_path);
         }
 
         return $path;
@@ -779,33 +776,8 @@ class BaseController extends Controller
      */
     public function resolve_storage_file(string $file_path): ?string
     {
-        $file_path = trim($file_path);
-        if ($file_path === '' || str_contains($file_path, "\0")) {
-            return null;
-        }
-
-        $roots = array_filter([
-            realpath(storage_path()),
-            realpath(env('ESS_STORAGE_PATH', base_path('../api-employee-self-service/storage'))),
-        ]);
-
-        $candidates = str_starts_with($file_path, '/')
-            ? [$file_path]
-            : array_map(fn ($root) => $root.'/'.ltrim($file_path, '/'), $roots);
-
-        foreach ($candidates as $candidate) {
-            $real = realpath($candidate);
-            if (! $real || ! is_file($real)) {
-                continue;
-            }
-            foreach ($roots as $root) {
-                if (str_starts_with($real, $root.DIRECTORY_SEPARATOR)) {
-                    return $real;
-                }
-            }
-        }
-
-        return null;
+        // the folders come from .env (FILE_STORAGE_PATH, ESS_STORAGE_PATH): App\Support\FileStorage
+        return \App\Support\FileStorage::resolve($file_path);
     }
 
     public function file_exists_check(string $nik, string $dir)
@@ -813,7 +785,7 @@ class BaseController extends Controller
         $file_path = '';
         $format = ['jpg', 'png', 'jpeg', 'JPG', 'PNG', 'JPEG'];
         foreach ($format as $key => $val) {
-            $path = storage_path("/$dir/$nik.$val");
+            $path = \App\Support\FileStorage::path("$dir/$nik.$val");
             if (file_exists($path)) {
                 $file_path = $path;
                 break;

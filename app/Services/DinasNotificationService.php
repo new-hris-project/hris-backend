@@ -339,14 +339,18 @@ class DinasNotificationService
     }
 
     /**
-     * Push to the phones of people. It goes straight to PushNotificationService, not NotificationService::send, which would also
+     * Push to the phones of people (through api-ess, hris/push, which runs PushNotificationService), not NotificationService::send, which would also
      * write a row to the /notification inbox: the app already shows these events from /dinas_notification. context and
      * context_id let the app open the trip when the push is tapped. A failed push is only logged.
      */
     private function push(array $niks, string $title, string $body, string $id): void
     {
         try {
-            app(PushNotificationService::class)->sendToNiks($niks, $title, $body, null, ['context' => 'dinas_request', 'context_id' => $id]);
+            // full-api (12-12-2026): the devices and Firebase belong to the ESS side; HRIS asks api-ess (hris/push) to send it
+            $niks = array_values(array_unique(array_filter(array_map('strval', $niks), fn ($n) => $n !== '')));
+            if ($niks) {
+                app(\App\Services\Hris\EssOnBehalf::class)->call('POST', 'push', '', [], ['niks' => $niks, 'title' => $title, 'body' => $body, 'data' => ['context' => 'dinas_request', 'context_id' => $id]]);
+            }
         } catch (Throwable $e) {
             Log::error('Dinas push notification failed', ['id_dinas' => $id, 'error' => $e->getMessage()]);
         }

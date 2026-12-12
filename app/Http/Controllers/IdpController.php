@@ -421,15 +421,15 @@ class IdpController extends BaseController
             return $this->jsonFalse($res);
         }
 
-        // Only the path relative to storage/ is saved, so it does not depend on the machine that stored it.
+        // Only the path relative to FILE_STORAGE_PATH is saved, so it does not depend on the machine that stored it.
         $dir = 'idp/'.Carbon::now()->format('Y').'/'.Carbon::now()->format('m').'/';
-        if (! is_dir(storage_path($dir))) {
-            mkdir(storage_path($dir), 0777, true);
+        if (! is_dir(\App\Support\FileStorage::path($dir))) {
+            mkdir(\App\Support\FileStorage::path($dir), 0777, true);
         }
         $code = preg_replace('/[^a-zA-Z0-9_]+/', '_', "FILE$id");
         $time = (int) round(microtime(true) * 1000000);
         $file_path = $dir.$code.'_'.$time.'.'.$this->upload_allowed_type[$file_type];
-        file_put_contents(storage_path($file_path), $decoded_file);
+        file_put_contents(\App\Support\FileStorage::path($file_path), $decoded_file);
 
         $nik = $this->getNik($request->bearerToken());
 

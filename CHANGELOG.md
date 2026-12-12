@@ -62,6 +62,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **business-trip:** city check and hotel GL initials on the HRIS masters
 - **payroll:** the months before a migrated PCN (no old values kept) take the job of the last posted slip, so Generate again pays the last month at the old company with the final Transfer tax
 - **business-trip:** issued replacement waits for its own realisation; rejected reschedule per side
+- **business-trip:** upload folders from env, supplier cancellation file, notifications without the old database
 
 ### Other
 

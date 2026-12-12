@@ -292,6 +292,8 @@ class DinasOMController extends BaseController
             'booked_hotel' => [TrnDinasHotelModel::class, 'booking_file_path'],
             'issued_transport' => [TrnDinasTransportPassengerModel::class, 'file_path'],
             'issued_hotel' => [TrnDinasHotelPassengerModel::class, 'file_path'],
+            // The file Office Management attached when it completed a supplier cancellation (refund proof).
+            'booking_cancellation' => [\App\Models\TrnDinasBookingCancellationModel::class, 'cancellation_file_path'],
         ];
 
         if (! isset($sources[$type])) {
@@ -328,6 +330,7 @@ class DinasOMController extends BaseController
             $owner_type = match ($type) {
                 'booked_transport', 'booked_hotel' => TrnDinasFileModel::OWNER_ROUND,
                 'issued_transport' => TrnDinasFileModel::OWNER_TRANSPORT_PASSENGER,
+                'booking_cancellation' => TrnDinasFileModel::OWNER_CANCELLATION,
                 default => TrnDinasFileModel::OWNER_HOTEL_PASSENGER,
             };
             $owner_id = $owner_type === TrnDinasFileModel::OWNER_ROUND ? $row->id_current_booking_round : $row->id;
@@ -356,8 +359,9 @@ class DinasOMController extends BaseController
                 return $this->jsonFalse(['message' => 'File not found in this round']);
             }
         }
-        $file = $stored_path ? realpath(storage_path(ltrim($stored_path, '/'))) : false;
-        if (! $file || ! is_file($file) || ! str_starts_with($file, realpath(storage_path()).DIRECTORY_SEPARATOR)) {
+        $own = realpath(\App\Support\FileStorage::root());
+        $file = $stored_path && $own ? \App\Support\FileStorage::resolve($stored_path, [$own]) : null;
+        if (! $file) {
             $res['message'] = 'File not found';
 
             return $this->jsonFalse($res);

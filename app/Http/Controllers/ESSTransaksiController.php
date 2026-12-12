@@ -851,7 +851,7 @@ class ESSTransaksiController extends BaseController
             if ($not_taken > 0) {
                 $connection->rollBack();
                 foreach ($image_path as $path) {
-                    @unlink(storage_path($path));
+                    \App\Support\FileStorage::delete($path);
                 }
                 $res['message'] = 'Medical plafon has changed, please try again';
                 return $this->jsonFalse($res);
@@ -877,7 +877,7 @@ class ESSTransaksiController extends BaseController
         } catch (\Exception $e) {
             $connection->rollBack();
             foreach ($image_path as $path) {
-                @unlink(storage_path($path));
+                \App\Support\FileStorage::delete($path);
             }
             $res['message'] = 'Failed to create medical';
             return $this->jsonFalse($res);
