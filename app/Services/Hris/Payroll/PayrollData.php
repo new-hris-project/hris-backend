@@ -84,7 +84,7 @@ class PayrollData
                 'active' => $e->employment_status === 'Active' && ($e->resign_date === null || $e->resign_date < $e->join_date), 'join' => $e->join_date, 'start' => $e->start_date, 'resign' => $e->resign_date, 'birth' => $e->birth_date,
                 'foreign' => \App\Services\Hris\Nationality::isForeign($e->nationality_code, (bool) $e->is_foreign_worker), 'poh' => (string) $e->point_of_hire_code, 'religion' => (string) $e->religion_code, 'nationality' => (string) $e->nationality_code,  // foreign follows the nationality (10-12-2026)
                 'company' => $e->company_code, 'location' => $e->physical_location_code, 'payroll_location' => $e->payroll_location_code, 'department' => $e->department_code,
-                'title' => $e->job_title_code, 'level' => $e->job_level_code, 'type' => $e->employee_type_code, 'cost_center' => $e->cost_center_code,
+                'title' => $e->job_title_code, 'level' => $e->job_level_code, 'type' => $e->employee_type_code, 'cost_center' => $e->cost_center_code, 'gender' => (string) $e->gender,
                 'opening' => Q::n($this->vault->open(SalaryVault::purpose('employees.base_salary', $e->id), $e->base_salary_encrypted)),
             ];
         }
@@ -909,7 +909,7 @@ class PayrollData
                 continue;
             }
             $gone = $e['resign'] && $e['resign'] < $pay && $policy['bpc_resign'] !== 'Yes';
-            $rate = $last === null ? Q::n(0) : $this->leaveRate($e['poh'], $last, $pay);
+            $rate = $last === null ? Q::n(0) : $this->leaveRate($e['poh'], $last, $pay, $this->businessGroup($e));
             $persons = 1;
             if ($policy['bpc_persons'] === 'Employee and dependents (PTKP)' && preg_match('#^(TK|K)/(\d)#', $this->taxStatus($e['id'], $pay), $m)) {
                 $persons += ($m[1] === 'K' ? 1 : 0) + (int) $m[2];
@@ -932,7 +932,15 @@ class PayrollData
      */
     private function leaveFamily(array $e, string $pay): int
     {
-        $group = $this->masters['/group_bisnis'][(string) ($this->masters['/perusahaan'][$e['company']]['kode_grup_bisnis'] ?? '')] ?? [];
+        $group = $this->masters['/group_bisnis'][$this->businessGroup($e)] ?? [];
+        // a female employee is counted alone (the user, 12-12-2026, BPC guide)
+        if (($group['bpc_female_alone'] ?? '') === 'Yes' && ($e['gender'] ?? '') === 'Female') {
+            return 0;
+        }
+        // a child counts only when Belum Nikah and Not Working (the user, 12-12-2026); empty = Belum Nikah / Not Working, the
+        // migrated rows have Yes for working
+        $single = ($group['bpc_child_single'] ?? '') === 'Yes';
+        $max = is_numeric($group['bpc_max_persons'] ?? null) && (int) $group['bpc_max_persons'] > 0 ? (int) $group['bpc_max_persons'] - 1 : null;
         $spouse = ($group['bpc_spouse'] ?? '') !== 'No';
         $parents = ($group['bpc_parents'] ?? '') === 'Yes';
         $maxChild = is_numeric($group['bpc_child_max'] ?? null) ? max(0, (int) $group['bpc_child_max']) : null;
@@ -952,7 +960,13 @@ class PayrollData
                 $n['Parent']++;
             } elseif ($rel === 'Child') {
                 $born = (string) ($d['tgl'] ?? '');
-                if ($age !== null && ($born === '' || Rules::months($born, $pay) >= $age * 12)) {
+                // up to the age: a child of 23 years still counts until the 24th birthday
+                if ($age !== null && ($born === '' || Rules::months($born, $pay) >= ($age + 1) * 12)) {
+                    continue;
+                }
+                $kawin = strtoupper(trim((string) ($d['kawin'] ?? '')));
+                $kerja = strtoupper(trim((string) ($d['kerja'] ?? '')));
+                if ($single && (! in_array($kawin, ['', 'BELUM NIKAH', 'MS001'], true) || in_array($kerja, ['WORKING', 'WRK', 'YES', '1'], true))) {
                     continue;
                 }
                 $n['Child']++;
@@ -962,7 +976,13 @@ class PayrollData
             $n['Child'] = min($n['Child'], $maxChild);
         }
 
-        return array_sum($n);
+        return $max === null ? array_sum($n) : min($max, array_sum($n));
+    }
+
+    /** the business group of the company of the employee */
+    private function businessGroup(array $e): string
+    {
+        return (string) ($this->masters['/perusahaan'][$e['company']]['kode_grup_bisnis'] ?? '');
     }
 
     public function master(string $collection, string $code): array
@@ -1286,7 +1306,18 @@ class PayrollData
 
     private function provinceOfCity(string $city): string
     {
-        return (string) ($this->master('/kota', $city)['kode_provinsi'] ?? '');
+        // a location may keep the city by its name (Pekanbaru for PEKANBARU; the user, 12-12-2026: OF02-01 is in Riau)
+        $c = $this->master('/kota', $city) ?: $this->master('/kota', strtoupper(trim($city)));
+        if (! $c && $city !== '') {
+            foreach ($this->masters['/kota'] as $x) {
+                if (strcasecmp(trim((string) ($x['nama'] ?? '')), trim($city)) === 0) {
+                    $c = $x;
+                    break;
+                }
+            }
+        }
+
+        return (string) ($c['kode_provinsi'] ?? '');
     }
 
     /** A province as point of hire compares provinces; a city compares cities. */
@@ -1314,7 +1345,7 @@ class PayrollData
         return $province !== '' && $province !== $poh;
     }
 
-    private function leaveRate(string $poh, string $location, string $date): BigRational
+    private function leaveRate(string $poh, string $location, string $date, string $group = ''): BigRational
     {
         $l = $this->master('/lokasi', $location);
         $area = function (string $city): ?string {
@@ -1329,10 +1360,17 @@ class PayrollData
         };
         $home = $area($poh);
         $work = $area((string) ($l['kode_kota'] ?? ''));
+        // the amounts of the business group of the employee first (the user, 12-12-2026: per Business Group), then the rows of
+        // no group; a row of another group is never used
         $best = null;
-        foreach ($home !== null && $work !== null ? $this->areaRates : [] as $r) {
-            if ($r['from'] === $home && $r['to'] === $work && ($r['eff'] ?? '') <= $date && ($best === null || ($r['eff'] ?? '') > ($best['eff'] ?? ''))) {
-                $best = $r;
+        foreach ($group === '' ? [''] : [$group, ''] as $g) {
+            foreach ($home !== null && $work !== null ? $this->areaRates : [] as $r) {
+                if ((string) ($r['grp'] ?? '') === $g && $r['from'] === $home && $r['to'] === $work && ($r['eff'] ?? '') <= $date && ($best === null || ($r['eff'] ?? '') > ($best['eff'] ?? ''))) {
+                    $best = $r;
+                }
+            }
+            if ($best !== null) {
+                break;
             }
         }
         if ($best !== null) {

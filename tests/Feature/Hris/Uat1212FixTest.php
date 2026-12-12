@@ -73,5 +73,15 @@ class Uat1212FixTest extends HrisTestCase
         $this->assertCount(25, $mx);
         $this->assertSame(7500000, $mx->first(fn ($r) => $r['from'] === 'SUMATERA' && $r['to'] === 'IRJA')['amt']);
         $this->assertSame(['SGN'], $mx->pluck('grp')->unique()->values()->all());
+
+        // another group from a file of amounts in rupiah, without the persons rules; the rows of SGN are kept
+        $this->master('/group_bisnis', 'FR', 'Group FR', ['nama' => 'Group FR']);
+        $file = tempnam(sys_get_temp_dir(), 'bpc');
+        file_put_contents($file, "JAWA\tIRJA\t11,000,000\nSUMATERA\tSUMATERA\t0\n");
+        $this->artisan('hris:uat-1212-fix', ['--bpc-group' => 'FR', '--bpc-eff' => '2011-07-01', '--bpc-matrix' => $file, '--bpc-no-rules' => true, '--backup' => $dir])->assertSuccessful();
+        $mx = collect($store->fields($store->query('_setting')->where('record_key', 'ltaMx')->first())['value']);
+        $this->assertSame([25, 2], [$mx->where('grp', 'SGN')->count(), $mx->where('grp', 'FR')->count()]);
+        $this->assertSame([11000000, 0], $mx->where('grp', 'FR')->pluck('amt')->values()->all());
+        $this->assertArrayNotHasKey('bpc_max_persons', json_decode((string) DB::connection('hris')->table('master_records')->where('collection', '/group_bisnis')->where('record_key', 'FR')->value('data'), true));
     }
 }

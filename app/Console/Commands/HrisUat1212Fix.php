@@ -25,6 +25,8 @@ class HrisUat1212Fix extends Command
         {--salary-items= : TSV file, template name TAB salary items (comma separated): a template that is not in the master is made}
         {--from= : the start date of the salary template members}
         {--bpc-group= : the business group that gets the BPC rules of the user (12-12-2026)} {--bpc-eff= : the effective date of its island amounts}
+        {--bpc-matrix= : TSV file of the island amounts of the group (from TAB to TAB rupiah per person; 0 = no BPC); without it the First Resources amounts}
+        {--bpc-no-rules : set only the island amounts, not the persons rules of First Resources}
         {--loan-types : set the members of the loan types and make the unused ones inactive (the user, 12-12-2026)}
         {--backup= : the folder of the backup (default tools/data-fix-backup)}';
 
@@ -149,7 +151,7 @@ class HrisUat1212Fix extends Command
                     $out[] = "BPC: business group $grp not found";
                 } else {
                     $data = json_decode((string) $g->data, true) ?: [];
-                    $new = array_merge($data, ['bpc_max_persons' => '5', 'bpc_spouse' => 'Yes', 'bpc_child_max' => '3', 'bpc_child_age' => '23', 'bpc_child_single' => 'Yes', 'bpc_female_alone' => 'Yes', 'bpc_parents' => 'No']);
+                    $new = $this->option('bpc-no-rules') ? $data : array_merge($data, ['bpc_max_persons' => '5', 'bpc_spouse' => 'Yes', 'bpc_child_max' => '3', 'bpc_child_age' => '23', 'bpc_child_single' => 'Yes', 'bpc_female_alone' => 'Yes', 'bpc_parents' => 'No']);
                     $backup[] = ['master_records', $g->id, '/group_bisnis', $grp, $g->version, (string) $g->data];
                     if (! $dry && $new != $data) {
                         $db->table('master_records')->where('id', $g->id)->update(['data' => json_encode((object) $new, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'version' => $g->version + 1, 'updated_at' => HrisTime::now()]);
@@ -159,7 +161,11 @@ class HrisUat1212Fix extends Command
                     $eff = (string) ($this->option('bpc-eff') ?: '2026-01-01');
                     $mx = $store->query('_setting')->where('record_key', 'ltaMx')->lockForUpdate()->first();
                     $rowsM = $mx ? array_values(array_filter((array) ($store->fields($mx)['value'] ?? []), fn ($r) => ! (($r['grp'] ?? '') === $grp && ($r['eff'] ?? '') === $eff))) : [];
-                    foreach ($isl as $i => $from) {
+                    $given = $this->tsv('bpc-matrix');
+                    foreach ($given as [$from, $to, $rp]) {
+                        $rowsM[] = ['from' => strtoupper(trim($from)), 'to' => strtoupper(trim($to)), 'amt' => (int) preg_replace('/\D/', '', (string) $rp), 'eff' => $eff, 'grp' => $grp];
+                    }
+                    foreach ($given ? [] : $isl as $i => $from) {
                         foreach ($isl as $j => $to) {
                             $rowsM[] = ['from' => $from, 'to' => $to, 'amt' => $amt[$i][$j] * 1000, 'eff' => $eff, 'grp' => $grp];
                         }
@@ -170,7 +176,7 @@ class HrisUat1212Fix extends Command
                         $mx ? $db->table('module_records')->where('id', $mx->id)->update($cols + ['version' => $mx->version + 1, 'updated_at' => HrisTime::now()])
                             : $db->table('module_records')->insert($cols + ['collection' => '_setting', 'record_key' => 'ltaMx', 'status' => 'Active', 'created_at' => HrisTime::now()]);
                     }
-                    $out[] = "BPC rules of $grp set; island amounts from $eff: 25";
+                    $out[] = 'BPC '.($this->option('bpc-no-rules') ? '' : "rules of $grp set; ")."island amounts of $grp from $eff: ".($given ? count($given) : 25);
                 }
             }
 
@@ -257,7 +263,7 @@ class HrisUat1212Fix extends Command
         foreach ($file !== '' && is_readable($file) ? preg_split('/\r?\n/', (string) file_get_contents($file)) : [] as $line) {
             $a = array_map('trim', explode("\t", $line));
             if (count($a) >= 2 && $a[0] !== '' && $a[1] !== '') {
-                $rows[] = [$a[0], $a[1]];
+                $rows[] = $a;
             }
         }
 
