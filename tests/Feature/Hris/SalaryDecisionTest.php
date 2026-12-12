@@ -135,7 +135,9 @@ class SalaryDecisionTest extends HrisTestCase
         foreach (['[1,2]', '"x"', '5', '{"I13":-5}', '{"I13":"abc"}', '{"I13":1.234}', '{"I13":[1]}', '{"I13":null}', '{"I13":true}', '{bad', '{"":5}', '{"I13":"12345678901234567"}', '{"I13":1e3}'] as $text) {
             $this->assertNotNull($bad(['sk_items' => $text], 'sk_items'), $text);
         }
-        foreach (['0', '-1', '1.234'] as $amount) {
+        // a basic salary of 0 is allowed: trainees and interns have only an allowance (the user, 12-12-2026)
+        $this->sk(['upah_baru' => '0', 'tanggal_efektif' => '2026-12-01'])->assertCreated();
+        foreach (['-1', '1.234'] as $amount) {
             $this->assertNotNull($bad(['upah_baru' => $amount], 'upah_baru'), $amount);
         }
         $this->assertSame('The effective date is before the join date.', $bad(['tanggal_efektif' => '2025-12-31', 'upah_baru' => '5'], 'tanggal_efektif'));
