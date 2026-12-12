@@ -857,6 +857,13 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $two = $entry('E1', '2027-01', '20000000')->assertStatus(201)->json('data.id');
         // 10 million at 5% up to 60 million, 10 million at 15%
         $this->assertSame(['50000000', '2000000'], [$this->api('GET', "payroll/former/$two")->json('data.earlier'), $this->api('GET', "payroll/former/$two")->json('data.pph')]);
+        // the e-Bupot BP 21 of the period: only posted entries, each with its own tax
+        $rep = $this->api('GET', 'payroll/former/report?period=2027-01')->assertOk()->json('data.rows');
+        $this->assertSame([['Mantan Pegawai', '50000000', '2500000', '21-100-04']], array_map(fn ($r) => [$r['source'], $r['bruto'], $r['pph'], $r['object_code']], $rep));
+        // the THR of a Mantan Pegawai is a BP 21 of its month once posted
+        $this->act($thr, 'post')->assertOk();
+        $rep = $this->api('GET', 'payroll/former/report?period=2026-12')->assertOk()->json('data.rows');
+        $this->assertSame([['THR / Bonus', (string) Q::round($t['total']), (string) Q::n($t['pph'])]], array_map(fn ($r) => [$r['source'], $r['bruto'], $r['pph']], $rep));
         $pdf = $this->api('GET', "payroll/former/$one/pdf")->assertOk();
         $this->assertStringStartsWith('%PDF', $pdf->getContent());
         $this->assertSame('application/pdf', $pdf->headers->get('Content-Type'));

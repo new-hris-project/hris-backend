@@ -80,6 +80,52 @@ class FormerEmployeeController extends HrisController
             'Cache-Control' => 'no-store']);
     }
 
+    /**
+     * The BP 21 of a tax period (the e-Bupot BP 21 report): the posted Mantan Pegawai entries and the posted THR / Bonus paid as a
+     * Mantan Pegawai, with the KPP of the withholder, so the screen can make the file per NPWP.
+     */
+    public function report(Request $request)
+    {
+        $v = $request->validate(['period' => ['required', 'date_format:Y-m']]);
+        $this->allow($request, '/bupot_bp21', ['/bupot_bp21']);
+        $p = $v['period'];
+        $me = $this->user($request);
+        $out = [];
+        $entries = $this->scope->transactions($me)->where('transactions.type', self::MENU)->where('transactions.status', 'Posted')->where('transactions.period', $p)
+            ->orderBy('transactions.id')->get(['transactions.*', 'employees.employee_no', 'employees.full_name']);
+        $results = $this->db()->table('payroll_results as r')->join('payroll_runs as u', 'u.id', '=', 'r.run_id')->join('employees as e', 'e.id', '=', 'r.employee_id')
+            ->where('u.type', 'THR')->where('u.period', $p)->where('r.status', 'Posted')->whereIn('e.id', $this->scope->employees($me)->select('employees.id'))
+            ->get(['r.*', 'u.code as run_code', 'e.employee_no', 'e.full_name']);
+        $ids = array_values(array_unique(array_merge($entries->pluck('employee_id')->all(), $results->pluck('employee_id')->all())));
+        $data = $ids ? app(PayrollData::class)->load(array_map('intval', $ids), substr($p, 0, 4)) : null;
+        $who = fn (int $id) => $this->db()->table('employees')->where('id', $id)->first();
+        foreach ($entries as $t) {
+            $d = $this->vault->openJson(json_decode((string) ($t->data ?? '{}'), true) ?: [], SalaryVault::purpose('transactions.data', (int) $t->employee_id));
+            $m = $data->formerTax((int) $t->employee_id, $p, (string) ($d['upah'] ?? '0'), (int) $t->id);
+            $out[] = $this->line($who((int) $t->employee_id), (string) $t->company_code, ['source' => 'Mantan Pegawai', 'document' => (string) $t->number, 'date' => (string) ($d['tanggal'] ?? $t->transaction_date),
+                'object_code' => (string) ($d['kode_objek'] ?? ''), 'bruto' => Q::text(Q::round($m['bruto'])), 'pph' => Q::text(Q::round($m['tax'])), 'rate' => Q::text($m['rate'])]);
+        }
+        foreach ($results as $r) {
+            $t = json_decode((string) $this->vault->open(SalaryVault::purpose('payroll_results.totals', $r->employee_id), $r->totals_encrypted), true) ?: [];
+            if (! isset($t['mantan'])) {
+                continue;
+            }
+            $out[] = $this->line($who((int) $r->employee_id), (string) $r->company_code, ['source' => 'THR / Bonus', 'document' => trim($r->run_code.' '.$p), 'date' => $p.'-'.date('t', strtotime($p.'-01')),
+                'object_code' => '', 'bruto' => Q::text(Q::round($t['mantan']['bruto'])), 'pph' => Q::text(Q::round($t['pph'])), 'rate' => Q::text(Q::round($t['mantan']['rate'], 2))]);
+        }
+        $this->atomic(fn () => $this->audit->add(['action' => 'Report', 'route' => '/bupot_bp21', 'record' => $p, 'detail' => count($out).' row(s)'], $me));
+
+        return $this->ok(['period' => $p, 'rows' => $out]);
+    }
+
+    /** One row of the BP 21 report: the receiver (NPWP or NIK), the withholder (KPP, NPWP, ID TKU) and the amounts. */
+    private function line(object $e, string $company, array $x): array
+    {
+        $c = $this->collector($e, $company);
+
+        return ['employee_no' => $e->employee_no, 'full_name' => $e->full_name, 'tin' => $this->taxId($e), 'company_code' => $company, 'kpp' => $c['kpp'], 'npwp' => $c['npwp'], 'id_tku' => $c['nitku']] + $x;
+    }
+
     private function entry(Request $request, int $id): array
     {
         $this->allow($request, self::MENU, [self::MENU]);
@@ -123,20 +169,31 @@ class FormerEmployeeController extends HrisController
         return ['name' => $name, 'kpp' => $kpp, 'kpp_name' => $kppName, 'npwp' => substr($digits, 0, 16), 'nitku' => strlen($digits) >= 22 ? substr($digits, 0, 22) : ''];
     }
 
+    /** NPWP (16 digits; an old 15-digit one gets a 0 first) or else the NIK of the KTP. */
+    private function taxId(object $e): string
+    {
+        $npwp = preg_replace('/\D/', '', (string) ($e->tax_number_encrypted ? $this->sensitive->open('employee:tax_number', $e->tax_number_encrypted) : ''));
+        if (strlen($npwp) === 15) {
+            return '0'.$npwp;
+        }
+        if (strlen($npwp) === 16) {
+            return $npwp;
+        }
+        foreach ($this->db()->table('employee_details')->where('employee_id', $e->id)->where('section', 'id_card')->where('is_active', true)->orderBy('sequence')->get(['number_encrypted']) as $d) {
+            $no = preg_replace('/\D/', '', (string) ($d->number_encrypted ? $this->sensitive->open('employee:id_card', $d->number_encrypted) : ''));
+            if (strlen($no) === 16) {
+                return $no;
+            }
+        }
+
+        return $npwp;
+    }
+
     private function html(object $t, array $data, object $e, array $tax, array $c): string
     {
         $h = fn ($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
         $n = fn ($v) => number_format((float) $v, 0, ',', '.');
-        $npwp = preg_replace('/\D/', '', (string) ($e->tax_number_encrypted ? $this->sensitive->open('employee:tax_number', $e->tax_number_encrypted) : ''));
-        if (strlen($npwp) < 15) {
-            foreach ($this->db()->table('employee_details')->where('employee_id', $e->id)->where('section', 'id_card')->where('is_active', true)->orderBy('sequence')->get(['number_encrypted']) as $d) {
-                $no = preg_replace('/\D/', '', (string) ($d->number_encrypted ? $this->sensitive->open('employee:id_card', $d->number_encrypted) : ''));
-                if (strlen($no) === 16) {
-                    $npwp = $no;
-                    break;
-                }
-            }
-        }
+        $npwp = $this->taxId($e);
         $masa = substr((string) $t->period, 5, 2).'-'.substr((string) $t->period, 0, 4);
         $date = date('d-m-Y', strtotime((string) ($data['tanggal'] ?? $t->transaction_date)));
         $row = fn (string $k, string $label, string $value) => '<tr><td width="8%">'.$k.'</td><td width="32%">'.$label.'</td><td width="60%">: '.$value.'</td></tr>';
