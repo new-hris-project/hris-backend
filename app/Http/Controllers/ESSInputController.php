@@ -1511,7 +1511,8 @@ class ESSInputController extends BaseController
                 ## employee types allowed to claim for the family, comma separated (or a list); empty = every type
                 'tipe_karyawan_keluarga' => is_array($row['tipe_karyawan_keluarga'] ?? null)
                     ? implode(',', array_filter(array_map('trim', $row['tipe_karyawan_keluarga'])))
-                    : ($row['tipe_karyawan_keluarga'] ?? 'PMN'),
+                    // sent empty (null after ConvertEmptyStringsToNull) = every type; PMN only when the field is left out (before: empty became PMN, 12-12-2026)
+                    : (array_key_exists('tipe_karyawan_keluarga', $row) ? (string)($row['tipe_karyawan_keluarga'] ?? '') : 'PMN'),
                 'pasangan_karyawan' => $row['pasangan_karyawan'] ?? 'suami',
                 'max_anak' => $row['max_anak'] ?? null,
                 'max_umur_anak' => $row['max_umur_anak'] ?? null,

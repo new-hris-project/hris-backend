@@ -325,6 +325,7 @@ Hitungan awal SQL mentah (11-12-2026, perkiraan dengan grep):
 - 12-12-2026 (tim Evan): penarik ESS (`Bridge/Ess{Leave,Permit,Attendance,Medical}Pull`) membaca api-ess `hris/pull_final` / `hris/pull_gone` lewat `EssPullSource`, bukan DB ESS. Hasil yang ditulis ke HRIS (transaksi, `ess_links`, `/medical_claim_payroll`) tidak berubah.
 - 12-12-2026 (tim Evan): folder upload dari `.env` (`App\Support\FileStorage`, `config/file_storage.php`: `FILE_STORAGE_PATH`, `ESS_STORAGE_PATH`); notifikasi Business Trip dari HRIS tanpa DB lama (email via `Compat\BiodataModel`, `approval_email_token` di `ess_transaction_api`, push lewat api-ess `POST hris/push`); `.env` `ESS_APPROVAL_LINK_BASE`.
 - 12-12-2026 (tim Evan): Template Medical punya kriteria ke-6 `kewarganegaraan` (WNI/WNA, opsional). Butuh ENUM baru di `ess_master_api.mst_template_medical_assignment.field` (SQL di api-ess `database/sql/2026_12_12_template_medical_kewarganegaraan.sql`; mohon dijalankan tim HRIS di lokal dan production, DISKUSI 37). Reschedule Business Trip: alasan pemohon tidak ditimpa keputusan; field `reschedule_unavailable` baru.
+- 12-12-2026 (tim Evan): id keluarga di `Compat\TrnKeluargaModel` = `employee_no × 100 + sequence` (sama dengan salinan api-ess), relasi/status nikah keluarga dipetakan dari master; simpan Template Medical berulang tidak gagal lagi re-generate; `tipe_karyawan_keluarga` kosong = semua tipe. Detail: `hris-web-frontend/docs/QA-MEDICAL-FULL-12-12-2026.md`.
 - _Ditambah setiap ada perubahan yang menyentuh modul tim Evan._
 
 ---

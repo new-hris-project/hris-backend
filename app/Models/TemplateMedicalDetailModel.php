@@ -83,7 +83,8 @@ class TemplateMedicalDetailModel extends ParentModel
                 if (isset($detail->max_umur_anak) && (!isset($row->tanggal_lahir) || (int) abs(Carbon::parse($row->tanggal_lahir)->diffInYears($tanggal_cek)) >= $detail->max_umur_anak)) {
                     continue;
                 }
-                if ($detail->anak_belum_menikah && isset($row->kode_status_pernikahan) && !isset(self::$kode_belum_menikah[$row->kode_status_pernikahan])) {
+                // an empty status (not filled in HRIS; the ESS copy keeps '') is unknown, not married (12-12-2026)
+                if ($detail->anak_belum_menikah && (string) ($row->kode_status_pernikahan ?? '') !== '' && !isset(self::$kode_belum_menikah[$row->kode_status_pernikahan])) {
                     continue;
                 }
                 ## a child with nik_karyawan works at this company

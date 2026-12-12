@@ -525,8 +525,19 @@ class TemplateMedicalModel extends ParentModel
             $ganti = $warisan->first(function ($item) use ($row, $tanggal_ubah) {
                 return $item->id_keluarga == $row['id_keluarga'] && $item->start_date >= $tanggal_ubah;
             });
+            ## a balance of this holder with the same start date that an earlier re-generate closed (exp_date before start_date, so not in $lama)
+            ## is reused in place too: a new row would break UQ_saldo_medical (before: re-generate failed, 12-12-2026)
+            $ganti ??= SaldoMedicalModel::where('nik', $nik)->where('kode_medical', $row['kode_medical'])->where('start_date', $row['start_date'])
+                ->when(isset($row['id_keluarga']), fn($q) => $q->where('id_keluarga', $row['id_keluarga']), fn($q) => $q->whereNull('id_keluarga'))
+                ->whereColumn('exp_date', '<', 'start_date')->first();
 
-            $id_warisan = SaldoMedicalLanjutanModel::leluhur($warisan->pluck('id')->all());
+            $id_warisan = $warisan->pluck('id')->all();
+            if (isset($ganti) && !$warisan->contains('id', $ganti->id)) {
+                ## a closed balance reused in place: what its own predecessors used in the period still counts
+                $id_warisan[] = $ganti->id;
+            }
+            $id_warisan = SaldoMedicalLanjutanModel::leluhur($id_warisan);
+            $used += SaldoMedicalModel::whereIn('id', array_diff($id_warisan, array_keys($used)))->pluck('used', 'id')->all();
             $dipotong = 0;
             foreach ($id_warisan as $id) {
                 if (!isset($ganti) || $id != $ganti->id) {
@@ -626,6 +637,11 @@ class TemplateMedicalModel extends ParentModel
                 SaldoMedicalModel::whereIn('id', $id_ditutup)->update(['exp_date' => $sebelum_ubah, 'updated_at' => $now, 'updated_by' => $by]);
             }
 
+            ## a balance replaced in place or closed a second time (template saved again) already has that row: keep the first row, it holds the
+            ## data from before the first change, so un-posting still restores the original (before: duplicate key, re-generate failed, 12-12-2026)
+            $sudah_tercatat = SaldoMedicalLanjutanModel::whereIn('id_saldo_lama', array_column($lanjutan, 'id_saldo_lama'))->get(['id_saldo_lama', 'id_saldo_baru'])
+                ->mapWithKeys(fn($item) => [(int)$item->id_saldo_lama . '-' . (int)$item->id_saldo_baru => true])->all();
+            $lanjutan = array_values(array_filter($lanjutan, fn($item) => !isset($sudah_tercatat[(int)$item['id_saldo_lama'] . '-' . (int)$item['id_saldo_baru']])));
             foreach ($lanjutan as $i => $item) {
                 $lanjutan[$i] = $item + ['id_log_generate_medical' => $log->id, 'created_at' => $now];
             }
