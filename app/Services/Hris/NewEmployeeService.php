@@ -409,7 +409,7 @@ class NewEmployeeService
         }
         $allowed = $this->templateItems($s['template']);
         $basic = $this->basicItem($s['template']);
-        $amounts = array_filter(json_decode($s['salary_items'], true), fn ($v) => bccomp($v, '0', 2) > 0);
+        $amounts = array_filter(json_decode($s['salary_items'], true), fn ($v) => bccomp((string) $v, '0', 2) > 0);
         $bad = [];
         foreach (array_keys($amounts) as $code) {
             $code = (string) $code;
