@@ -20,6 +20,16 @@ class LegacyFullImport
     /** transactions of 2026 only (the user, 07-12-2026: "Untuk transaksi, bawa saja dl tahun 2026"); the salary in force on 1 January 2026 opens */
     public const FROM = '2026-01-01';
 
+    /** payroll months with amounts start here; the full migration of 3388 (the user, 12-12-2026) takes every year of the rest */
+    public const PAY_FROM = '2026-01-01';
+
+    /** the database of the full migration of 3388: every employee and every year, read from the backup loaded on 3308 (never from port 3300) */
+    public const FULL_DB = 'hris_full_api';
+
+    private const SOURCES = ['hr_master_2026' => 'ref_hrm_api', 'hr_transaksi_2026' => 'ref_hr_api', 'payroll_2026' => 'ref_payroll_full_api'];
+
+    private string $from = self::FROM;
+
     private const OLD = 'u7165805_';
 
     /** collection => old table, where the names differ */
@@ -47,7 +57,10 @@ class LegacyFullImport
 
     public function run(callable $say, bool $dry = false): array
     {
-        if (config('app.env') !== 'hrisfull' || DB::connection('hris')->getDatabaseName() !== 'hris_full') {
+        if ($this->full()) {
+            // every employee and every year (the user, 12-12-2026: "seluruh data ... tanpa kecuali")
+            $this->from = '1900-01-01';
+        } elseif (config('app.env') !== 'hrisfull' || DB::connection('hris')->getDatabaseName() !== 'hris_full') {
             throw new RuntimeException('This only works for port 3300 (APP_ENV=hrisfull, database hris_full). Nothing was changed.');
         }
         ini_set('memory_limit', '3072M');
@@ -59,26 +72,29 @@ class LegacyFullImport
                 $this->count['old settings '.$name] = count($rows);
             }
             foreach ($this->people() as $list => $rows) {
-                $this->count[$list] = $list === 'payruns' ? array_sum(array_map(fn ($r) => count($r['rows']), $rows)).' rows in '.count($rows).' months' : count($rows);
+                $this->count[$list] = in_array($list, ['payruns', 'thr'], true) ? array_sum(array_map(fn ($r) => count($r['rows']), $rows)).' rows in '.count($rows).' months' : count($rows);
             }
 
             return $this->count;
         }
-        $say('masters ...');
-        foreach ($this->import->addMasters($this->masters()) as $what => $n) {
-            $this->count[$what] = $n;
-        }
-        $say('settings of the backup (salary by criteria, minimum wage, company NPWP) ...');
-        foreach ($this->replaceSettings() as $what => $n) {
-            $this->count['settings '.$what] = $n;
-        }
-        $say('master values of the backup ...');
-        foreach ($this->syncMasters() as $what => $n) {
-            $this->count['master values '.$what] = $n;
-        }
-        $say('masters that the backup does not have ...');
-        foreach ($this->dropExtras() as $what => $n) {
-            $this->count['removed (not in the backup) '.$what] = $n;
+        // the masters of 3388 stay as they are in the full migration; only the people of the backup come in
+        if (! $this->full()) {
+            $say('masters ...');
+            foreach ($this->import->addMasters($this->masters()) as $what => $n) {
+                $this->count[$what] = $n;
+            }
+            $say('settings of the backup (salary by criteria, minimum wage, company NPWP) ...');
+            foreach ($this->replaceSettings() as $what => $n) {
+                $this->count['settings '.$what] = $n;
+            }
+            $say('master values of the backup ...');
+            foreach ($this->syncMasters() as $what => $n) {
+                $this->count['master values '.$what] = $n;
+            }
+            $say('masters that the backup does not have ...');
+            foreach ($this->dropExtras() as $what => $n) {
+                $this->count['removed (not in the backup) '.$what] = $n;
+            }
         }
         $say('employees, transactions and payroll of the backup ...');
         $in = $this->people();
@@ -102,11 +118,11 @@ class LegacyFullImport
             }
             $rows = [];
             // the rates of BPJS TK: the latest row of each code (mst_bpjs_tk_detail_date)
-            $tk = $name === '/bpjs_tk' ? $this->old()->table(self::OLD.'payroll_2026.mst_bpjs_tk_detail_date')->orderBy('tanggal_efektif')->orderBy('id')->get()->keyBy('kode_bpjs_tk') : [];
+            $tk = $name === '/bpjs_tk' ? $this->old()->table($this->src('payroll_2026').'.mst_bpjs_tk_detail_date')->orderBy('tanggal_efektif')->orderBy('id')->get()->keyBy('kode_bpjs_tk') : [];
             // formula Job Level: the wage base per job level (mst_bpjs_tk_job_level), written as LEVEL=amount
-            $lv = $name === '/bpjs_tk' ? $this->old()->table(self::OLD.'payroll_2026.mst_bpjs_tk_job_level')->orderBy('id')->get()->groupBy('kode_bpjs_tk')
+            $lv = $name === '/bpjs_tk' ? $this->old()->table($this->src('payroll_2026').'.mst_bpjs_tk_job_level')->orderBy('id')->get()->groupBy('kode_bpjs_tk')
                 ->map(fn ($g) => $g->map(fn ($l) => $l->kode_tingkat_jabatan.'='.$l->formula)->implode('; ')) : collect();
-            $dept = $name === '/trn_posisi' ? $this->old()->table(self::OLD.'hr_transaksi_2026.trn_department')->get()->keyBy('id') : null;
+            $dept = $name === '/trn_posisi' ? $this->old()->table($this->src('hr_transaksi_2026').'.trn_department')->get()->keyBy('id') : null;
             foreach ($this->old()->table($table)->get() as $r) {
                 $r = (array) $r;
                 if ($dept !== null) {
@@ -138,7 +154,7 @@ class LegacyFullImport
                 }
                 // the taxable items of the template (mst_template_pph_detail_gaji); Gross Up items make the method Mix (or Gross Up when all are)
                 if ($name === '/pph_template') {
-                    $d = $this->old()->table(self::OLD.'payroll_2026.mst_template_pph_detail_gaji')->where('id_pph_template', $r['id'])->where('aktif', 1)->orderBy('kode_komponen_gaji')->get();
+                    $d = $this->old()->table($this->src('payroll_2026').'.mst_template_pph_detail_gaji')->where('id_pph_template', $r['id'])->where('aktif', 1)->orderBy('kode_komponen_gaji')->get();
                     $gu = $d->where('tipe', 'Gross Up')->pluck('kode_komponen_gaji')->all();
                     $r['pph_items'] = $d->isEmpty() ? 'NONE' : $d->map(fn ($x) => $x->kode_komponen_gaji.':'.$x->kode_komponen_pph)->implode(',');
                     // a single gross-up bonus item (UMUM: I73 Retainer Bonus) does not make the template a gross-up one; the basic salary does (EXPAT)
@@ -233,10 +249,10 @@ class LegacyFullImport
      */
     private function settings(): array
     {
-        $P = self::OLD.'payroll_2026';
+        $P = $this->src('payroll_2026').'';
         $yes = fn ($v) => (string) $v === '1' ? 'Yes' : 'No';
         $item = $this->old()->table("$P.mst_komponen_gaji")->pluck('nama', 'kode');
-        $sched = $this->old()->table("$P.trn_jadwal_gaji")->where('tanggal_akhir', '>=', self::FROM)->groupBy('kode_komponen_gaji')->selectRaw('kode_komponen_gaji k, count(*) n')->pluck('n', 'k')->all();
+        $sched = $this->old()->table("$P.trn_jadwal_gaji")->where('tanggal_akhir', '>=', $this->from)->groupBy('kode_komponen_gaji')->selectRaw('kode_komponen_gaji k, count(*) n')->pluck('n', 'k')->all();
         $detail = $this->old()->table("$P.mst_kriteria_gaji_detail")->where('aktif', 1)->orderBy('id')->get()->groupBy('id_kriteria_gaji');
         $out = ['/kriteria_gaji' => [], '/umr' => [], '/npwp_perusahaan' => [], '/template_gaji' => []];
         foreach ($this->old()->table("$P.mst_template_gaji")->orderBy('kode')->get() as $t) {
@@ -265,7 +281,7 @@ class LegacyFullImport
                 'pcn' => $yes($k->is_pcn ?? 0), 'jadwal_interval' => (string) ($k->schedule_interval ?? ''),
                 'amounts' => json_encode($amounts, JSON_UNESCAPED_UNICODE), 'amount_txt' => count($amounts).' amounts', 'aktif' => (string) $k->aktif === '0' ? 'Inactive' : 'Active'];
         }
-        $city = $this->old()->table(self::OLD.'hr_master_2026.mst_kota')->pluck('nama', 'kode');
+        $city = $this->old()->table($this->src('hr_master_2026').'.mst_kota')->pluck('nama', 'kode');
         foreach ($this->old()->table("$P.mst_umr")->orderBy('id')->get() as $u) {
             $out['/umr'][] = ['kode_kota' => $u->kode_kota, 'nama_kota' => (string) ($city[$u->kode_kota] ?? ''), 'start_date' => (string) $u->tanggal_efektif,
                 'upah' => (int) $u->upah, 'tahun' => (int) substr((string) $u->tanggal_efektif, 0, 4), 'aktif' => (string) $u->aktif === '0' ? 'Inactive' : 'Active'];
@@ -329,8 +345,8 @@ class LegacyFullImport
         $try = isset(self::TABLES[$name]) ? [self::TABLES[$name]] : (str_starts_with($n, 'trn_') ? ["hr_transaksi_2026.$n", "payroll_2026.$n"] : ["hr_master_2026.mst_$n", "payroll_2026.mst_$n"]);
         foreach ($try as $t) {
             [$db, $tb] = explode('.', $t);
-            if ($this->old()->selectOne('SELECT 1 AS x FROM information_schema.tables WHERE table_schema = ? AND table_name = ?', [self::OLD.$db, $tb])) {
-                return self::OLD.$t;
+            if ($this->old()->selectOne('SELECT 1 AS x FROM information_schema.tables WHERE table_schema = ? AND table_name = ?', [$this->src($db), $tb])) {
+                return $this->src($db).'.'.$tb;
             }
         }
 
@@ -341,12 +357,12 @@ class LegacyFullImport
 
     private function people(): array
     {
-        $H = self::OLD.'hr_master_2026';
-        $T = self::OLD.'hr_transaksi_2026';
-        $P = self::OLD.'payroll_2026';
+        $H = $this->src('hr_master_2026').'';
+        $T = $this->src('hr_transaksi_2026').'';
+        $P = $this->src('payroll_2026').'';
         $o = $this->old();
         $today = substr(HrisTime::now(), 0, 10);
-        $bio = $o->table("$H.mst_biodata")->where(fn ($q) => $q->whereNull('tanggal_resign')->orWhere('tanggal_resign', '>=', self::FROM))->orderBy('nik')->get();
+        $bio = $o->table("$H.mst_biodata")->where(fn ($q) => $q->whereNull('tanggal_resign')->orWhere('tanggal_resign', '>=', $this->from))->orderBy('nik')->get();
         $in = array_flip($bio->pluck('nik')->map(fn ($v) => (string) $v)->all());
         $mine = fn ($rows) => collect($rows)->filter(fn ($r) => isset($in[(string) $r->nik]))->groupBy(fn ($r) => (string) $r->nik);
 
@@ -393,16 +409,19 @@ class LegacyFullImport
         $this->profiles($b, $mine);
         $b['/trn_personal_salary'] = $sk['rows'];
         $this->movements($b, $mine, $place, $job);
+        if ($this->full()) {
+            $this->jobHistory($b, $mine, $place, $job);
+        }
         foreach ($term as $n => $rows) {
             foreach ($rows as $r) {
-                if ($this->d($r->tanggal_efektif) >= self::FROM) {
+                if ($this->d($r->tanggal_efektif) >= $this->from) {
                     $b['/employee_termination'][] = ['id' => 'trm'.$r->id, 'nik' => $n, 'no_trm' => (string) $r->no_terminasi, 'kode_terminasi' => (string) $r->kode_terminasi,
                         'tanggal_efektif' => $this->d($r->tanggal_efektif), 'tanggal_pengajuan' => $this->d($r->created_at) ?? '', 'proporsional_payroll' => $r->proporsional_payroll ? 'Yes' : 'No',
                         'deskripsi' => (string) $r->deskripsi, 'status' => 'Posted', 'approved_at' => (string) $r->approved_at, 'posted_at' => (string) $r->approved_at, 'created_by' => 'Migration'];
                 }
             }
         }
-        foreach ($mine($o->table("$P.trn_penyesuaian_gaji")->where('tanggal_periode', '>=', self::FROM)->get()) as $n => $rows) {
+        foreach ($mine($o->table("$P.trn_penyesuaian_gaji")->where('tanggal_periode', '>=', $this->from)->get()) as $n => $rows) {
             foreach ($rows as $r) {
                 // an upload of 0 counts: it stops the amount of the salary decision for that month (e.g. Premi Muatan 0)
                 $b['/ScreenSalaryAdjustment'][] = ['id' => 'adj'.$r->id, 'nik' => $n, 'periode' => substr((string) $r->tanggal_periode, 0, 7), 'kode_komponen_gaji' => (string) $r->kode_komponen_gaji,
@@ -414,6 +433,19 @@ class LegacyFullImport
         $this->violations($b, $mine);
         $this->assignments($b, $mine, $place);
         $b['payruns'] = $this->payroll($in, $place, $job);
+        if ($this->full()) {
+            $b['thr'] = $this->allowances($mine, $place, $job);
+            // PTKP Changes of the old HRIS (PTKP diary): every request with its status (the user, 12-12-2026: 100% of the backup)
+            foreach ($this->old()->table($this->src('payroll_2026').'.trn_ptkp_diary')->orderBy('id')->get() as $r) {
+                $was = json_decode((string) $r->before, true) ?: [];
+                $to = json_decode((string) $r->after, true) ?: [];
+                $start = $this->d($to['tanggal_awal'] ?? null) ?? '';
+                $b['/ptkp_change'][] = ['id' => $r->id, 'nik' => (string) $r->target_nik, 'tahun' => substr($start, 0, 4), 'tanggal' => $start,
+                    'ptkp_lama' => (string) ($was['kode_tipe_ptkp'] ?? ''), 'kode_ptkp' => (string) ($to['kode_tipe_ptkp'] ?? ''), 'alasan' => (string) $r->deskripsi,
+                    'status' => match (true) { $r->canceled_at !== null || $r->rejected_at !== null => 'Canceled', $r->unposted_at === null && $r->approved_at !== null => 'Posted', default => 'Open' },
+                    'approved_at' => $r->approved_at, 'created_at' => $r->created_at, 'created_by' => 'Migration'];
+            }
+        }
         // HRIS keeps one number per transaction; the old HRIS gave one number to a mass decision of many employees: the
         // second and later get the employee ID after the number
         foreach (['/trn_personal_salary' => 'no_surat', '/employee_movement' => 'no_pcn', '/employee_termination' => 'no_trm', '/employee_loan' => 'no_loan', '/salary_by_schedule' => 'nomor', '/trn_pelanggaran' => 'nomor_pelanggaran'] as $list => $k) {
@@ -443,7 +475,7 @@ class LegacyFullImport
      */
     private function decisions(callable $mine): array
     {
-        $P = self::OLD.'payroll_2026';
+        $P = $this->src('payroll_2026').'';
         $tpl = $this->old()->table("$P.trn_template_gaji")->get()->keyBy('id');
         $lines = $this->old()->table("$P.trn_komponen_gaji")->orderBy('tanggal_efektif')->orderBy('id')->get()
             ->map(fn ($l) => (object) (['nik' => (string) ($tpl[$l->id_trn_template_gaji]->nik ?? ''), 'tpl' => (string) ($tpl[$l->id_trn_template_gaji]->kode_template_gaji ?? '')] + (array) $l));
@@ -463,11 +495,13 @@ class LegacyFullImport
                 }
                 $now = array_filter($now, fn ($v) => ! Q::zero($v));
                 $row = fn (string $at, array $was) => ['id' => 'sk'.$ls[0]->id, 'nik' => $n, 'no_surat' => (string) $ls[0]->nomor_surat, 'tanggal_efektif' => $at,
-                    'deskripsi' => (string) ($ls[0]->deskripsi ?? ''), 'salary_tpl' => $ls[0]->tpl, 'upah_lama' => $was['I01'] ?? '', 'upah_baru' => $now['I01'] ?? '',
+                    'deskripsi' => (string) ($ls[0]->deskripsi ?? ''), 'salary_tpl' => $ls[0]->tpl, 'upah_lama' => $was['I01'] ?? '',
+                    // a decision without the basic salary after one with it stopped the basic (a commissioner paid an honorarium; 12-12-2026)
+                    'upah_baru' => $now['I01'] ?? (isset($was['I01']) ? '0' : ''),
                     'sk_items' => array_diff_key($now, ['I01' => 1]) + array_map(fn () => '0', array_diff_key($was, $now, ['I01' => 1])), 'status' => 'Posted', 'posted_at' => (string) ($ls[0]->created_at ?? '') ?: $at.' 00:00',
                     // the decision date is the day the old HRIS made it, not the day of the import
                     'created_at' => (string) ($ls[0]->created_at ?? ''), 'created_by' => 'Migration'];
-                if ($date < self::FROM) {
+                if ($date < $this->from) {
                     $before = $row($date, $old);
                 } else {
                     if ($before !== null) {
@@ -488,8 +522,8 @@ class LegacyFullImport
 
     private function profiles(array &$b, callable $mine): void
     {
-        $H = self::OLD.'hr_master_2026';
-        $T = self::OLD.'hr_transaksi_2026';
+        $H = $this->src('hr_master_2026').'';
+        $T = $this->src('hr_transaksi_2026').'';
         $inst = $this->old()->table("$H.mst_institusi_pendidikan")->pluck('nama', 'kode')->all();
         $major = $this->old()->table("$H.mst_jurusan_pendidikan")->pluck('nama', 'kode')->all();
         $yn = fn ($v) => $v ? 'Yes' : 'No';
@@ -521,10 +555,117 @@ class LegacyFullImport
         }
     }
 
+    /**
+     * The job history of the old HRIS (the user, 12-12-2026: "job history 100% dan akurat, hati-hati tanggal efektif"): one row for each
+     * date on which the level, the position, the company/location or the employee type of trn_riwayat_* starts, with the values in force
+     * on that date. The PCN of that date gives the number and the type; the first row is the hire. Names as the screen shows them,
+     * codes beside them for the API.
+     */
+    private function jobHistory(array &$b, callable $mine, callable $place, callable $job): void
+    {
+        $T = $this->src('hr_transaksi_2026');
+        $name = fn (string $c, string $k) => $k === '' ? '' : (string) (DB::connection('hris')->table('master_records')->where('collection', $c)->where('record_key', $k)->value('name') ?? $k);
+        $names = [];
+        $nm = function (string $c, string $k) use (&$names, $name) {
+            return $names[$c][$k] ??= $name($c, $k);
+        };
+        $hist = [];
+        foreach (['lvl' => 'trn_riwayat_tingkat_jabatan', 'pos' => 'trn_riwayat_posisi', 'at' => 'trn_riwayat_detail_perusahaan', 'type' => 'trn_riwayat_tipe_karyawan'] as $k => $t) {
+            foreach ($mine($this->old()->table("$T.$t")->orderBy('tanggal_awal')->orderBy('id')->get()) as $n => $rows) {
+                $hist[$n][$k] = $rows->all();
+            }
+        }
+        $pcns = [];
+        foreach ($mine($this->old()->table("$T.trn_pcn")->whereNotNull('approved_at')->whereNull('canceled_at')->orderBy('id')->get()) as $n => $rows) {
+            foreach ($rows as $r) {
+                $pcns[$n][$this->d($r->tanggal_efektif)] = $r;
+            }
+        }
+        $at = fn (array $rows, string $date) => collect($rows)->filter(fn ($r) => ($this->d($r->tanggal_awal) ?? '') <= $date)->last();
+        foreach ($hist as $n => $h) {
+            $dates = [];
+            foreach ($h as $rows) {
+                foreach ($rows as $r) {
+                    if ($d = $this->d($r->tanggal_awal)) {
+                        $dates[$d] = true;
+                    }
+                }
+            }
+            ksort($dates);
+            $first = true;
+            foreach (array_keys($dates) as $d) {
+                $lv = $at($h['lvl'] ?? [], $d);
+                $ps = $at($h['pos'] ?? [], $d);
+                $pl = $at($h['at'] ?? [], $d);
+                $ty = $at($h['type'] ?? [], $d);
+                $jb = $ps ? $job($ps->id_posisi) : ['kode_posisi' => '', 'kode_department' => ''];
+                $where = $pl ? $place($pl->id_detail_perusahaan) : ['kode_perusahaan' => '', 'kode_lokasi' => ''];
+                $p = $pcns[$n][$d] ?? null;
+                $level = $lv ? (string) $lv->kode_tingkat_jabatan : '';
+                $type = $ty ? (string) $ty->kode_tipe_karyawan : '';
+                $b['__x'][$n]['jobh'][] = ['pcn' => $p ? (string) $p->no_pcn : '', 'tgl' => $p ? ($this->d($p->approved_at) ?? $d) : $d, 'efektif' => $d,
+                    'tipe' => $p ? (string) $p->tipe_pcn : ($first ? 'New Hire' : ''),
+                    'jab' => $nm('/posisi', $jb['kode_posisi']), 'lvl' => $nm('/tingkat_jabatan', $level), 'org' => $nm('/department', $jb['kode_department']),
+                    'lok' => $nm('/lokasi', $where['kode_lokasi']), 'etype' => $nm('/tipe_karyawan', $type), 'pt' => $nm('/perusahaan', $where['kode_perusahaan']),
+                    'jab_code' => $jb['kode_posisi'], 'lvl_code' => $level, 'org_code' => $jb['kode_department'], 'lok_code' => $where['kode_lokasi'], 'etype_code' => $type,
+                    'pt_code' => $where['kode_perusahaan'], 'akhir_kontrak' => $this->d(($ps ?? $lv)?->tanggal_akhir_kontrak ?? null) ?? ''];
+                $first = false;
+            }
+        }
+    }
+
+    /**
+     * THR and bonus of the old HRIS (trn_tunjangan, its own runs with its own PPh): every posted one, so the tax of December counts the
+     * THR and bonus of the year as HRIS does with its own THR runs (the user, 12-12-2026). One run per group and month.
+     */
+    private function allowances(callable $mine, callable $place, callable $job): array
+    {
+        $P = $this->src('payroll_2026');
+        $group = $this->old()->table("$P.mst_grup_tunjangan")->pluck('nama', 'id')->all();
+        $lines = $this->old()->table("$P.trn_tunjangan_detail")->orderBy('id')->get()->groupBy('id_trn_tunjangan');
+        $runs = [];
+        $seen = [];
+        foreach ($mine($this->old()->table("$P.trn_tunjangan")->whereNotNull('tanggal_posting')->orderBy('id')->get()) as $n => $rows) {
+            foreach ($rows as $r) {
+                // 2018-2025 of the old HRIS are headers without amounts (total 0, no lines): nothing to keep
+                if (empty($lines[$r->id])) {
+                    continue;
+                }
+                $parts = [];
+                $pph = '0';
+                foreach ($lines[$r->id] ?? [] as $d) {
+                    if ((string) $d->kode_komponen_gaji === 'D04') {
+                        $pph = self::add($pph, $d->upah);
+
+                        continue;
+                    }
+                    $parts[] = [(string) $d->kode_komponen_gaji, (string) $d->upah];
+                }
+                // the old HRIS keeps no totals on these rows (all NULL): the total is the sum of the items, the PPh line apart
+                $income = self::add('0', ...array_column($parts, 1));
+                $at = $place($r->id_detail_perusahaan);
+                $jb = $job($r->id_trn_posisi);
+                $period = substr((string) $this->d($r->tanggal_periode), 0, 7);
+                $code = (string) ($group[$r->id_grup_tunjangan] ?? $r->id_grup_tunjangan);
+                // the old HRIS paid some employees twice in one group and month (two postings, both paid; the user, 12-12-2026): revision 2 of the same run
+                $nth = $seen[$n.'|'.$period.'|'.$code] = ($seen[$n.'|'.$period.'|'.$code] ?? 0) + 1;
+                $runs[$period.'|'.$code]['period'] = $period;
+                $runs[$period.'|'.$code]['rows'][] = ['nik' => $n, 'revision' => $nth, 'thr_kode' => $code, 'upah' => $income, 'pph' => $pph, 'parts' => $parts,
+                    'thp' => Q::text(Q::sub($income, $pph)), 'potongan' => $pph, 'is_posted' => 'Yes', 'tanggal_posting' => $this->d($r->tanggal_posting) ?? '',
+                    'tanggal_bergabung' => $this->d($r->tanggal_bergabung) ?? '', 'tanggal_resign' => $this->d($r->tanggal_resign) ?? '', 'kode_perusahaan' => $at['kode_perusahaan'],
+                    'kode_lokasi_payroll' => $at['kode_lokasi'], 'kode_lokasi_fisik' => $at['kode_lokasi'], 'kode_department' => $jb['kode_department'], 'kode_posisi' => $jb['kode_posisi'],
+                    'kode_tingkat_jabatan' => (string) $r->kode_tingkat_jabatan, 'kode_tipe_karyawan' => (string) $r->kode_tipe_karyawan];
+            }
+        }
+        ksort($runs);
+
+        return array_values($runs);
+    }
+
     private function movements(array &$b, callable $mine, callable $place, callable $job): void
     {
-        $T = self::OLD.'hr_transaksi_2026';
-        foreach ($mine($this->old()->table("$T.trn_pcn")->whereNotNull('approved_at')->whereNull('canceled_at')->where('tanggal_efektif', '>=', self::FROM)->orderBy('id')->get()) as $n => $rows) {
+        $T = $this->src('hr_transaksi_2026').'';
+        foreach ($mine($this->old()->table("$T.trn_pcn")->whereNotNull('approved_at')->whereNull('canceled_at')->where('tanggal_efektif', '>=', $this->from)->orderBy('id')->get()) as $n => $rows) {
             foreach ($rows as $r) {
                 $at = $place($r->id_detail_perusahaan);
                 $jb = $job($r->id_posisi);
@@ -541,9 +682,9 @@ class LegacyFullImport
     /** loans that still had installments in 2025 or later */
     private function loans(array &$b, callable $mine): void
     {
-        $P = self::OLD.'payroll_2026';
+        $P = $this->src('payroll_2026').'';
         $rows = $this->old()->table("$P.trn_pinjaman")->whereNotNull('approved_at')->whereNull('rejected_at')->whereNull('canceled_at')->get()
-            ->filter(fn ($r) => (int) $r->tenor > 0 && date('Y-m-d', strtotime($this->d($r->tanggal_efektif).' +'.((int) $r->tenor - 1).' months')) >= self::FROM);
+            ->filter(fn ($r) => (int) $r->tenor > 0 && date('Y-m-d', strtotime($this->d($r->tanggal_efektif).' +'.((int) $r->tenor - 1).' months')) >= $this->from);
         // the installment of the old schedule (trn_pinjaman_detail, first period): the old HRIS rounds it up and the last one is the rest,
         // so total / tenor rounded is 1 rupiah off (the user, 09-12-2026)
         $first = [];
@@ -564,9 +705,9 @@ class LegacyFullImport
     /** Salary by Schedule (trn_jadwal_gaji) still running in 2026: approved, not rejected; an eliminated one ends the day before */
     private function schedules(array &$b, callable $mine): void
     {
-        $P = self::OLD.'payroll_2026';
-        $rows = $this->old()->table("$P.trn_jadwal_gaji")->whereNotNull('approved_at')->whereNull('rejected_at')->where('tanggal_akhir', '>=', self::FROM)
-            ->where(fn ($q) => $q->whereNull('tanggal_eliminasi')->orWhere('tanggal_eliminasi', '>', self::FROM))->orderBy('id')->get();
+        $P = $this->src('payroll_2026').'';
+        $rows = $this->old()->table("$P.trn_jadwal_gaji")->whereNotNull('approved_at')->whereNull('rejected_at')->where('tanggal_akhir', '>=', $this->from)
+            ->where(fn ($q) => $q->whereNull('tanggal_eliminasi')->orWhere('tanggal_eliminasi', '>', $this->from))->orderBy('id')->get();
         foreach ($mine($rows) as $n => $list) {
             foreach ($list as $r) {
                 $end = $this->d($r->tanggal_akhir);
@@ -584,11 +725,11 @@ class LegacyFullImport
     /** warnings (trn_pelanggaran) of 2026: approved, not rejected or canceled */
     private function violations(array &$b, callable $mine): void
     {
-        $H = self::OLD.'hr_master_2026';
-        $T = self::OLD.'hr_transaksi_2026';
+        $H = $this->src('hr_master_2026').'';
+        $T = $this->src('hr_transaksi_2026').'';
         $det = $this->old()->table("$H.mst_tingkat_peringatan_detail")->get()->keyBy('id');
         $months = $this->old()->table("$H.mst_tingkat_peringatan")->get()->keyBy('kode');
-        $rows = $this->old()->table("$T.trn_pelanggaran")->whereNotNull('approved_at')->whereNull('rejected_at')->whereNull('canceled_at')->where('tanggal_mulai', '>=', self::FROM)->orderBy('id')->get();
+        $rows = $this->old()->table("$T.trn_pelanggaran")->whereNotNull('approved_at')->whereNull('rejected_at')->whereNull('canceled_at')->where('tanggal_mulai', '>=', $this->from)->orderBy('id')->get();
         foreach ($mine($rows) as $n => $list) {
             foreach ($list as $r) {
                 $d = $det[$r->id_tingkat_peringatan_detail] ?? null;
@@ -605,10 +746,10 @@ class LegacyFullImport
 
     private function assignments(array &$b, callable $mine, callable $place): void
     {
-        $T = self::OLD.'hr_transaksi_2026';
-        $P = self::OLD.'payroll_2026';
+        $T = $this->src('hr_transaksi_2026').'';
+        $P = $this->src('payroll_2026').'';
         $o = $this->old();
-        $live = fn ($q, string $to = 'tanggal_akhir') => $q->where(fn ($w) => $w->whereNull($to)->orWhere($to, '>=', self::FROM));
+        $live = fn ($q, string $to = 'tanggal_akhir') => $q->where(fn ($w) => $w->whereNull($to)->orWhere($to, '>=', $this->from));
         foreach ($mine($live($o->table("$P.trn_ptkp"))->get()) as $n => $rows) {
             foreach ($rows as $r) {
                 $b['/employee_ptkp'][] = ['id' => $r->id, 'nik' => $n, 'mapped_ptkp_type' => (string) $r->kode_tipe_ptkp, 'start_date' => $this->d($r->tanggal_awal) ?? ''];
@@ -650,7 +791,7 @@ class LegacyFullImport
                     $active = 'Active';
                     // the programme of the membership changes over time (ESTATE until August, MILL from September): one row per
                     // NPP period in the membership, each with its own dates, so a month is paid at the rates of that month (the user, 08-12-2026)
-                    $parts = $all->filter(fn ($u) => ($this->d($u->tanggal_akhir) ?? '9999-12-31') >= max($start, self::FROM) && ($end === null || ($this->d($u->tanggal_awal) ?? '') <= $end))->values();
+                    $parts = $all->filter(fn ($u) => ($this->d($u->tanggal_akhir) ?? '9999-12-31') >= max($start, $this->from) && ($end === null || ($this->d($u->tanggal_awal) ?? '') <= $end))->values();
                     if ($parts->isEmpty()) {
                         $parts = collect([$all->last()]);
                     }
@@ -676,9 +817,9 @@ class LegacyFullImport
     private function inForce($rows, string $date): array
     {
         $rows = collect($rows)->sortBy(fn ($r) => [$r->$date, $r->id])->values();
-        $first = $rows->filter(fn ($r) => $this->d($r->$date) <= self::FROM)->last();
+        $first = $rows->filter(fn ($r) => $this->d($r->$date) <= $this->from)->last();
 
-        return $rows->filter(fn ($r) => $r === $first || $this->d($r->$date) > self::FROM)->values()->all();
+        return $rows->filter(fn ($r) => $r === $first || $this->d($r->$date) > $this->from)->values()->all();
     }
 
     // ---------------------------------------------------------------------------------------------------------------- payroll
@@ -686,8 +827,8 @@ class LegacyFullImport
     /** The posted months with amounts: one run per month, a row per employee, as the history of port 3100 ("before HRIS"). */
     private function payroll(array $in, callable $place, callable $job): array
     {
-        $P = self::OLD.'payroll_2026';
-        $H = self::OLD.'hr_master_2026';
+        $P = $this->src('payroll_2026').'';
+        $H = $this->src('hr_master_2026').'';
         $names = $this->old()->table("$P.mst_komponen_gaji")->pluck('nama', 'kode')->all();
         $person = $this->old()->table("$H.mst_biodata")->pluck('nama', 'nik')->all();
         $ptkp = collect($this->old()->table("$P.trn_ptkp")->orderBy('tanggal_awal')->get())->groupBy(fn ($r) => (string) $r->nik);
@@ -695,7 +836,7 @@ class LegacyFullImport
         $mn = DB::connection('hris')->table('master_records')->whereIn('collection', ['/perusahaan', '/lokasi', '/posisi', '/department', '/tingkat_jabatan', '/tipe_karyawan'])
             ->get(['collection', 'record_key', 'name'])->groupBy('collection')->map(fn ($g) => $g->pluck('name', 'record_key')->all())->all();
         $nm = fn (string $c, string $k) => (string) ($mn[$c][$k] ?? $k);
-        $months =$this->old()->table("$P.trn_gaji_final as f")->whereNotNull('f.tanggal_posting')->where('f.tanggal_periode', '>=', self::FROM)
+        $months =$this->old()->table("$P.trn_gaji_final as f")->whereNotNull('f.tanggal_posting')->where('f.tanggal_periode', '>=', self::PAY_FROM)
             ->whereExists(fn ($q) => $q->from("$P.trn_gaji_final_detail as d")->whereColumn('d.id_trn_gaji', 'f.id'))
             ->selectRaw("DISTINCT DATE_FORMAT(f.tanggal_periode, '%Y-%m') AS p")->orderBy('p')->pluck('p');
         foreach ($months as $p) {
@@ -809,7 +950,7 @@ class LegacyFullImport
     private function wipe(): void
     {
         $db = DB::connection('hris_owner');
-        if ($db->getDatabaseName() !== 'hris_full') {
+        if (! in_array($db->getDatabaseName(), ['hris_full', self::FULL_DB], true)) {
             throw new RuntimeException('Wrong database. Nothing was changed.');
         }
         $db->statement('SET FOREIGN_KEY_CHECKS=0');
@@ -839,6 +980,17 @@ class LegacyFullImport
     private static function neg(mixed $a): string
     {
         return Q::text(Q::sub('0', $a));
+    }
+
+    private function src(string $db): string
+    {
+        return $this->full() ? self::SOURCES[$db] : self::OLD.$db;
+    }
+
+    /** the full migration of 3388 runs on its own database only */
+    private function full(): bool
+    {
+        return DB::connection('hris')->getDatabaseName() === self::FULL_DB && DB::connection('hris_owner')->getDatabaseName() === self::FULL_DB;
     }
 
     private function old()

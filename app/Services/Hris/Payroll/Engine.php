@@ -260,7 +260,8 @@ class Engine
         $x['pph'] = Q::round(Q::pct($x['bruto'], $x['rate']));
         // a THR / Bonus of the month was taxed first; the monthly payroll finalizes the TER of the month on the salary and the THR together
         // and takes off the tax already withheld from the THR (the user, 05-12-2026)
-        $thr = $this->data->thr($e['id'], $p, false);
+        // a THR of the old HRIS (migrated) was taxed in its own run there and the salary kept its own TER (12-12-2026)
+        $thr = $this->data->thr($e['id'], $p, false, false);
         if (Q::pos($thr['amount'])) {
             $all = Q::add($x['bruto'], $thr['amount']);
             $x['rate'] = $this->data->tax->rate($x['cat'], $all);

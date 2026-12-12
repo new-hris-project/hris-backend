@@ -317,7 +317,10 @@ class ImportService
         unset($v['_nik']);
         $out = array_map(fn ($x) => Q::text($x), $v);
 
-        return (float) ($r['upah_baru'] ?? 0) > 0 ? [config('hris.basic_items')[0] => Q::text($r['upah_baru'])] + $out : $out;
+        // a basic of exactly 0 stops the basic salary (a commissioner of the old HRIS paid an honorarium; 12-12-2026)
+        $basic = (string) ($r['upah_baru'] ?? '');
+
+        return (float) $basic > 0 || $basic === '0' ? [config('hris.basic_items')[0] => Q::text($basic)] + $out : $out;
     }
 
     private function lines(int $id, int $employee, string $type, array $t, array $data, ?array $items): void
@@ -406,15 +409,17 @@ class ImportService
     {
         $employee = $this->ids[$row['nik']] ?? throw new RuntimeException('A payroll result has no employee. Nothing was changed.');
         $calc = $this->numbers($row['calc'] ?? []);
-        $names = array_diff_key($row, array_flip(['calc', 'nik', 'nama', 'is_posted']));
+        $names = array_diff_key($row, array_flip(['calc', 'nik', 'nama', 'is_posted', 'revision']));
+        // a second payment of the same run and employee (the old HRIS paid Bonus May 2026 twice; the user, 12-12-2026)
+        $revision = max(1, (int) ($row['revision'] ?? 1));
         $totals = $type === 'Salary' ? $calc + ['row' => $names] : ['total' => Q::text($row['upah']), 'pph' => Q::text($row['pph'] ?? 0), 'parts' => $this->numbers($row['parts'] ?? []), 'row' => $this->numbers($names)];
         $posted = ($row['is_posted'] ?? '') === 'Yes';
-        $id = $this->db()->table('payroll_results')->insertGetId(['run_id' => $run, 'employee_id' => $employee, 'status' => $posted ? 'Posted' : 'Processed', 'company_code' => ($row['kode_perusahaan'] ?? '') ?: null,
+        $id = $this->db()->table('payroll_results')->insertGetId(['run_id' => $run, 'employee_id' => $employee, 'revision' => $revision, 'status' => $posted ? 'Posted' : 'Processed', 'company_code' => ($row['kode_perusahaan'] ?? '') ?: null,
             'payroll_location_code' => ($row['kode_lokasi_payroll'] ?? '') ?: null, 'department_code' => ($row['kode_department'] ?? '') ?: null,
             'physical_location_code' => ($row['kode_lokasi_fisik'] ?? '') ?: null, 'job_level_code' => ($row['kode_tingkat_jabatan'] ?? '') ?: null, 'employee_type_code' => ($row['kode_tipe_karyawan'] ?? '') ?: null, 'job_title_code' => ($row['kode_posisi'] ?? '') ?: null, 'join_date' => $this->date($row['tanggal_bergabung'] ?? null),
             'resign_date' => $this->date($row['tanggal_resign'] ?? null), 'tax_status_code' => $calc['ptkp'] ?? null, 'tax_category' => $calc['cat'] ?? $row['cat'] ?? null,
             'totals_encrypted' => $this->vault->seal(SalaryVault::purpose('payroll_results.totals', $employee), $this->json($totals)),
-            'posted_at' => $posted ? $this->time(($row['tanggal_posting'] ?? '') ?: $period.'-25') : null, 'legacy_table' => strtolower($type), 'legacy_id' => $run.'|'.$row['nik'], 'created_at' => HrisTime::now()]);
+            'posted_at' => $posted ? $this->time(($row['tanggal_posting'] ?? '') ?: $period.'-25') : null, 'legacy_table' => strtolower($type), 'legacy_id' => $run.'|'.$row['nik'].($revision > 1 ? '|'.$revision : ''), 'created_at' => HrisTime::now()]);
         $rows = $type === 'Salary' ? [['', $calc['basic'] ?? '0', 'I01'], ...($calc['comp'] ?? [])] : array_map(fn ($p) => ['', $p[1], $p[0]], $totals['parts']);
         $lines = [];
         foreach ($rows as $r) {

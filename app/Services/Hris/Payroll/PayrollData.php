@@ -806,9 +806,9 @@ class PayrollData
     }
 
     /** @return array{amount:BigRational, tax:BigRational} */
-    public function thr(int $id, string $p, bool $onlyPosted): array
+    public function thr(int $id, string $p, bool $onlyPosted, bool $withOld = true): array
     {
-        $rows = array_filter($this->thr[$id][$p] ?? [], fn ($r) => ! $onlyPosted || $r['posted']);
+        $rows = array_filter($this->thr[$id][$p] ?? [], fn ($r) => (! $onlyPosted || $r['posted']) && ($withOld || ! $r['old']));
 
         return ['amount' => Q::add(0, ...array_column($rows, 'amount')), 'tax' => Q::add(0, ...array_column($rows, 'tax'))];
     }
@@ -1148,7 +1148,9 @@ class PayrollData
                 }
             } else {
                 // the taxable part counts for the tax of the month (THR Item Master PPh = No, Generate PPh = No; the user, 06-12-2026)
-                $this->thr[$r->employee_id][$r->period][] = ['amount' => Q::n($t['taxable'] ?? $t['total']), 'tax' => Q::n($t['pph']), 'posted' => $r->status === 'Posted', 'code' => (string) $r->code,
+                $this->thr[$r->employee_id][$r->period][] = ['amount' => Q::n($t['taxable'] ?? $t['total']), 'tax' => Q::n($t['pph']), 'posted' => $r->status === 'Posted',
+                    // a THR of the old HRIS (migrated): taxed in its own run there, the salary of the month kept its own TER (12-12-2026)
+                    'old' => (bool) $r->is_historical, 'code' => (string) $r->code,
                     // Payment Monthly: paid with the salary of the month, less the loan it paid; the parts for THR Lalu (the user, 06-12-2026)
                     'monthly' => ($t['pay'] ?? 'Cash') === 'Monthly', 'net' => Q::sub($t['total'], $t['loan'] ?? 0), 'loan' => Q::n($t['loan'] ?? 0), 'parts' => $t['parts'] ?? [], 'full' => $t['full'] ?? null];
             }
