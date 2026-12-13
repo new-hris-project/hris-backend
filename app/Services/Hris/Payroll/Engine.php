@@ -250,6 +250,22 @@ class Engine
         $rules = $this->data->rules;
         $plan = $rules->plan($e['join'], $e['resign'], $p);
         $before = Rules::month($p, -1);
+        // the carry follows the payroll of last month, not its cut-off (the user, 13-12-2026): paid last month, this month starts on the 1st;
+        // not paid last month, the days of last month from the join date come now. Cut-offs differ per month, the results do not.
+        $had = $rules->full ? null : $this->data->hadSalary((int) $e['id'], $before);
+        if ($had === true) {
+            $plan['carry'] = Q::n(0);
+
+            return $plan;
+        }
+        if ($had === false && $e['join'] && substr((string) $e['join'], 0, 7) === $before) {
+            if (Q::zero($plan['carry'])) {
+                $plan['missed'] = true;
+            }
+            $plan['carry'] = $rules->share($e['join'], $e['resign'], $before);
+
+            return $plan;
+        }
         // only in the same year: the results of last year are not loaded
         if (! $rules->full && Q::zero($plan['carry']) && ! $plan['deferred'] && substr((string) $e['join'], 0, 7) === $before && substr($before, 0, 4) === substr($p, 0, 4)
             && $this->data->monthPosted($before) && $this->data->posted($e['id'], $before) === null) {
@@ -440,7 +456,7 @@ class Engine
         // an employee who came from another payroll (Non-staff to Staff, the user, 03-12-2026) has the right from the Start Date. Only
         // such an employee: one paid here between the join date and the Start Date (the Start Date of most employees is the end of
         // the probation) has the right from the join date (December 2026: I31 1.43x for employees of August whose Start Date was November)
-        $from = $this->tpFrom($e, $year);
+        $from = $this->tpFrom($e, $year, $code);
 
         return $rules->allowance($year, $from, $e['resign'],
             fn (string $p) => $this->data->allowanceBase($e, $code, $p),
@@ -448,28 +464,18 @@ class Engine
             fn (string $p) => $second && $rules->policy['sp_apply'] === 'First item only' ? 0 : $rules->warning($this->data->warnings($e['id']), $p));
     }
 
-    /** The first day of the right to the performance allowance: the Start Date for one not paid here before it, else the join date. */
-    public function tpFrom(array $e, int $year): ?string
+    /**
+     * The first day of the right to the performance allowance: the effective date of the first salary decision (New Employee SK,
+     * Individual Salary Changes, PCN) or schedule that gives the item, never before the join date; not the Start Date (the user,
+     * 13-12-2026: "TP tdk boleh dari start date tp sesuai dengan SK Gaji / Tanggal efektif Individual Salary Changes").
+     */
+    public function tpFrom(array $e, int $year, ?string $code = null): ?string
     {
-        $from = (string) $e['join'];
-        $start = (string) ($e['start'] ?? '');
-        if ($start > $from && ! $this->paidHereBefore((int) $e['id'], $from, $start, $year)) {
-            $from = $start;
-        }
+        $code ??= $this->data->rules->tp;
+        $first = $this->data->firstGiven((int) $e['id'], $code);
+        $from = max((string) $e['join'], (string) $first);
 
         return $from ?: null;
-    }
-
-    /** A posted salary of the employee in a month from the join month up to the month before the Start Date (in this year). */
-    private function paidHereBefore(int $id, string $join, string $start, int $year): bool
-    {
-        for ($p = max(substr($join, 0, 7), $year.'-01'); $p < substr($start, 0, 7) && $p <= $year.'-12'; $p = Rules::month($p, 1)) {
-            if ($this->data->posted($id, $p) !== null) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /** The fixed income of a month besides the basic salary, with the full performance allowance (a base of THR). */

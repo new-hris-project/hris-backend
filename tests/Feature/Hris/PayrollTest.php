@@ -583,20 +583,41 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertNotNull($b);
     }
 
-    public function test_the_tp_right_starts_at_the_start_date_only_for_one_not_paid_here_before(): void
+    public function test_the_tp_right_starts_at_the_salary_decision_that_gives_it_not_the_start_date(): void
     {
-        // December 2026: the Start Date of most employees is the end of the probation; only one who came from another payroll
-        // (Non-staff to Staff, no salary here before the Start Date) has the TP right from the Start Date
-        $db = DB::connection('hris');
+        // the user, 13-12-2026: "TP tdk boleh dari start date tp sesuai dengan SK Gaji / Tanggal efektif Individual Salary Changes"
         $a = $this->employee('E1', '10000000', ['join_date' => '2026-08-18', 'start_date' => '2026-11-18']);
-        $b = $this->employee('E2', '10000000', ['join_date' => '2025-07-01', 'start_date' => '2026-11-01']);
-        $run = $db->table('payroll_runs')->insertGetId(['type' => 'Salary', 'period' => '2026-09', 'status' => 'Posted', 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
-        $db->table('payroll_results')->insert(['run_id' => $run, 'employee_id' => $a, 'status' => 'Posted', 'created_at' => HrisTime::now(),
-            'totals_encrypted' => app(\App\Services\Hris\SalaryVault::class)->seal(\App\Services\Hris\SalaryVault::purpose('payroll_results.totals', $a), '{}')]);
+        $b = $this->employee('E2', '10000000', ['join_date' => '2025-07-01', 'start_date' => '2026-03-01']);
+        foreach (['E1' => '2026-08-18', 'E2' => '2026-11-01'] as $no => $date) {
+            $id = $this->api('POST', 'transactions', ['type' => '/trn_personal_salary', 'employee_no' => $no, 'request_id' => (string) Str::uuid(),
+                'data' => ['tanggal_efektif' => $date, 'upah_baru' => '10000000', 'sk_items' => '{"I31":"2000000"}']])->assertStatus(201)->json('data.id');
+            foreach (['approve', 'post'] as $step) {
+                $this->api('POST', "transactions/$id/$step", ['version' => (int) DB::connection('hris')->table('transactions')->where('id', $id)->value('version')])->assertOk();
+            }
+        }
         $data = app(\App\Services\Hris\Payroll\PayrollData::class)->load([$a, $b], '2026');
         $engine = new \App\Services\Hris\Payroll\Engine($data);
         $this->assertSame('2026-08-18', $engine->tpFrom($data->employee($a, '2026-12'), 2026));
         $this->assertSame('2026-11-01', $engine->tpFrom($data->employee($b, '2026-12'), 2026));
+    }
+
+    public function test_a_pcn_gives_the_salary_by_criteria_amount_of_the_new_job_from_its_date(): void
+    {
+        // the user, 13-12-2026: "PCN bagian salary hrs loading salary by criteria"
+        $id = $this->employee('E1');
+        $this->master('/komponen_gaji', 'I51', ['metode' => 'Individual', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No']);
+        $this->master('/kriteria_gaji', 'I51', ['kode' => 'I51', 'kriteria' => 'Job Level', 'start_date' => '2026-01-01', 'end_date' => '2999-12-31', 'dari_sk' => 'Yes',
+            'amounts' => json_encode([['v' => ['C1'], 'upah' => 350000], ['v' => ['C2'], 'upah' => 500000]])]);
+        $sk = $this->api('POST', 'transactions', ['type' => '/trn_personal_salary', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
+            'data' => ['tanggal_efektif' => '2026-11-01', 'upah_baru' => '10000000', 'sk_items' => '{"I51":"350000"}']])->assertStatus(201)->json('data.id');
+        foreach (['approve', 'post'] as $step) {
+            $this->api('POST', "transactions/$sk/$step", ['version' => (int) DB::connection('hris')->table('transactions')->where('id', $sk)->value('version')])->assertOk();
+        }
+        $e = DB::connection('hris')->table('employees')->find($id);
+        $m = app(\App\Services\Hris\Transactions\MovementModule::class);
+        $this->assertSame(['I51' => '500000'], $m->criteriaSets($e, ['job_level_code' => 'C2'], '2026-12-01'));
+        // the same level: nothing changes
+        $this->assertSame([], $m->criteriaSets($e, ['job_level_code' => 'C1'], '2026-12-01'));
     }
 
     public function test_the_payroll_keeps_its_sequence(): void

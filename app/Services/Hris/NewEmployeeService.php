@@ -135,7 +135,8 @@ class NewEmployeeService
     public function criteriaOfDecision(array $data): array
     {
         $p = $data['profile'] ?? [];
-        $date = max((string) ($p['join_date'] ?? ''), (string) ($p['start_date'] ?? '')) ?: HrisTime::today();
+        // the first salary decision is effective on the join date (the user, 13-12-2026: not the Start Date)
+        $date = (string) ($p['join_date'] ?? '') ?: HrisTime::today();
         $period = substr($date, 0, 7);
         $pd = app(\App\Services\Hris\Payroll\PayrollData::class)->load([], substr($date, 0, 4));
         $codes = array_unique(array_column(array_filter($pd->criteria($period), fn (array $h) => $h['sk'] && $h['by']), 'code'));

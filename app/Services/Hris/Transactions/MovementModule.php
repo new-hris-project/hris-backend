@@ -466,7 +466,7 @@ class MovementModule extends EmployeeModule
                 }
                 $fromSk = isset($sk[$code]);
                 $out['criteria'][] = ['code' => $code, 'name' => $name('/komponen_gaji', $code), 'from' => $amounts ? \App\Services\Hris\Payroll\Q::text($b) : null, 'to' => $amounts ? \App\Services\Hris\Payroll\Q::text($a) : null,
-                    'note' => $fromSk ? ($a->isZero() ? 'Paid from the salary decision: it stops from the PCN date (no amount at the new job and place).' : 'Paid from the salary decision: make a Salary Change with this PCN, or the old amount stays.') : ''];
+                    'note' => $fromSk ? ($a->isZero() ? 'Paid from the salary decision: it stops from the PCN date (no amount at the new job and place).' : 'Paid from the salary decision: the new amount is paid from the PCN date.') : ''];
             }
         }
 
@@ -556,9 +556,37 @@ class MovementModule extends EmployeeModule
         // date (the old HRIS: after = 0, not kept; the user, 10-12-2026); a later salary decision can give it again
         if ($moved) {
             $undo['criteria_stop'] = $this->criteriaStops($employee, $values, $data['tanggal_efektif']);
+            // and one with another amount at the new job and place takes that amount from the PCN date, like a new hire
+            // (the user, 13-12-2026: "PCN bagian salary hrs loading salary by criteria")
+            $undo['criteria_set'] = $this->criteriaSets($employee, $values, $data['tanggal_efektif']);
         }
 
         return $undo;
+    }
+
+    /** @return array<string, string> item => the amount Salary by Criteria gives at the new job and place, when it differs from the salary decision and is above 0 */
+    public function criteriaSets(object $employee, array $values, string $date): array
+    {
+        $p = substr($date, 0, 7);
+        $pd = app(\App\Services\Hris\Payroll\PayrollData::class)->load([(int) $employee->id], substr($p, 0, 4));
+        $col = ['company' => 'company_code', 'location' => 'physical_location_code', 'payroll_location' => 'payroll_location_code', 'department' => 'department_code',
+            'title' => 'job_title_code', 'level' => 'job_level_code', 'type' => 'employee_type_code'];
+        $job = ['poh' => (string) ($employee->point_of_hire_code ?? '')];
+        foreach ($col as $k => $c) {
+            $job[$k] = (string) ($values[$c] ?? $employee->{$c} ?? '');
+        }
+        $after = (new \App\Services\Hris\Payroll\Engine($pd))->criteriaMapped($job, $p);
+        $sk = $pd->individual((int) $employee->id, $date);
+        $out = [];
+        foreach ($pd->criteria($p) as $h) {
+            $code = $h['code'];
+            $a = $after[$code] ?? null;
+            if ($h['sk'] && $h['by'] && $a !== null && \App\Services\Hris\Payroll\Q::pos($a) && ! $a->isEqualTo($sk[$code] ?? \App\Services\Hris\Payroll\Q::n(0))) {
+                $out[$code] = \App\Services\Hris\Payroll\Q::text($a);
+            }
+        }
+
+        return $out;
     }
 
     /** @return list<string> the items paid from the salary decision that the criteria give no amount at the new job and place */

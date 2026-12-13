@@ -85,6 +85,15 @@ class PayrollData
             $days[$r->period] = min(32, max(1, (int) substr((string) $r->cutoff_date, 8, 2) + 1));
         }
         $this->rules = $this->rules->withMonthCutoffs($days);
+        // which employees had a salary (processed or posted) last month: the carry follows that, not the cut-off (Engine::plan)
+        $this->salaryRan = $this->hadSalary = [];
+        foreach ($db->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('p.type', 'Salary')->whereIn('r.status', ['Processed', 'Posted'])
+            ->whereBetween('p.period', [((int) $year - 1).'-12', $year.'-11'])->when($ids !== null, fn ($q) => $q->whereIn('r.employee_id', $ids))
+            ->distinct()->get(['r.employee_id', 'p.period']) as $r) {
+            $this->hadSalary[(int) $r->employee_id][$r->period] = true;
+        }
+        $this->salaryRan = array_flip($db->table('payroll_runs as p')->where('p.type', 'Salary')->whereBetween('p.period', [((int) $year - 1).'-12', $year.'-11'])
+            ->whereExists(fn ($q) => $q->from('payroll_results as r')->whereColumn('r.run_id', 'p.id')->whereIn('r.status', ['Processed', 'Posted']))->distinct()->pluck('p.period')->all());
         $this->postedMonths = array_flip($db->table('payroll_runs')->where('type', 'Salary')->whereIn('status', ['Posted', 'Transferred', 'Paid'])->whereBetween('period', [$year.'-01', $year.'-12'])->distinct()->pluck('period')->all());
         foreach ($db->table('employees')->where('employee_no', 'not like', '~%')->when($ids !== null, fn ($q) => $q->whereIn('id', $ids))->orderBy('id')->get() as $e) {
             $this->employees[$e->id] = [
@@ -512,6 +521,24 @@ class PayrollData
         }
 
         return $out;
+    }
+
+    /** The effective date of the first salary decision or schedule of the employee that gives the item an amount above 0, or null. */
+    public function firstGiven(int $id, string $code): ?string
+    {
+        $first = null;
+        foreach ($this->rows['salary'][$id] ?? [] as $s) {
+            if (isset($s['items'][$code]) && Q::pos($s['items'][$code]) && ($first === null || $s['from'] < $first)) {
+                $first = $s['from'];
+            }
+        }
+        foreach ($this->rows['schedules'][$id] ?? [] as $s) {
+            if ($s['code'] === $code && Q::pos($s['amount']) && ($first === null || $s['from'] < $first)) {
+                $first = $s['from'];
+            }
+        }
+
+        return $first;
     }
 
     /** @return array<int, array{0:string, 1:BigRational}> Salary by Schedule of the month */
@@ -961,6 +988,17 @@ class PayrollData
     }
 
     /** The salary of month $p is posted (for anyone). */
+    /** @var array<string, int> months with a processed or posted salary of anyone; array<int, array<string, bool>> of the loaded employees */
+    private array $salaryRan = [];
+
+    private array $hadSalary = [];
+
+    /** null when no salary of month $p was processed at all, else whether employee $id had a salary in it */
+    public function hadSalary(int $id, string $p): ?bool
+    {
+        return isset($this->salaryRan[$p]) ? isset($this->hadSalary[$id][$p]) : null;
+    }
+
     public function monthPosted(string $p): bool
     {
         return isset($this->postedMonths[$p]);
@@ -1283,6 +1321,10 @@ class PayrollData
                     // items of the salary decision that the PCN stops (MovementModule::criteriaStops): 0 from its date
                     if (! empty($undo['criteria_stop']) && $t->effective_date) {
                         $add('salary', ['from' => $t->effective_date, 'id' => $t->id, 'basic' => null, 'items' => array_fill_keys($undo['criteria_stop'], Q::n(0))]);
+                    }
+                    // items the PCN gives another amount by Salary by Criteria (MovementModule::criteriaSets)
+                    if (! empty($undo['criteria_set']) && $t->effective_date) {
+                        $add('salary', ['from' => $t->effective_date, 'id' => $t->id, 'basic' => null, 'items' => array_map(fn ($v) => Q::n((string) $v), $undo['criteria_set'])]);
                     }
             }
         }
