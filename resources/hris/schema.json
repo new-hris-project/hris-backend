@@ -7383,6 +7383,10 @@
      "required": false,
      "type": "text"
     },
+    "excl_group": {
+     "required": false,
+     "type": "text"
+    },
     "tka_rule": {
      "required": false,
      "type": "sel",

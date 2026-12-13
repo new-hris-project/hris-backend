@@ -20,6 +20,12 @@ final class Thr
         $e = $this->data->employee($employeeId, $period);
         $cut = (string) $t['cutoff'];
         $this->leaverTax = ($t['leaver_tax'] ?? '') === 'Re-final' ? 'Re-final' : 'Mantan Pegawai';
+        // business groups that get no THR from this setup, by the company on the cut-off date (the user, 13-12-2026: Sugarcane is paid once
+        // a year at Idul Fitri, not at Christmas)
+        $groups = array_filter(array_map(fn ($x) => strtoupper(trim($x)), explode(',', (string) ($t['excl_group'] ?? ''))), fn ($x) => $x !== '');
+        if ($groups && in_array(strtoupper((string) ($this->data->master('/perusahaan', (string) $e['company'])['kode_grup_bisnis'] ?? '')), $groups, true)) {
+            return null;
+        }
         if (($t['member'] ?? '') !== '') {
             return $this->byItems($e, $employeeId, $period, $t);
         }

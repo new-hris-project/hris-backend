@@ -430,6 +430,26 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertSame((string) Q::sub($m['terAll'], $t['pph']), (string) Q::n($m['pph']));
     }
 
+    public function test_thr_skips_the_excluded_business_groups(): void
+    {
+        // the user, 13-12-2026: Sugarcane gets THR once a year at Idul Fitri, so THR Natal leaves its business group out
+        $this->employee('E1', '10000000');
+        $this->employee('E2', '6000000', ['company_code' => 'J26']);
+        $this->master('/group_bisnis', 'SGN', ['kode' => 'SGN']);
+        $this->master('/perusahaan', 'J26', ['kode' => 'J26', 'kode_grup_bisnis' => 'SGN']);
+        $this->master('/komponen_gaji', 'T01', ['metode' => 'Individual', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No']);
+        $setup = ['kode' => 'NTL', 'nama' => 'THR Natal', 'jenis' => 'THR', 'komponen' => 'T01 = I01', 'ref_date' => 'Join Date', 'prorata' => 'Days worked / 365', 'tka_rule' => 'Not paid'];
+        $add = fn (array $d) => $this->api('POST', 'modules/records', ['collection' => '/thr_setup', 'request_id' => (string) Str::uuid(), 'data' => $d + $setup]);
+        $this->assertStringContainsString('XYZ is not a code of the Business Group master', $add(['excl_group' => 'SGN,XYZ'])->assertStatus(422)->json('message'));
+        $r = $add(['excl_group' => 'SGN'])->assertStatus(201)->json('data');
+        if ($r['status'] !== 'Active') {
+            $r = $this->api('POST', "modules/records/{$r['id']}/status", ['version' => $r['version'], 'status' => 'Approved'])->assertOk()->json('data');
+            $this->api('POST', "modules/records/{$r['id']}/status", ['version' => $r['version'], 'status' => 'Active'])->assertOk();
+        }
+        $thr = $this->generate('2026-11', ['type' => 'THR', 'code' => 'NTL', 'cutoff' => '2026-11-23'])->assertOk()->json('data.id');
+        $this->assertSame(['E1'], array_keys($this->rows($thr)));
+    }
+
     public function test_thr_as_blue_policy_service_period_name_items_and_process_entry(): void
     {
         $a = $this->employee('E1', '10000000');

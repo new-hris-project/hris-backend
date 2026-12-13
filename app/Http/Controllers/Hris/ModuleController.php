@@ -368,6 +368,12 @@ class ModuleController extends HrisController
         if ($collection !== '/thr_setup') {
             return;
         }
+        // Excluded Business Groups: codes of the Business Group master (the user, 13-12-2026)
+        foreach (array_filter(array_map('trim', explode(',', (string) ($data['excl_group'] ?? ''))), fn ($x) => $x !== '') as $g) {
+            if (! $this->db()->table('master_records')->where('collection', '/group_bisnis')->where('record_key', strtoupper($g))->where('status', '!=', 'Deleted')->exists()) {
+                throw new HrisStop(422, 'THR_SETUP', "Excluded Business Groups: $g is not a code of the Business Group master.");
+            }
+        }
         $items = $this->db()->table('master_records')->where('collection', '/komponen_gaji')->where('status', '!=', 'Deleted')->pluck('record_key')->flip()->all();
         if (($data['member'] ?? '') !== '') {
             // THR Name and THR Item as Blue (the user, 06-12-2026)
