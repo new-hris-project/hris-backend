@@ -54,7 +54,7 @@ class Engine
         $leaving = $this->data->termination($employeeId, $year);
         for ($k = 1; $k <= 12; $k++) {
             $p = sprintf('%s-%02d', $year, $k);
-            if ($this->data->income($employeeId, $p) === null || $this->data->posted($employeeId, $p) !== null) {
+            if ($this->data->income($employeeId, $p) === null || ($this->data->posted($employeeId, $p) !== null && ! $this->data->incomeLinked($employeeId, $p))) {
                 continue;
             }
             $before = $this->month;
@@ -923,11 +923,13 @@ class Engine
      */
     private function paidMonth(array $e, string $p, ?array $now): array
     {
+        // Link to Payroll ticked: a month of the Income Master counts from it, not from the payroll (the user, 13-12-2026)
+        $linked = $this->data->incomeLinked((int) $e['id'], $p) ? $this->incomeMonth($e, $p) : null;
         $posted = $now === null ? $this->data->posted($e['id'], $p) : null;
         if ($now === null && $posted === null && $this->data->monthPosted($p) && $this->incomeMonth($e, $p) === null) {
             $posted = ['bruto' => 0, 'tkE' => 0, 'pph' => 0];
         }
-        $c = $now ?? $posted ?? ($now === null ? $this->incomeMonth($e, $p) : null) ?? $this->data->lastPosted($e['id'], $p) ?? $this->monthly($e, $p);
+        $c = $linked ?? $now ?? $posted ?? ($now === null ? $this->incomeMonth($e, $p) : null) ?? $this->data->lastPosted($e['id'], $p) ?? $this->monthly($e, $p);
         // a THR / Bonus of the old HRIS (migrated) is already in the salary slip of its month there: counted once (the user's colleague, 12-12-2026)
         $thr = $this->data->thr($e['id'], $p, $posted !== null, false);
 

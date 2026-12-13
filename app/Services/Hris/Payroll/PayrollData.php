@@ -190,6 +190,15 @@ class PayrollData
         }
     }
 
+    /**
+     * Link to Payroll of PPh-21 Employee Define is Yes in month $p: the month of the PPh-21 Income Master counts from it, also when
+     * the payroll paid it (UAT 09-12-2026 of the user's colleague, the user 13-12-2026).
+     */
+    public function incomeLinked(int $id, string $p): bool
+    {
+        return $this->assigned($id, 'LINK_PAYROLL', $p) === 'Yes';
+    }
+
     /** @return int|null the first month of the year with PPh-21 Income Master */
     public function incomeFirst(int $id): ?int
     {

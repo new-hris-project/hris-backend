@@ -325,9 +325,21 @@ class PphIncomeController extends HrisController
         return (string) (PayrollData::pick($rows, $date)['code'] ?? '');
     }
 
+    /** Link to Payroll of PPh-21 Employee Define is Yes on the last day of month $m (1-12 or YYYY-MM) */
+    private function linked(int $employeeId, string $year, int|string $m): bool
+    {
+        $p = is_int($m) || strlen((string) $m) <= 2 ? sprintf('%s-%02d', $year, (int) $m) : (string) $m;
+        $last = date('Y-m-t', strtotime($p.'-01'));
+        $r = $this->db()->table('employee_assignments')->where('employee_id', $employeeId)->where('type', 'LINK_PAYROLL')->where('is_active', true)
+            ->where('effective_from', '<=', $last)->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $last))->orderByDesc('effective_from')->orderByDesc('id')->value('code');
+
+        return $r === 'Yes';
+    }
+
     private function notPaid(int $employeeId, string $year, array $months): void
     {
-        $both = array_values(array_intersect($months, $this->paid($employeeId, $year)));
+        // a month with Link to Payroll = Yes (PPh-21 Employee Define) counts from this record, so the payroll may have paid it
+        $both = array_values(array_filter(array_intersect($months, $this->paid($employeeId, $year)), fn ($m) => ! $this->linked($employeeId, $year, $m)));
         if ($both) {
             throw new HrisStop(422, 'PAID', 'The payroll already paid month '.implode(', ', $both).' of '.$year.' for this employee. Enter only months that the payroll did not pay.');
         }

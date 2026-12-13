@@ -61,6 +61,23 @@ class PphIncomeTest extends HrisTestCase
         $this->assertSame([], $this->api('GET', "pph/income/one?employee=E1&year=$next")->assertOk()->json('data.open_months'));
     }
 
+    public function test_link_to_payroll_takes_the_months_of_the_income_master_also_when_the_payroll_paid_them(): void
+    {
+        // UAT 09-12-2026 of the user's colleague, the user 13-12-2026: Link to Payroll of PPh-21 Employee Define ticked = the bruto
+        // and the rest of a month come from the PPh-21 Income Master, not from the salary process
+        $run = DB::connection('hris')->table('payroll_runs')->insertGetId(['type' => 'Salary', 'period' => '2025-01', 'status' => 'Posted', 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
+        DB::connection('hris')->table('payroll_results')->insert(['run_id' => $run, 'employee_id' => $this->active, 'status' => 'Posted', 'totals_encrypted' => 'x', 'created_at' => HrisTime::now()]);
+        $this->save('E1', '2025', [1])->assertStatus(422)->assertJsonPath('code', 'PAID');
+        DB::connection('hris')->table('employee_assignments')->insert(['employee_id' => $this->active, 'type' => 'LINK_PAYROLL', 'code' => 'Yes', 'is_active' => true, 'effective_from' => '2025-01-01', 'created_at' => HrisTime::now()]);
+        // a month already processed stays locked (stable data, the user 13-12-2026): enter the Income Master before the payroll
+        $this->save('E1', '2025', [1])->assertStatus(409)->assertJsonPath('code', 'PAYROLL_PROCESSED');
+        DB::connection('hris')->table('payroll_results')->where('run_id', $run)->delete();
+        $this->save('E1', '2025', [1])->assertOk();
+        $data = app(\App\Services\Hris\Payroll\PayrollData::class)->load([$this->active, $this->left], '2025');
+        $this->assertTrue($data->incomeLinked($this->active, '2025-01'));
+        $this->assertFalse($data->incomeLinked($this->left, '2025-01'));
+    }
+
     public function test_the_kpp_of_the_record_and_delete_of_a_draft(): void
     {
         $this->save('E1', '2025', [1], ['kpp' => 'K9'])->assertStatus(422)->assertJsonPath('code', 'KPP');

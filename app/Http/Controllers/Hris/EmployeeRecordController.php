@@ -395,7 +395,7 @@ class EmployeeRecordController extends HrisController
 
     private function menuName(string $kind): string
     {
-        return ['BANK' => 'Employee Bank Account', 'PTKP' => 'Employee PTKP', 'KPP' => 'Employee KPP', 'PPH_TEMPLATE' => 'Employee PPh 21 Template',
+        return ['BANK' => 'Employee Bank Account', 'PTKP' => 'Employee PTKP', 'KPP' => 'Employee KPP', 'PPH_TEMPLATE' => 'Employee PPh 21 Template', 'LINK_PAYROLL' => 'PPh-21 Link to Payroll',
             'BPJS_HEALTH' => 'BPJS Kesehatan Membership', 'BPJS_EMPLOYMENT' => 'BPJS Ketenagakerjaan Membership'][$kind] ?? $kind;
     }
 

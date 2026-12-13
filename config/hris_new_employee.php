@@ -94,6 +94,8 @@ return [
         'PTKP' => ['menu' => '/employee_ptkp', 'fields' => ['code' => ['type' => 'sel', 'options' => ['TK/0', 'TK/1', 'TK/2', 'TK/3', 'K/0', 'K/1', 'K/2', 'K/3'], 'required' => true]]],
         'KPP' => ['menu' => '/employee_kpp', 'fields' => ['code' => $ref('/kpp')]],
         'PPH_TEMPLATE' => ['menu' => '/employee_template_pph', 'fields' => ['code' => $ref('/pph_template')]],
+        // Link to Payroll of PPh-21 Employee Define (UAT 09-12-2026): Yes = the months of the PPh-21 Income Master count from it, not from the salary process
+        'LINK_PAYROLL' => ['menu' => '/employee_ptkp', 'fields' => ['code' => ['type' => 'sel', 'options' => ['Yes', 'No'], 'required' => true]]],
         'BPJS_HEALTH' => ['menu' => '/employee_bpjs_kesehatan', 'fields' => ['is_member' => ['type' => 'bool', 'required' => true], 'code' => $ref('/bpjs_kesehatan', false),
             'registration_code' => $ref('/npp_bpjs_kes', false), 'member_no' => $number, 'reason_code' => $ref('/bpjs_kes_reason', false)]],
         'BPJS_EMPLOYMENT' => ['menu' => '/employee_bpjs_tk', 'fields' => ['is_member' => ['type' => 'bool', 'required' => true], 'code' => $ref('/bpjs_tk', false),
