@@ -75,6 +75,7 @@ class PayrollData
     public function load(?array $ids, string $year): static
     {
         $this->rows = $this->results = $this->thr = $this->employees = $this->masters = $this->criteria = $this->annualRates = $this->resultCompany = $this->resultJob = $this->resultHistorical = [];
+        $this->salaryBrutos = [];
         $this->masters();
         $db = $this->db();
         $this->postedMonths = array_flip($db->table('payroll_runs')->where('type', 'Salary')->whereIn('status', ['Posted', 'Transferred', 'Paid'])->whereBetween('period', [$year.'-01', $year.'-12'])->distinct()->pluck('period')->all());
@@ -795,17 +796,33 @@ class PayrollData
      * whose salary was processed first is taxed on that salary (the user, 13-12-2026: "di proint, mrk proses salary analisis dl, kmd proses
      * THR"; THR Natal 2026: 68 of the 80 tax differences are the December salary).
      */
+    /** @var array<string, array<int, string>> the sealed totals of the processed or posted salary of a month, of the loaded employees */
+    private array $salaryBrutos = [];
+
     public function salaryBruto(int $id, string $p): ?string
     {
         if (isset($this->results[$id][$p]['bruto'])) {
             return (string) $this->results[$id][$p]['bruto'];
         }
-        $r = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('r.employee_id', $id)
-            ->where('p.type', 'Salary')->where('p.period', $p)->whereIn('r.status', ['Processed', 'Posted'])->orderByDesc('r.id')->first(['r.totals_encrypted']);
-        if ($r === null) {
+        // one query for the loaded employees of the month (one query per employee made a THR of 854 employees seconds slower; 13-12-2026)
+        if (! isset($this->salaryBrutos[$p])) {
+            $this->salaryBrutos[$p] = [];
+            foreach (array_chunk(array_keys($this->employees), 1000) as $part) {
+                foreach ($this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->whereIn('r.employee_id', $part)
+                    ->where('p.type', 'Salary')->where('p.period', $p)->whereIn('r.status', ['Processed', 'Posted'])->orderBy('r.id')->get(['r.employee_id', 'r.totals_encrypted']) as $r) {
+                    $this->salaryBrutos[$p][(int) $r->employee_id] = $r->totals_encrypted;
+                }
+            }
+        }
+        $sealed = $this->salaryBrutos[$p][$id] ?? null;
+        if ($sealed === null && ! isset($this->employees[$id])) {
+            $sealed = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('r.employee_id', $id)
+                ->where('p.type', 'Salary')->where('p.period', $p)->whereIn('r.status', ['Processed', 'Posted'])->orderByDesc('r.id')->value('r.totals_encrypted');
+        }
+        if ($sealed === null) {
             return null;
         }
-        $t = json_decode($this->vault->open(SalaryVault::purpose('payroll_results.totals', $id), $r->totals_encrypted), true, 64, JSON_THROW_ON_ERROR);
+        $t = json_decode($this->vault->open(SalaryVault::purpose('payroll_results.totals', $id), $sealed), true, 64, JSON_THROW_ON_ERROR);
 
         return isset($t['bruto']) ? (string) $t['bruto'] : null;
     }
