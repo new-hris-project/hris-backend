@@ -481,7 +481,7 @@ class PayrollController extends HrisController
     public function terminatedList(Request $request)
     {
         $v = $request->validate(['period' => ['required', 'date_format:Y-m'], 'from' => ['nullable', 'date_format:Y-m-d'], 'to' => ['nullable', 'date_format:Y-m-d']]);
-        $this->allow($request, self::TERMINATED, $this->schema->menus(self::TERMINATED));
+        $this->allow($request, self::TERMINATED, $this->schema->menus(self::TERMINATED)['open']);
         $p = $v['period'];
         $run = $this->db()->table('payroll_runs')->where('type', 'Salary')->where('period', $p)->first();
         $marks = $this->db()->table('transactions')->where('type', self::TERMINATED)->where('status', 'Posted')->where('period', $p)->pluck('employee_id', 'employee_id');

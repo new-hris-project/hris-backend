@@ -70,7 +70,12 @@ class EmployeeController extends HrisController
         }
         // the history that came with the migration of port 3100: job history, other status, salary history, leave
         $store = app(\App\Services\Hris\ModuleStore::class);
-        foreach (array_intersect(array_map('trim', explode(',', $v['profiles'] ?? '')), ['jobh', 'ostat', 'salary', 'leave']) as $p) {
+        // the salary history only for a user who may open Current Salary, as show() (pen test 13-12-2026)
+        $profiles = ['jobh', 'ostat', 'leave'];
+        if ($this->access->canOpen($this->user($request), $this->schema->menus(config('hris_employee.salary_menu'))['open'])) {
+            $profiles[] = 'salary';
+        }
+        foreach (array_intersect(array_map('trim', explode(',', $v['profiles'] ?? '')), $profiles) as $p) {
             $rows = [];
             foreach ($store->query('profile:'.$p)->whereIn('employee_id', $no->keys())->orderBy('employee_id')->orderBy('id')->get() as $r) {
                 $rows[$no[$r->employee_id]][] = $store->fields($r);

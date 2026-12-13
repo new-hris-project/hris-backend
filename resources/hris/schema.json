@@ -5923,7 +5923,7 @@
     },
     "tanggal_kerja_terakhir": {
      "type": "date",
-     "required": true
+     "required": false
     },
     "proporsional_payroll": {
      "type": "bool",
@@ -6138,6 +6138,10 @@
     ]
    },
    "fields": {
+    "employee_share": {
+     "type": "num",
+     "required": false
+    },
     "loan_type": {
      "type": "ref",
      "required": true,

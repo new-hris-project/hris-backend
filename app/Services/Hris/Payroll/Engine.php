@@ -64,8 +64,10 @@ class Engine
                 $c = $this->incomeMonth($e, $p);
                 $resigned = ($e['resign'] ? $this->data->taxEnd($e) : substr((string) ($leaving['date'] ?? ''), 0, 7)) === $p;
                 $row = ['bruto' => $c['bruto'], 'allow' => IncomeMaster::allowance($c), 'iur' => $c['tkE'], 'pph' => $c['pph'], 'rate' => $c['rate'], 'final' => false];
-                if ($k === 12 || $resigned) {
-                    $row = array_merge($row, $this->incomeFinal($e, $p, $c, $resigned ? (($leaving['death'] ?? false) ? 'Death' : 'Resign') : 'December'));
+                // the last month before a move or a KPP change is final too (USER DECISION B, 13-12-2026)
+                $end = $k === 12 || $resigned ? null : $this->data->periodEnd($employeeId, $p);
+                if ($k === 12 || $resigned || $end !== null) {
+                    $row = array_merge($row, $this->incomeFinal($e, $p, $c, $resigned ? (($leaving['death'] ?? false) ? 'Death' : 'Resign') : ($end ?? 'December')));
                 }
                 $out[$p] = $row;
             } finally {
@@ -305,6 +307,8 @@ class Engine
             // a subsidized loan type (Loan Type: Subsidi Perusahaan / Porsi Karyawan, e.g. L03 70 : 30; UAT 09-12-2026): the salary
             // deducts only the employee share; the company share pays the rest of the installment (the balance still goes down by the
             // whole installment) and is kept as loanCo, as the Loan Subsidy of the old HRIS. Whole rupiah, the company share is the rest.
+            // Only a loan saved before USER DECISION C (13-12-2026): a newer loan is already the employee part (LoanModule::own,
+            // share null in PayrollData::loans), so it is never split twice.
             if (! empty($l['share']) && Q::pos($due)) {
                 $sum = Q::add($l['share']['employee'], $l['share']['company']);
                 $own = Q::round(Q::div(Q::mul($due, $l['share']['employee']), $sum));
@@ -781,7 +785,9 @@ class Engine
         }
         $resigned = ($e['resign'] ? $resignMonth : substr((string) ($leaving['date'] ?? ''), 0, 7)) === $p;
         // a move to another company in the group ends the tax period at the old one, which gives the final tax (as the old HRIS; the user, 08-12-2026)
-        $moving = $m !== 12 && ! $resigned && $this->data->leavesCompany($e['id'], $p);
+        // and a change of KPP at the same company: the month before it is final for the old KPP (USER DECISION B, 13-12-2026)
+        $end = $m !== 12 && ! $resigned ? $this->data->periodEnd($e['id'], $p) : null;
+        $moving = $end !== null;
         if ($m !== 12 && ! $resigned && ! $moving) {
             return $x;
         }
@@ -791,7 +797,7 @@ class Engine
             $months[] = $this->paidMonth($e, sprintf('%s-%02d', $year, $k), null);
         }
         $months[] = $this->paidMonth($e, $p, $x);
-        $reason = $resigned ? (($leaving['death'] ?? false) ? 'Death' : 'Resign') : ($moving ? 'Transfer' : 'December');
+        $reason = $resigned ? (($leaving['death'] ?? false) ? 'Death' : 'Resign') : ($end ?? 'December');
         // the neto and PPh 21 of the previous employer (Last SPT) count for the year (as the old HRIS; the user, 11-12-2026)
         $spt = $this->data->lastSpt($e['id']);
         $f = $this->data->tax->yearly($months, $this->data->taxMonths($e, (int) $year, $first, $m, array_column($months, 'bruto')), $x['ptkp'], $reason, $spt['net'], $spt['tax']);

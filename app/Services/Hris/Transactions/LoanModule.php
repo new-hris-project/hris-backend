@@ -19,24 +19,54 @@ class LoanModule extends Module
 {
     public function prepare(array $data, ?object $employee = null): array
     {
+        // a subsidized loan type (Loan Type Subsidi Perusahaan / Porsi Karyawan; USER DECISION C, 13-12-2026): "a loan of 10 million
+        // with a company subsidy of 50% becomes 5 million". The Loan Amount (total) stays as entered; the loan of the employee is
+        // total x employee_share, the share kept here once in the data. The installments, the balance and the payroll deduction
+        // are of that part only, so the payroll never splits this loan again (PayrollData::loans).
+        $data['employee_share'] = $this->employeeShare((string) ($data['loan_type'] ?? ''));
+        $own = self::own($data);
         // two ways (the user, 10-12-2026): By Tenor gives the tenor and the system finds the installment; By Amount gives the
         // installment and the system finds the tenor. Either way the last installment is the rest of the loan (LoanSchedule).
         $data['loan_by'] = ($data['loan_by'] ?? '') === 'By Amount' ? 'By Amount' : 'By Tenor';
         if ($data['loan_by'] === 'By Amount') {
             $amount = (string) ($data['amount_per_month'] ?? '');
-            if (preg_match('/^[1-9]\d{0,14}$/', $amount) && is_numeric($data['total']) && Q::pos($data['total']) && Q::cmp($amount, $data['total']) <= 0) {
-                $data['tenor'] = Q::text(Q::ceil(Q::div($data['total'], $amount)));
+            if (preg_match('/^[1-9]\d{0,14}$/', $amount) && $own !== null && Q::pos($own) && Q::cmp($amount, $own) <= 0) {
+                $data['tenor'] = Q::text(Q::ceil(Q::div($own, $amount)));
             }
 
             return $this->sph($data);
         }
         $data['tenor'] = $data['tenor'] === '' ? '1' : $data['tenor'];
         // always the loan amount / tenor; the form cannot change it (UAT 09-12-2026). Whole rupiah, rounded down as the payroll of the old HRIS (the user, 10-12-2026)
-        if (preg_match('/^[1-9]\d{0,11}$/', $data['tenor']) && is_numeric($data['total'])) {
-            $data['amount_per_month'] = Q::text(Q::floor(Q::div($data['total'], $data['tenor'])));
+        if (preg_match('/^[1-9]\d{0,11}$/', $data['tenor']) && $own !== null) {
+            $data['amount_per_month'] = Q::text(Q::floor(Q::div($own, $data['tenor'])));
         }
 
         return $this->sph($data);
+    }
+
+    /** The employee share of a loan type in percent: 100 when the company pays nothing (Loan Type Subsidi Perusahaan 0). */
+    private function employeeShare(string $type): string
+    {
+        $m = $this->master('/tipe_pinjaman', $type) ?? [];
+        $co = is_numeric($m['subsidi_perusahaan'] ?? null) ? Q::max(0, (string) $m['subsidi_perusahaan']) : Q::n(0);
+        $emp = is_numeric($m['porsi_karyawan'] ?? null) ? Q::max(0, (string) $m['porsi_karyawan']) : Q::n(0);
+
+        return Q::pos($co) ? Q::text(Q::div(Q::mul($emp, 100), Q::add($emp, $co))) : '100';
+    }
+
+    /**
+     * The loan of the employee (USER DECISION C, 13-12-2026): Loan Amount x employee_share, whole rupiah; the company subsidy is
+     * the rest. A loan saved before has no employee_share: its Loan Amount is the loan. Null when the Loan Amount is no number.
+     */
+    public static function own(array $data): ?string
+    {
+        if (! is_numeric($data['total'] ?? null)) {
+            return null;
+        }
+        $share = (string) ($data['employee_share'] ?? '');
+
+        return ! is_numeric($share) || Q::cmp($share, 100) === 0 ? Q::text($data['total']) : Q::text(Q::round(Q::pct($data['total'], $share)));
     }
 
     /** SPH Returned (the user, 10-12-2026): a date means the SPH is returned. */
@@ -70,9 +100,12 @@ class LoanModule extends Module
             $amount = (string) ($data['amount_per_month'] ?? '');
             if (! preg_match('/^[1-9]\d{0,14}$/', $amount)) {
                 $out['amount_per_month'] = 'Give the installment per month in whole rupiah.';
-            } elseif (is_numeric($data['total']) && Q::cmp($amount, $data['total']) > 0) {
-                $out['amount_per_month'] = 'The installment cannot be more than the Loan Amount.';
+            } elseif (($own = self::own($data)) !== null && Q::cmp($amount, $own) > 0) {
+                $out['amount_per_month'] = 'The installment cannot be more than the loan of the employee (Loan Amount less the company subsidy).';
             }
+        }
+        if (($own = self::own($data)) !== null && Q::pos($data['total']) && ! Q::pos($own)) {
+            $out['total'] = 'The company pays all of this loan type (Loan Type Porsi Karyawan 0): nothing is left to deduct.';
         }
         if (($data['sph_returned'] ?? '') === 'Yes' && ($data['sph_date'] ?? '') === '') {
             $out['sph_date'] = 'Give the date the SPH was returned.';
@@ -87,7 +120,7 @@ class LoanModule extends Module
         $seal = fn (string $column, string $amount) => $vault->seal(SalaryVault::purpose('employee_loans.'.$column, $employee->id), $amount);
         $values = [
             'employee_id' => $employee->id, 'loan_type_code' => $data['loan_type'], 'handover_date' => $data['handover_date'] === '' ? null : $data['handover_date'],
-            'first_installment_period' => substr($data['effective_date'], 0, 7), 'principal_amount_encrypted' => $seal('principal_amount', $data['total']),
+            'first_installment_period' => substr($data['effective_date'], 0, 7), 'principal_amount_encrypted' => $seal('principal_amount', self::own($data)),
             'original_tenor' => $data['tenor'], 'tenor' => $data['tenor'], 'installment_amount_encrypted' => $seal('installment_amount', $data['amount_per_month']),
         ];
         $db = DB::connection('hris');

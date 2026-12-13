@@ -10,6 +10,7 @@ use App\Services\Hris\Payroll\Engine;
 use App\Services\Hris\Payroll\IncomeMaster;
 use App\Services\Hris\Payroll\PayrollData;
 use App\Services\Hris\Payroll\Q;
+use App\Services\Hris\Payroll\Rules;
 use App\Services\Hris\SchemaService;
 use App\Services\Hris\SessionService;
 use Illuminate\Http\Request;
@@ -53,7 +54,7 @@ class PphIncomeController extends HrisController
         return $this->ok($rows->map(function ($r) {
             $d = json_decode((string) $r->data, true) ?: [];
 
-            return ['id' => (int) $r->id, 'employee_no' => $r->employee_no, 'full_name' => $r->full_name, 'year' => (string) ($d['year'] ?? ''), 'months' => $d['months'] ?? [],
+            return ['id' => (int) $r->id, 'employee_no' => $r->employee_no, 'full_name' => $r->full_name, 'year' => (string) ($d['year'] ?? ''), 'months' => $d['months'] ?? [], 'kpp' => (string) ($d['kpp'] ?? ''),
                 'reason' => (string) ($d['reason'] ?? ''), 'status' => $r->status, 'version' => (int) $r->version, 'updated_at' => $r->updated_at];
         })->values()->all());
     }
@@ -102,10 +103,14 @@ class PphIncomeController extends HrisController
         $f = $r ? $this->store->fields($r) : [];
 
         return $this->ok(['employee' => ['no' => $e->employee_no, 'name' => $e->full_name, 'job_title' => $e->job_title_code, 'job_title_name' => $this->name('/posisi', $e->job_title_code),
-            'organization' => $e->department_code, 'organization_name' => $this->name('/department', $e->department_code), 'company' => $e->company_code],
+            'organization' => $e->department_code, 'organization_name' => $this->name('/department', $e->department_code), 'company' => $e->company_code,
+            'join' => $e->join_date, 'resign' => $this->resigned($e) ? $e->resign_date : null],
+            // the months that can be entered: worked, not after this month, not paid by the payroll (UAT 13-12-2026)
+            'open_months' => array_values(array_diff($this->workMonths($e, $v['year']), $this->paid((int) $e->id, $v['year']))),
+            'kpp_default' => $this->kppOf($e, $v['year']),
             'items' => $this->items(), 'calculated' => self::CALCULATED, 'methods' => self::METHODS, 'paid' => $this->paid((int) $e->id, $v['year']),
             'tax' => $r ? $this->tax((int) $e->id, $v['year'], $f) : (object) [],
-            'record' => $r ? ['id' => (int) $r->id, 'status' => $r->status, 'version' => (int) $r->version, 'reason' => (string) ($f['reason'] ?? ''),
+            'record' => $r ? ['id' => (int) $r->id, 'status' => $r->status, 'version' => (int) $r->version, 'reason' => (string) ($f['reason'] ?? ''), 'kpp' => (string) ($f['kpp'] ?? ''),
                 'netto' => $f['netto'] ?? (object) [], 'gross' => $f['gross'] ?? (object) []] : null]);
     }
 
@@ -113,7 +118,7 @@ class PphIncomeController extends HrisController
     public function save(Request $request)
     {
         $v = $request->validate(['employee' => ['required', 'string', 'max:30'], 'year' => ['required', 'regex:/^(19|20)\d{2}$/'], 'version' => ['nullable', 'integer'],
-            'reason' => ['nullable', 'string', 'max:300'], 'netto' => ['present', 'array'], 'gross' => ['present', 'array']]);
+            'reason' => ['nullable', 'string', 'max:300'], 'kpp' => ['nullable', 'string', 'max:30'], 'netto' => ['present', 'array'], 'gross' => ['present', 'array']]);
         $me = $this->user($request);
 
         return $this->ok($this->atomic(function () use ($request, $v, $me) {
@@ -131,9 +136,15 @@ class PphIncomeController extends HrisController
             if (! $months) {
                 throw new HrisStop(422, 'EMPTY', 'Fill in at least one amount.');
             }
+            $this->worked($e, $v['year'], $months);
             $this->notPaid((int) $e->id, $v['year'], $months);
             $this->taxClosed((int) $e->id, $v['year'], array_merge($months, $r ? ($this->store->fields($r)['months'] ?? []) : []), 'save this record');
-            $data = ['year' => $v['year'], 'months' => $months, 'reason' => trim((string) ($v['reason'] ?? ''))];
+            // the KPP of these months, from the KPP master; empty = the KPP of the employee in that year (USER DECISION B, 13-12-2026)
+            $kpp = trim((string) ($v['kpp'] ?? '')) ?: $this->kppOf($e, $v['year']);
+            if ($kpp !== '' && ! $this->db()->table('master_records')->where('collection', '/kpp')->where('record_key', $kpp)->whereNotIn('status', ['Deleted', 'Inactive'])->exists()) {
+                throw new HrisStop(422, 'KPP', 'Choose a KPP of the KPP Master.');
+            }
+            $data = ['year' => $v['year'], 'months' => $months, 'reason' => trim((string) ($v['reason'] ?? '')), 'kpp' => $kpp];
             $key = $e->employee_no.'|'.$v['year'];
             $cols = $this->store->columns(self::COLLECTION, $key, $data, $amounts) + ['employee_id' => $e->id, 'company_code' => $e->company_code,
                 'location_code' => $e->physical_location_code, 'department_code' => $e->department_code, 'job_level_code' => $e->job_level_code];
@@ -156,32 +167,35 @@ class PphIncomeController extends HrisController
     public function act(Request $request, int $id, string $action)
     {
         $v = $request->validate(['version' => ['required', 'integer'], 'reason' => ['nullable', 'string', 'max:300']]);
-        $button = ['approve' => 'Approve', 'unapprove' => 'Unapprove', 'cancel' => 'Cancel'][$action] ?? throw new HrisStop(404, 'NOT_FOUND', 'This action is not found.');
+        $button = ['approve' => 'Approve', 'unapprove' => 'Approve', 'cancel' => 'Edit'][$action] ?? throw new HrisStop(404, 'NOT_FOUND', 'This action is not found.');
         $this->allow($request, self::MENU, $this->menus(), $button);
+        // the step itself: Unapprove and Cancel were taken for Approve and Edit, the buttons that allow them (fixed UAT 13-12-2026)
+        $step = ucfirst($action);
         $me = $this->user($request);
 
-        return $this->ok($this->atomic(function () use ($v, $id, $button, $me) {
+        return $this->ok($this->atomic(function () use ($v, $id, $step, $me) {
             $r = $this->store->query(self::COLLECTION)->where('id', $id)->whereIn('employee_id', $this->scope->employees($me)->select('employees.id'))->lockForUpdate()->first()
                 ?? throw new HrisStop(404, 'NOT_FOUND', 'This record is not found.');
             if ((int) $r->version !== (int) $v['version']) {
                 throw new HrisStop(409, 'CHANGED', 'Someone else changed this record. Reload it and try again.');
             }
-            $need = ['Approve' => 'Open', 'Unapprove' => 'Approved', 'Cancel' => 'Open'][$button];
+            $need = ['Approve' => 'Open', 'Unapprove' => 'Approved', 'Cancel' => 'Open'][$step];
             if ($r->status !== $need) {
-                throw new HrisStop(409, 'STATUS', "Only an $need record can be ".strtolower($button === 'Unapprove' ? 'unapproved' : $button.'ed').'.');
+                throw new HrisStop(409, 'STATUS', "Only an $need record can be ".['Approve' => 'approved', 'Unapprove' => 'unapproved', 'Cancel' => 'canceled'][$step].'.');
             }
             $f = $this->store->fields($r);
-            $this->taxClosed((int) $r->employee_id, (string) $f['year'], $f['months'] ?? [], strtolower($button).' this record');
-            if ($button === 'Approve') {
+            $this->taxClosed((int) $r->employee_id, (string) $f['year'], $f['months'] ?? [], strtolower($step).' this record');
+            if ($step === 'Approve') {
                 // the payroll may have paid one of these months since it was saved
                 $this->notPaid((int) $r->employee_id, (string) $f['year'], $f['months'] ?? []);
+                $this->worked($this->db()->table('employees')->where('id', $r->employee_id)->first(), (string) $f['year'], $f['months'] ?? []);
             }
             $reason = trim((string) ($v['reason'] ?? ''));
-            if ($button === 'Cancel' && $reason === '') {
+            if ($step === 'Cancel' && $reason === '') {
                 throw new HrisStop(422, 'REASON', 'Fill in the reason.');
             }
-            $set = ['status' => ['Approve' => 'Approved', 'Unapprove' => 'Open', 'Cancel' => 'Canceled'][$button]];
-            if ($button === 'Cancel') {
+            $set = ['status' => ['Approve' => 'Approved', 'Unapprove' => 'Open', 'Cancel' => 'Canceled'][$step]];
+            if ($step === 'Cancel') {
                 // the key is freed for a new record of the same employee and year; the sealed part is bound to the key
                 $key = mb_substr($r->record_key, 0, 160).'~canceled'.$r->id;
                 $data = array_diff_key($f, ['netto' => 1, 'gross' => 1]);
@@ -189,7 +203,7 @@ class PphIncomeController extends HrisController
             }
             $this->saveVersion('module_records', (int) $r->id, (int) $r->version, $set, $me);
             $no = $this->db()->table('employees')->where('id', $r->employee_id)->value('employee_no');
-            $this->audit->add(['action' => $button, 'route' => self::MENU, 'record' => '#'.$r->id.' '.$no.' '.($f['year'] ?? ''), 'detail' => $reason ?: null], $me);
+            $this->audit->add(['action' => $step, 'route' => self::MENU, 'record' => '#'.$r->id.' '.$no.' '.($f['year'] ?? ''), 'detail' => $reason ?: null], $me);
 
             return ['id' => (int) $r->id, 'status' => $set['status']];
         }));
@@ -202,7 +216,7 @@ class PphIncomeController extends HrisController
     private function tax(int $employeeId, string $year, array $fields): array
     {
         $data = app(PayrollData::class)->load([$employeeId], $year);
-        $data->useIncome($employeeId, IncomeMaster::byMonth($fields, $year));
+        $data->useIncome($employeeId, IncomeMaster::byMonth($fields, $year), (string) ($fields['kpp'] ?? ''));
         $out = [];
         foreach ((new Engine($data))->incomeTax($employeeId, $year) as $p => $row) {
             $out[substr($p, 5, 2)] = Q::plain(['bruto' => Q::round($row['bruto']), 'allow' => Q::round($row['allow']), 'iur' => Q::round($row['iur']), 'pph' => Q::round($row['pph']),
@@ -253,6 +267,62 @@ class PphIncomeController extends HrisController
         if ($why = $lock->message($lock->employee($employeeId, $year.'-'.min($months), $year.'-12'), $what)) {
             throw new HrisStop(409, 'PAYROLL_PROCESSED', $why);
         }
+    }
+
+    /** A resign date counts when it is not before the join date (a rehire keeps an old one). */
+    private function resigned(object $e): bool
+    {
+        return $e->resign_date !== null && (string) $e->resign_date >= (string) $e->join_date;
+    }
+
+    /** @return array<int, string> the months (01..12) of the year in which the employee worked, up to this month */
+    private function workMonths(object $e, string $year): array
+    {
+        $today = substr(\App\Services\Hris\HrisTime::today(), 0, 7);
+        $out = [];
+        for ($k = 1; $k <= 12; $k++) {
+            $p = sprintf('%s-%02d', $year, $k);
+            if ($p <= $today && (string) $e->join_date <= Rules::last($p) && (! $this->resigned($e) || (string) $e->resign_date >= $p.'-01')) {
+                $out[] = sprintf('%02d', $k);
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * UAT 13-12-2026: an employee who resigned is refused, unless the months entered are months the employee worked; a month
+     * after this month has nothing to enter yet.
+     */
+    private function worked(?object $e, string $year, array $months): void
+    {
+        if ($e === null) {
+            throw new HrisStop(422, 'EMPLOYEE', 'This employee is not found.');
+        }
+        $bad = array_values(array_diff($months, $this->workMonths($e, $year)));
+        if (! $bad) {
+            return;
+        }
+        $today = substr(\App\Services\Hris\HrisTime::today(), 0, 7);
+        $future = array_values(array_filter($bad, fn ($m) => $year.'-'.$m > $today));
+        if ($future) {
+            throw new HrisStop(422, 'FUTURE', 'Month '.implode(', ', $future).' of '.$year.' has not come yet. Enter only months up to this month.');
+        }
+        throw new HrisStop(422, 'NOT_ACTIVE', 'The employee did not work in month '.implode(', ', $bad).' of '.$year.' (joined '.$e->join_date
+            .($this->resigned($e) ? ', resigned '.$e->resign_date : '').'). Enter only months in which the employee was active.');
+    }
+
+    /** The KPP of the employee in the year: as assigned on the last day of the year, or of the resign date in that year. */
+    private function kppOf(object $e, string $year): string
+    {
+        $date = $year.'-12-31';
+        if ($this->resigned($e) && (string) $e->resign_date < $date) {
+            $date = (string) $e->resign_date;
+        }
+        $rows = $this->db()->table('employee_assignments')->where('employee_id', $e->id)->where('type', 'KPP')->where('is_active', true)->orderBy('effective_from')->orderBy('id')
+            ->get(['code', 'effective_from'])->map(fn ($a) => ['code' => (string) $a->code, 'from' => $a->effective_from])->all();
+
+        return (string) (PayrollData::pick($rows, $date)['code'] ?? '');
     }
 
     private function notPaid(int $employeeId, string $year, array $months): void

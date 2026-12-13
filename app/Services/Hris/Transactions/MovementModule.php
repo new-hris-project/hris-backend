@@ -181,6 +181,10 @@ class MovementModule extends EmployeeModule
         }
 
         $out += $this->followProblems($data, $employee);
+        // not when a posted PCN is applied on its date: it was checked when it was entered
+        if (! $this->applying && ! isset($out['after_department']) && ($why = $this->departmentNotAtLocation($data, $employee)) !== null) {
+            $out['after_department'] = $why;
+        }
         if (! $this->applying && ($why = $this->kppClosed($data, $employee))) {
             $out['tanggal_efektif'] = $why;
         }
@@ -687,6 +691,30 @@ class MovementModule extends EmployeeModule
         }
 
         return $out;
+    }
+
+    /**
+     * Re-UAT 13-12-2026: the organization (department) is one of the work location (master Department by Location, /trn_department).
+     * Checked when this PCN changes the work location or the organization; a location without rows in that master does not limit.
+     */
+    private function departmentNotAtLocation(array $data, object $employee): ?string
+    {
+        if (($data['after_department'] ?? '') === '' && ($data['after_location'] ?? '') === '') {
+            return null;
+        }
+        $loc = ($data['after_location'] ?? '') !== '' ? (string) $data['after_location'] : (string) $employee->physical_location_code;
+        $dept = ($data['after_department'] ?? '') !== '' ? (string) $data['after_department'] : (string) $employee->department_code;
+        $depts = DB::connection('hris')->table('master_records')->where('collection', '/trn_department')->where('status', 'Active')
+            ->where('data', 'like', '%"kode_lokasi":"'.str_replace(['\\', '%', '_'], ['\\\\', '\%', '\_'], $loc).'"%')->get(['data'])
+            ->map(fn ($m) => json_decode((string) $m->data, true) ?: [])->filter(fn ($m) => (string) ($m['kode_lokasi'] ?? '') === $loc)
+            ->pluck('kode_department')->map(fn ($x) => (string) $x)->unique()->all();
+        if (! $depts || in_array($dept, $depts, true)) {
+            return null;
+        }
+        $name = fn (string $c, string $k) => ($n = DB::connection('hris')->table('master_records')->where('collection', $c)->where('record_key', $k)->value('name')) ? "$k - $n" : $k;
+
+        return 'The organization '.$name('/department', $dept).' is not an organization of work location '.$name('/lokasi', $loc).' (Department by Location)'
+            .(($data['after_department'] ?? '') === '' ? ': choose the organization at the new work location.' : '.');
     }
 
     /** The PCN makes the employee Acting: the proposed employment type is Acting. */

@@ -126,6 +126,9 @@ class PayrollData
     /** @var array<int, array<string, array{netto:array<string,int>, gross:array<string,int>}>> employee id => month => Approved PPh-21 Income Master amounts */
     private array $income = [];
 
+    /** @var array<int, string> employee id => the KPP of the Approved PPh-21 Income Master of the year */
+    private array $incomeKpp = [];
+
     /** @var array<int, array{net:BigRational, tax:BigRational}> employee id => the Last SPT of the year (previous employer) */
     private array $lastSpt = [];
 
@@ -136,11 +139,14 @@ class PayrollData
      */
     private function loadTaxOpening(array $ids, string $year): void
     {
-        $this->income = $this->lastSpt = [];
+        $this->income = $this->lastSpt = $this->incomeKpp = [];
         foreach (array_chunk($ids, 1000) as $part) {
             foreach ($this->modules->query(IncomeMaster::COLLECTION)->where('status', 'Approved')->where('record_date', $year.'-01-01')
                 ->whereIn('employee_id', $part)->get() as $r) {
-                $this->income[(int) $r->employee_id] = IncomeMaster::byMonth($this->modules->fields($r), $year);
+                $f = $this->modules->fields($r);
+                $this->income[(int) $r->employee_id] = IncomeMaster::byMonth($f, $year);
+                // the KPP of the record (USER DECISION B, 13-12-2026)
+                $this->incomeKpp[(int) $r->employee_id] = (string) ($f['kpp'] ?? '');
             }
             $spt = $this->modules->query(LastSptCheck::COLLECTION)->whereIn('status', ['Active', 'Approved', 'Posted', 'Closed'])->whereIn('employee_id', $part)->orderBy('id')->get();
             foreach ($spt as $r) {
@@ -160,9 +166,12 @@ class PayrollData
     }
 
     /** For the screen of the PPh-21 Income Master: the months of a record that is not approved yet, to show its tax before Approve. */
-    public function useIncome(int $id, array $byMonth): void
+    public function useIncome(int $id, array $byMonth, ?string $kpp = null): void
     {
         $this->income[$id] = $byMonth;
+        if ($kpp !== null) {
+            $this->incomeKpp[$id] = $kpp;
+        }
     }
 
     /** @return int|null the first month of the year with PPh-21 Income Master */
@@ -262,7 +271,8 @@ class PayrollData
     {
         $year = substr($p, 0, 4);
         $now = $this->companyAt($id, $p);
-        for ($k = (int) substr($p, 5, 2); $k > 1 && $this->companyAt($id, sprintf('%s-%02d', $year, $k - 1)) === $now; $k--);
+        // a change of KPP also starts a new tax period (USER DECISION B, 13-12-2026)
+        for ($k = (int) substr($p, 5, 2); $k > 1 && $this->companyAt($id, sprintf('%s-%02d', $year, $k - 1)) === $now && ! $this->kppStarts($id, sprintf('%s-%02d', $year, $k)); $k--);
 
         return $k > 1 ? $k : null;
     }
@@ -270,7 +280,56 @@ class PayrollData
     /** Month $p is the last one at the company: the next month of the same year is at another company (the old one gives the final tax). */
     public function leavesCompany(int $id, string $p): bool
     {
-        return substr($p, 5, 2) !== '12' && $this->companyAt($id, Rules::month($p, 1)) !== $this->companyAt($id, $p);
+        return $this->periodEnd($id, $p) !== null;
+    }
+
+    /**
+     * Why the tax period ends in month $p before December: 'Transfer' when the next month of the year is at another company,
+     * 'KPP Change' when it is at the same company under another KPP (USER DECISION B, 13-12-2026: "a KPP change must make the
+     * tax final: the month before the KPP change is finalized"), otherwise null.
+     */
+    public function periodEnd(int $id, string $p): ?string
+    {
+        if (substr($p, 5, 2) === '12') {
+            return null;
+        }
+        $next = Rules::month($p, 1);
+        if ($this->companyAt($id, $next) !== $this->companyAt($id, $p)) {
+            return 'Transfer';
+        }
+
+        return $this->kppStarts($id, $next) ? 'KPP Change' : null;
+    }
+
+    /**
+     * A new KPP from month $p (same year): the KPP of $p differs from the one of the month before, and the month before was
+     * finalized by HRIS or is not posted yet. A migrated month on either side (Jan-Oct 2026 are taken raw) or a month posted without a final
+     * tax keeps the period going, so a month already paid is never taxed again by this rule.
+     */
+    public function kppStarts(int $id, string $p): bool
+    {
+        if (substr($p, 5, 2) === '01') {
+            return false;
+        }
+        $before = Rules::month($p, -1);
+        $now = $this->kppAt($id, $p);
+        $old = $this->kppAt($id, $before);
+        if ($now === '' || $old === '' || $now === $old || isset($this->resultHistorical[$id][$before]) || isset($this->resultHistorical[$id][$p])) {
+            return false;
+        }
+        $posted = $this->results[$id][$before] ?? null;
+
+        return $posted === null || isset($posted['final']);
+    }
+
+    /** The KPP of month $p: of the Approved PPh-21 Income Master in its months, otherwise as assigned (with the C&B Diary exceptions). */
+    public function kppAt(int $id, string $p): string
+    {
+        if (isset($this->income[$id][$p]) && ! isset($this->results[$id][$p]) && ($this->incomeKpp[$id] ?? '') !== '') {
+            return $this->incomeKpp[$id];
+        }
+
+        return $this->assigned($id, 'KPP', $p);
     }
 
     private function companyAt(int $id, string $p): string
@@ -1231,14 +1290,16 @@ class PayrollData
                 || preg_match('/meninggal|death|deceased/i', implode(' ', [$m['nama'] ?? '', $m['alasan_terminasi_pph'] ?? '', $t->reason_code])) === 1];
         }
         $loans = $db->table('employee_loans as l')->join('transactions as t', 't.id', '=', 'l.transaction_id')->whereIn('l.employee_id', $ids)->where('t.status', 'Posted')->orderBy('l.id')
-            ->get(['l.id', 'l.employee_id', 'l.loan_type_code', 'l.first_installment_period', 'l.tenor', 'l.installment_amount_encrypted', 'l.principal_amount_encrypted', 'l.eliminated_at']);
+            ->get(['l.id', 'l.employee_id', 'l.loan_type_code', 'l.first_installment_period', 'l.tenor', 'l.installment_amount_encrypted', 'l.principal_amount_encrypted', 'l.eliminated_at',
+                // USER DECISION C (13-12-2026): a loan saved with employee_share is already only the part of the employee
+                DB::raw("JSON_EXTRACT(t.data, '$.employee_share') as employee_share")]);
         // the THR payments of the loans (THR Process Entry, Loan; the user, 06-12-2026)
         $pays = LoanSchedule::pays($loans->pluck('employee_id', 'id')->all(), $this->vault);
         foreach ($loans as $l) {
             $open = fn (string $c) => Q::n($this->vault->open(SalaryVault::purpose('employee_loans.'.$c, $l->employee_id), $l->{$c.'_encrypted'}));
             $this->rows['loans'][$l->employee_id][] = ['id' => $l->id, 'from' => $l->first_installment_period, 'tenor' => (int) $l->tenor, 'amount' => $open('installment_amount'),
                 'principal' => $open('principal_amount'), 'eliminated' => $l->eliminated_at, 'item' => $this->loanItem((string) $l->loan_type_code), 'pays' => $pays[$l->id] ?? [],
-                'share' => $this->loanShare((string) $l->loan_type_code)];
+                'share' => $l->employee_share === null ? $this->loanShare((string) $l->loan_type_code) : null];
         }
     }
 

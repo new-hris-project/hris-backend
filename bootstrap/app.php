@@ -39,6 +39,10 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware) {
 
         $middleware->redirectGuestsTo('api/expired');
+        // the address of the computer comes from X-Forwarded-For only when the HRIS proxy (serve-hris.mjs, or the web server of
+        // production) sends it; a browser cannot claim one (pen test 13-12-2026)
+        $middleware->trustProxies(at: array_values(array_filter(array_map('trim', explode(',', (string) env('HRIS_TRUSTED_PROXIES', '127.0.0.1,::1'))))),
+            headers: \Illuminate\Http\Request::HEADER_X_FORWARDED_FOR);
         // the old API answers outside callers only with HRIS_LEGACY_API=true (HRIS Business Trip calls it inside the process)
         $middleware->api(prepend: [\App\Http\Middleware\Hris\LegacyInternalOnly::class]);
         $middleware->use([
@@ -94,9 +98,6 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->renderable(function (NotFoundHttpException $e, Request $request) {
             $res['message'] = 'Ops.. Not Found';
             $res['success'] = false;
-            $uri = $request->path();
-            Log::info("Not Found");
-            Log::info($uri);
             return response()->json($res, 404);
         });
         $exceptions->renderable(function (MethodNotAllowedHttpException $e, Request $request) {
@@ -135,7 +136,7 @@ return Application::configure(basePath: dirname(__DIR__))
             return response()->json($res, 415);
         });
         $exceptions->renderable(function (ValidationException $e, Request $request) {
-            $res['message'] = "Ops.. " . $e->errors();
+            $res['message'] = 'Ops.. '.implode(' ', \Illuminate\Support\Arr::flatten($e->errors()));
             $res['success'] = false;
             return response()->json($res, 422);
         });
@@ -151,10 +152,8 @@ return Application::configure(basePath: dirname(__DIR__))
         });
         $exceptions->renderable(function (QueryException $e, Request $request) {
             $res['message'] = 'Ops.. Something Wrong Happen when processing data. Please try again later';
-            $log_message = "\n".$e->getMessage();
-            if (strtolower(env('APP_ENV')) !== 'production') {
-                $res['message'] .= "\n $log_message";
-            }
+            // the SQL and its values are never sent back or logged; only the error number (pen test 13-12-2026)
+            Log::error('Query failed: db'.($e->errorInfo[1] ?? '?'));
             $res['success'] = false;
             return response()->json($res, 500);
         });

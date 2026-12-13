@@ -71,6 +71,7 @@ class PayrollSetupController extends HrisController
         if ($master !== null && ! $this->db()->table('master_records')->where('collection', $master)->where('record_key', $code)->where('status', 'Active')->exists()) {
             throw new HrisStop(422, 'CODE', 'This code is not found or not active.');
         }
+        $this->rateScope($me, $v['scope'], $code);
 
         return $this->ok($this->fresh(function () use ($v, $code, $me, $item) {
             $this->lockRates();
@@ -107,6 +108,7 @@ class PayrollSetupController extends HrisController
             $this->lockRates();
             $row = array_values(array_filter($this->store->all(self::RATE, $from), fn ($r) => $r->id === (int) $id))[0]
                 ?? throw new HrisStop(409, 'STATUS', "Only a rate with the status $from can be changed with this button.");
+            $this->rateScope($me, (string) ($row->fields['scope'] ?? ''), (string) ($row->fields['scode'] ?? ''));
             $this->saveVersion('module_records', $row->id, $v['version'], ['status' => $to], $me);
             $this->audit->add(['action' => ucfirst($action), 'route' => self::RATE, 'record' => $row->record_key], $me);
 
@@ -125,6 +127,7 @@ class PayrollSetupController extends HrisController
             $this->lockRates();
             $row = array_values(array_filter($this->store->all(self::RATE, 'Draft'), fn ($r) => $r->id === (int) $id))[0]
                 ?? throw new HrisStop(409, 'STATUS', 'Only a draft rate can be deleted. Unapprove it first; a posted rate stays.');
+            $this->rateScope($me, (string) ($row->fields['scope'] ?? ''), (string) ($row->fields['scode'] ?? ''));
             if ((int) $row->version !== (int) $v['version']) {
                 throw new HrisStop(409, 'CHANGED', 'Someone else changed this rate. Reload it and try again.');
             }
@@ -146,6 +149,7 @@ class PayrollSetupController extends HrisController
             $this->lockRates();
             $draft = array_values(array_filter($this->store->all(self::RATE, 'Approved'), fn ($r) => $r->id === (int) $id))[0] ?? throw new HrisStop(409, 'STATUS', 'Only an approved rate can be posted. Approve it first.');
             $f = $draft->fields;
+            $this->rateScope($me, (string) ($f['scope'] ?? ''), (string) ($f['scode'] ?? ''));
             $before = null;
             foreach ($this->store->all(self::RATE, 'Posted') as $r) {
                 if ([(int) $r->fields['tahun'], $r->fields['scope'] ?? '', (string) ($r->fields['scode'] ?? ''), (string) ($r->fields['item'] ?? '')] === [(int) $f['tahun'], $f['scope'], (string) $f['scode'], (string) ($f['item'] ?? '')] && ($before === null || (int) $r->fields['ver'] > (int) $before['ver'])) {
@@ -173,8 +177,10 @@ class PayrollSetupController extends HrisController
     public function loans(Request $request)
     {
         $v = $request->validate(['period' => ['required', 'regex:/^(19|20)\d{2}-(0[1-9]|1[0-2])$/'], 'page' => ['nullable', 'integer', 'min:1'],
-            'limit' => ['nullable', 'integer', 'between:1,250'], 'search' => ['nullable', 'string', 'max:100']]);
-        $this->may($request, self::LOAN);
+            'limit' => ['nullable', 'integer', 'between:1,250'], 'search' => ['nullable', 'string', 'max:100'], 'state' => ['nullable', 'in:open,closed']]);
+        $state = $v['state'] ?? null;
+        // Loan Application › status Running / Paid off (UAT 13-12-2026) reads the balances with the rights of Loan Application too
+        $this->may($request, $state !== null && ! $this->access->canOpen($this->user($request), $this->schema->menus(self::LOAN)['open']) ? '/employee_loan' : self::LOAN);
         $q = $this->loanQuery($request);
         if (! isset($v['page'])) {
             return $this->ok($q->orderBy('e.full_name')->orderBy('l.id')->get($this->loanColumns())->map(fn ($l) => $this->loanView($l, $v['period'])));
@@ -185,11 +191,26 @@ class PayrollSetupController extends HrisController
             $like = '%'.addcslashes($s, '%_\\').'%';
             $q->where(fn ($w) => $w->where('e.employee_no', 'like', $like)->orWhere('e.full_name', 'like', $like));
         }
+        // state (UAT 13-12-2026), at the end of the month: open = a balance is left (Loan Elimination; a loan eliminated in this month or
+        // later stays, for Unpost), closed = paid off (the last installment is in or before the month; for an employee who left, the
+        // month he left, as loanView) or eliminated by then (Loan Application › Paid off)
+        if ($state !== null) {
+            $p = str_replace('-', '', $v['period']);
+            $done = "PERIOD_DIFF(CASE WHEN e.employment_status <> 'Active' AND e.resign_date IS NOT NULL AND DATE_FORMAT(e.resign_date, '%Y%m') < ? THEN DATE_FORMAT(e.resign_date, '%Y%m') ELSE ? END, REPLACE(l.first_installment_period, '-', '')) + 1 >= l.tenor";
+            $end = Rules::last($v['period']);
+            $state === 'open'
+                ? $q->where(fn ($w) => $w->where('l.eliminated_at', '>=', $v['period'].'-01')->orWhere(fn ($a) => $a->whereNull('l.eliminated_at')->whereRaw("NOT ($done)", [$p, $p])))
+                : $q->where(fn ($w) => $w->where('l.eliminated_at', '<=', $end)->orWhere(fn ($a) => $a->where(fn ($b) => $b->whereNull('l.eliminated_at')->orWhere('l.eliminated_at', '>', $end))->whereRaw($done, [$p, $p])));
+        }
         $limit = (int) ($v['limit'] ?? 25);
         $total = (clone $q)->count();
+        $rows = $q->orderBy('e.full_name')->orderBy('l.id')->offset(((int) $v['page'] - 1) * $limit)->limit($limit)->get($this->loanColumns())->map(fn ($l) => $this->loanView($l, $v['period']));
+        // a loan that a THR paid off before its last installment has no balance either (the count can be a little more then)
+        if ($state === 'open') {
+            $rows = $rows->filter(fn ($l) => $l['eliminated_at'] !== null || Q::pos($l['outstanding']));
+        }
 
-        return $this->ok(['total' => $total, 'rows' => $q->orderBy('e.full_name')->orderBy('l.id')->offset(((int) $v['page'] - 1) * $limit)->limit($limit)
-            ->get($this->loanColumns())->map(fn ($l) => $this->loanView($l, $v['period']))->values()]);
+        return $this->ok(['total' => $total, 'rows' => $rows->values()]);
     }
 
     public function eliminate(Request $request, string $id)
@@ -299,6 +320,22 @@ class PayrollSetupController extends HrisController
         return ['id' => $s->id, 'version' => $s->version, 'type' => $s->type, 'period' => $s->period, 'registration_code' => $s->registration_code, 'employee_no' => $s->employee_no,
             'reference_number' => $s->reference_number, 'payment_date' => $s->payment_date,
             'amounts' => json_decode($this->vault->open(SalaryVault::purpose('statutory_payments.amounts', "$s->type|$s->period|$s->registration_code"), $s->amounts_encrypted), true)];
+    }
+
+    /**
+     * A rate changes the payroll of every employee of its scope, so the user must have all those companies (pen test 13-12-2026):
+     * Company = that company in the data access; All employees, Business Unit and Business Group = every company.
+     */
+    private function rateScope(object $me, string $scope, string $code): void
+    {
+        $s = $this->access->dataScope($me);
+        if (! empty($s['all']) || ! array_key_exists('companies', $s) || $s['companies'] === null) {
+            return;
+        }
+        if ($scope === 'Company' && in_array($code, $s['companies'], true)) {
+            return;
+        }
+        throw new HrisStop(403, 'NO_ACCESS', $scope === 'Company' ? 'You have no access to this company.' : 'Only a user with the data of every company may use this scope.');
     }
 
     private function may(Request $request, string $menu, ?string $button = null): void

@@ -13,8 +13,12 @@ class LastSptCheck
 {
     public const COLLECTION = '/employee_last_spt';
 
-    public static function check(string $collection, ?int $employeeId, array $data): void
+    /** @param bool $active Add and Edit: the employee must be active (UAT 13-12-2026); Approve, Unapprove and Cancel do not check it */
+    public static function check(string $collection, ?int $employeeId, array $data, bool $active = false): void
     {
+        if ($active && $collection === self::COLLECTION && $employeeId !== null) {
+            self::active($employeeId, (string) ($data['spt_process_date'] ?? ''));
+        }
         $date = (string) ($data['spt_process_date'] ?? '');
         if ($collection !== self::COLLECTION || $employeeId === null || ! preg_match('/^\d{4}-\d{2}/', $date)) {
             return;
@@ -27,6 +31,22 @@ class LastSptCheck
             $next = $m === 12 ? null : sprintf('%d-%02d', $y, $m + 1);
             throw new HrisStop(422, 'SPT_MONTH', "The salary of $last is already processed for this employee, so the Last SPT cannot start in "
                 .$month.'. '.($next ? "Use an SPT Process Date in $next or later." : 'The salary of this year is processed up to December.'));
+        }
+    }
+
+    /**
+     * UAT 13-12-2026: a resigned employee gets no Last SPT. Refused when the resign date (not before the join date: a rehire
+     * keeps an old one) is before today or before the SPT Process Date.
+     */
+    private static function active(int $employeeId, string $date): void
+    {
+        $e = DB::connection('hris')->table('employees')->where('id', $employeeId)->first(['join_date', 'resign_date']);
+        if ($e === null || $e->resign_date === null || (string) $e->resign_date < (string) $e->join_date) {
+            return;
+        }
+        $limit = max(\App\Services\Hris\HrisTime::today(), preg_match('/^\d{4}-\d{2}-\d{2}/', $date) ? substr($date, 0, 10) : '');
+        if ((string) $e->resign_date < $limit) {
+            throw new HrisStop(422, 'RESIGNED', 'This employee resigned on '.$e->resign_date.'. A Last SPT is only for active employees.');
         }
     }
 }

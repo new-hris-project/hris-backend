@@ -38,7 +38,7 @@ class DraftController extends HrisController
         $names = $this->db()->table('users')->whereIn('id', $rows->pluck('created_by')->merge($rows->pluck('updated_by'))->filter()->unique()->all())->pluck('name', 'id');
         $out = [];
         foreach ($rows as $d) {
-            if ($d->employee_no === null || isset($seen[$d->employee_no])) {
+            if ($this->mine($me, $d) || ($d->employee_no !== null && isset($seen[$d->employee_no]))) {
                 $out[] = $this->view($d) + ['created_by_name' => $names[$d->created_by] ?? null, 'updated_by_name' => $names[$d->updated_by] ?? null];
             }
         }
@@ -49,7 +49,7 @@ class DraftController extends HrisController
     public function save(Request $request)
     {
         $v = $request->validate(['route' => self::ROUTE, 'id' => ['nullable', 'integer'], 'data' => ['required', 'array']]);
-        $me = $this->may($request, $v['route']);
+        $me = $this->may($request, $v['route'], true);
         $text = json_encode($v['data'], JSON_UNESCAPED_UNICODE);
         if ($text === false || strlen($text) > self::MAX) {
             throw new HrisStop(422, 'TOO_LARGE', 'This draft is too large to keep.');
@@ -77,7 +77,7 @@ class DraftController extends HrisController
     public function destroy(Request $request, string $id)
     {
         $route = (string) ($this->db()->table('form_drafts')->where('id', (int) $id)->value('route') ?? throw new HrisStop(404, 'NOT_FOUND', 'This draft is not found.'));
-        $me = $this->may($request, $route);
+        $me = $this->may($request, $route, true);
         $this->atomic(function () use ($me, $route, $id) {
             $d = $this->own($me, $route, (int) $id, true);
             $this->db()->table('form_drafts')->where('id', $d->id)->delete();
@@ -92,7 +92,7 @@ class DraftController extends HrisController
     {
         $q = $this->db()->table('form_drafts')->where('id', $id)->where('route', $route);
         $d = ($lock ? $q->lockForUpdate() : $q)->first();
-        if (! $d || ($d->employee_no !== null && ! $this->visible($me, [$d->employee_no]))) {
+        if (! $d || ! ($this->mine($me, $d) || ($d->employee_no !== null && $this->visible($me, [$d->employee_no])))) {
             throw new HrisStop(404, 'NOT_FOUND', 'This draft is not found. It may have been saved or deleted already.');
         }
 
@@ -105,12 +105,27 @@ class DraftController extends HrisController
         return $nos ? array_fill_keys($this->scope->employees($me)->whereIn('employees.employee_no', $nos)->pluck('employees.employee_no')->map(fn ($x) => (string) $x)->all(), true) : [];
     }
 
-    private function may(Request $request, string $route): object
+    /**
+     * A draft of an employee is shared within the data access; a draft without an employee (a Mass Salary or a New Employee
+     * form, which can hold salaries) only with the user who made it, or an Administrator (pen test 13-12-2026).
+     */
+    private function mine(object $me, object $d): bool
+    {
+        return (int) $d->created_by === (int) $me->id || ($d->employee_no === null && $this->access->isAdmin($me));
+    }
+
+    /** Opening a draft needs the menu; saving or deleting one needs Add or Edit of it (pen test 13-12-2026). */
+    private function may(Request $request, string $route, bool $change = false): object
     {
         $menus = $this->schema->transaction($route)['menus'] ?? $this->schema->menus($route);
-        $this->allow($request, $route, $menus['edit'] ?? $menus['open']);
+        $edit = $menus['edit'] ?? $menus['open'];
+        $this->allow($request, $route, $edit);
+        $me = $this->user($request);
+        if ($change && ! $this->access->canUse($me, $edit, 'Add') && ! $this->access->canUse($me, $edit, 'Edit')) {
+            $this->allow($request, $route, $edit, 'Edit');
+        }
 
-        return $this->user($request);
+        return $me;
     }
 
     private function purpose(string $route): string

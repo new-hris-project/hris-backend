@@ -1225,6 +1225,46 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertSame('500000', $comp['I10'] ?? null);
     }
 
+    /**
+     * USER DECISION B (13-12-2026): a KPP change at the same company makes the month before it final for the old KPP, and the
+     * month of the change starts a new tax period. A change known after that month was posted without a final keeps the period.
+     */
+    public function test_a_kpp_change_finalizes_the_month_before_and_starts_a_new_tax_period(): void
+    {
+        $kpp = fn (int $id, string $code, string $from) => DB::connection('hris')->table('employee_assignments')->insert(['employee_id' => $id, 'type' => 'KPP', 'code' => $code,
+            'is_active' => true, 'effective_from' => $from, 'created_at' => HrisTime::now()]);
+        $a = $this->employee('E1', '30000000', ['join_date' => '2026-09-01']);
+        $b = $this->employee('E2', '30000000', ['join_date' => '2026-09-01']);
+        $kpp($a, 'K1', '2026-01-01');
+        $kpp($b, 'K1', '2026-01-01');
+        $totals = fn (int $run, int $id) => app(PayrollService::class)->totals(DB::connection('hris')->table('payroll_results')->where('run_id', $run)->where('employee_id', $id)->where('status', '<>', 'Replaced')->first());
+        $sep = $this->generate('2026-09')->assertOk()->json('data.id');
+        $this->act($sep, 'post')->assertOk();
+        // E1 moves to K2 from November, known before October is generated
+        $kpp($a, 'K2', '2026-11-01');
+        $oct = $this->generate('2026-10')->assertOk()->json('data.id');
+        $f = $totals($oct, $a)['final'] ?? null;
+        $this->assertSame(['KPP Change', 2], [$f['reason'] ?? null, $f['n'] ?? null]);
+        $this->assertSame('K1', $totals($oct, $a)['kpp']);
+        $this->assertArrayNotHasKey('final', $totals($oct, $b));
+        $this->act($oct, 'post')->assertOk();
+        // E2 moves to K2 from November too, but October is already posted without a final: the period goes on
+        $kpp($b, 'K2', '2026-11-01');
+        $data = app(PayrollData::class)->load([$a, $b], '2026');
+        $this->assertSame([11, 'KPP Change', null], [$data->companyMonth($a, '2026-12'), $data->periodEnd($a, '2026-10'), $data->periodEnd($a, '2026-11')]);
+        $this->assertSame([null, null], [$data->companyMonth($b, '2026-12'), $data->periodEnd($b, '2026-10')]);
+        $nov = $this->generate('2026-11')->assertOk()->json('data.id');
+        $this->assertArrayNotHasKey('final', $totals($nov, $a));
+        $this->assertSame('K2', $totals($nov, $a)['kpp']);
+        $this->act($nov, 'post')->assertOk();
+        // December under K2: November and December only; E2 the whole time from September
+        $dec = $this->generate('2026-12')->assertOk()->json('data.id');
+        $fa = $totals($dec, $a)['final'];
+        $this->assertSame(['December', 2], [$fa['reason'], $fa['n']]);
+        $this->assertSame((string) Q::add($totals($nov, $a)['bruto'], $totals($dec, $a)['bruto']), (string) Q::n($fa['bruto']));
+        $this->assertSame(['December', 4], [$totals($dec, $b)['final']['reason'], $totals($dec, $b)['final']['n']]);
+    }
+
     /** @return int the id of a posted transaction */
     private function posted(string $type, array $data, string $no): int
     {

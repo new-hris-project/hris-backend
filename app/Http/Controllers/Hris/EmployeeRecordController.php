@@ -82,12 +82,17 @@ class EmployeeRecordController extends HrisController
     public function history(Request $request)
     {
         $v = $request->validate(['kind' => ['required', 'string', 'max:50'], 'search' => ['nullable', 'string', 'max:100'],
-            'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,250']]);
+            'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,5000'],
+            'changes' => ['nullable', 'in:1'], 'period' => ['nullable', 'date_format:Y-m']]);
         if ($v['kind'] === self::BANK) {
             throw new HrisStop(422, 'KIND', 'Bank accounts are read per employee.');
         }
         $this->may($request, $v['kind']);
         $limit = (int) ($v['limit'] ?? 25);
+        if (isset($v['changes'])) {
+            return $this->changes($request, $v, $limit);
+        }
+        $limit = min($limit, 250);
         $q = $this->db()->table('employee_assignments as a')->join('employees as e', 'e.id', '=', 'a.employee_id')
             ->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'))
             ->where('a.type', $v['kind'])->where('a.is_active', true);
@@ -102,6 +107,109 @@ class EmployeeRecordController extends HrisController
                 'company_code' => $r->company_code, 'employment_status' => $r->employment_status])->all();
 
         return $this->ok(['total' => $total, 'rows' => $rows]);
+    }
+
+    /**
+     * Only the real changes (Employee KPP Changes, UAT 13-12-2026, as "KPP or Company Changes" of Blue): a record that follows
+     * an earlier record of the employee with another code. The first record of an employee (a new hire) is not a change.
+     * Each row: the period (month of the change), From and To company, KPP and the company NPWP of the KPP (Company NPWP
+     * master; whole only for a user who may export), effective date and source. Filter on the period (Y-m) and the search.
+     */
+    private function changes(Request $request, array $v, int $limit)
+    {
+        $kind = $v['kind'];
+        $all = $this->db()->table('employee_assignments as a')->join('employees as e', 'e.id', '=', 'a.employee_id')
+            ->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'))
+            ->where('a.type', $kind)->where('a.is_active', true)
+            ->orderBy('a.employee_id')->orderBy('a.effective_from')->orderBy('a.id')
+            ->get(['a.id', 'a.employee_id', 'a.code', 'a.effective_from', 'a.effective_to', 'a.source_transaction_id', 'e.employee_no', 'e.full_name', 'e.company_code', 'e.employment_status']);
+        $out = [];
+        $prev = null;
+        foreach ($all as $r) {
+            if ($prev !== null && $prev->employee_id === $r->employee_id && (string) $prev->code !== (string) $r->code) {
+                $out[] = [$prev, $r];
+            }
+            $prev = $r;
+        }
+        $search = mb_strtolower(trim((string) ($v['search'] ?? '')));
+        $out = array_values(array_filter($out, fn ($x) => (($v['period'] ?? '') === '' || substr((string) $x[1]->effective_from, 0, 7) === $v['period'])
+            && ($search === '' || str_contains(mb_strtolower($x[1]->employee_no.' '.$x[1]->full_name.' '.$x[0]->code.' '.$x[1]->code), $search))));
+        usort($out, fn ($a, $b) => [(string) $b[1]->effective_from, $b[1]->id] <=> [(string) $a[1]->effective_from, $a[1]->id]);
+        $total = count($out);
+        $page = array_slice($out, ((int) ($v['page'] ?? 1) - 1) * $limit, $limit);
+        $full = $this->access->canUse($this->user($request), $this->schema->menus((string) config("hris_new_employee.assignments.$kind.menu"))['open'], 'Export');
+        $npwp = [];
+        $kppName = [];
+        foreach ($this->db()->table('master_records')->where('collection', '/npwp_perusahaan')->where('status', 'Active')->orderBy('record_key')->get(['data']) as $m) {
+            $d = json_decode((string) $m->data, true) ?: [];
+            $k = (string) ($d['kode_kpp'] ?? '');
+            if ($k === '' || isset($npwp[$k])) {
+                continue;
+            }
+            $n = $d['npwp'] ?? null;
+            $npwp[$k] = is_array($n) && isset($n['encrypted']) ? ($full ? (string) $this->sensitive->open('master:/npwp_perusahaan:npwp', $n['encrypted']) : (string) SensitiveData::mask($n['last4'] ?? '', true))
+                : (is_string($n) ? $n : '');
+            $kppName[$k] = (string) ($d['nama_kpp'] ?? '');
+        }
+        foreach ($this->db()->table('master_records')->where('collection', '/kpp')->where('status', '!=', 'Deleted')->get(['record_key', 'data']) as $m) {
+            $kppName[$m->record_key] = (string) ((json_decode((string) $m->data, true) ?: [])['nama'] ?? ($kppName[$m->record_key] ?? ''));
+        }
+        $coName = $this->db()->table('master_records')->where('collection', '/perusahaan')->where('status', '!=', 'Deleted')->pluck('name', 'record_key')->all();
+        $tx = $this->db()->table('transactions')->whereIn('id', array_filter(array_map(fn ($x) => $x[1]->source_transaction_id, $page)))->get(['id', 'type', 'number', 'company_code'])->keyBy('id');
+        // the company of the employee in a month: that of the salary result of the month (else the last one before; else today's)
+        $company = function (int $emp, string $period, bool $before) {
+            $q = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('r.employee_id', $emp)->where('p.type', 'Salary')
+                ->where('r.status', '<>', 'Replaced')->whereNotNull('r.company_code');
+
+            return $before ? $q->where('p.period', '<', $period)->orderByDesc('p.period')->value('r.company_code')
+                : $q->where('p.period', '>=', $period)->orderBy('p.period')->value('r.company_code');
+        };
+        $rows = [];
+        foreach ($page as [$a, $b]) {
+            $per = substr((string) $b->effective_from, 0, 7);
+            $t = $b->source_transaction_id ? ($tx[$b->source_transaction_id] ?? null) : null;
+            $from = (string) ($company((int) $b->employee_id, $per, true) ?: $b->company_code);
+            $to = (string) (($t->company_code ?? null) ?: $company((int) $b->employee_id, $per, false) ?: $b->company_code);
+            $side = fn (string $co, string $kpp) => ['company' => $co, 'company_name' => (string) ($coName[$co] ?? ''), 'kpp' => $kpp, 'kpp_name' => (string) ($kppName[$kpp] ?? ''), 'npwp' => (string) ($npwp[$kpp] ?? '')];
+            $rows[] = ['id' => $b->id, 'period' => $per, 'employee_id' => $b->employee_id, 'employee_no' => $b->employee_no, 'full_name' => $b->full_name,
+                'company_code' => $b->company_code, 'employment_status' => $b->employment_status, 'effective_from' => $b->effective_from, 'effective_to' => $b->effective_to,
+                'from' => $side($from, (string) $a->code), 'to' => $side($to, (string) $b->code),
+                'source' => $t ? trim($t->type.' '.($t->number ?? '')) : ($b->source_transaction_id ? 'Transaction #'.$b->source_transaction_id : 'Entered')];
+        }
+
+        return $this->ok(['total' => $total, 'rows' => $rows]);
+    }
+
+    /**
+     * The BPJS registration (BU / NPP) and template of an employee by the mapping, as a New Employee gets them (UAT
+     * 13-12-2026: the membership form fills them itself): Membership::resolve on the company, work location, payroll
+     * location and job level of the employee today; the BPJS TK template of the payroll location, else the first active
+     * template. {registration_code, code, message}: a code is null when the mapping gives none.
+     */
+    public function mapping(Request $request, string $id, string $kind)
+    {
+        if (! in_array($kind, ['BPJS_HEALTH', 'BPJS_EMPLOYMENT'], true)) {
+            throw new HrisStop(404, 'NOT_FOUND', 'This kind of record has no mapping.');
+        }
+        $this->may($request, $kind);
+        $e = $this->employee($request, (int) $id);
+        $reg = null;
+        $message = null;
+        try {
+            $reg = \App\Services\Hris\Transactions\Membership::resolve(['company' => (string) $e->company_code, 'location' => (string) $e->physical_location_code,
+                'payroll_location' => (string) ($e->payroll_location_code ?? ''), 'level' => (string) $e->job_level_code], [$kind])[$kind];
+        } catch (HrisStop $x) {
+            $message = $x->getMessage();
+        }
+        $first = fn (string $c) => $this->db()->table('master_records')->where('collection', $c)->where('status', 'Active')->orderBy('id')->value('record_key');
+        $code = null;
+        if ($kind === 'BPJS_EMPLOYMENT') {
+            $loc = $this->db()->table('master_records')->where('collection', '/lokasi')->where('record_key', (string) $e->payroll_location_code)->value('data');
+            $code = (string) ((json_decode((string) $loc, true) ?: [])['kode_bpjs_tk'] ?? '') ?: null;
+        }
+        $code ??= $first($kind === 'BPJS_HEALTH' ? '/bpjs_kesehatan' : '/bpjs_tk');
+
+        return $this->ok(['registration_code' => $reg, 'code' => $code, 'message' => $message]);
     }
 
     /**
@@ -128,7 +236,9 @@ class EmployeeRecordController extends HrisController
         for ($m = 1; $m <= 12; $m++) {
             $p = sprintf('%s-%02d', $year, $m);
             $last = (new \DateTimeImmutable($p.'-01'))->format('Y-m-t');
-            $r = \App\Services\Hris\Payroll\PayrollData::pick($recs, $last);
+            // a month before the first record (before the join of a new hire) has none: blank, not the first record that the
+            // payroll falls back to (UAT 13-12-2026: a November joiner showed the KPP from January)
+            $r = $recs && (string) $recs[0]['from'] <= $last ? \App\Services\Hris\Payroll\PayrollData::pick($recs, $last) : null;
             $out[] = ['period' => $p, 'code' => $r['code'] ?? null, 'record_id' => $r['id'] ?? null, 'payroll' => $pay[$p] ?? null];
         }
 

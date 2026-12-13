@@ -57,6 +57,11 @@ class ReportController extends HrisController
             throw new HrisStop(422, 'PERIOD', 'Use at most 13 months.');
         }
         $this->allow($request, $v['menu'], $this->schema->menus($v['menu'])['open']);
+        // salaries only for a user with a payroll report: a report of other data (Report Builder, Facecard, PDC Report Builder)
+        // does not open the payroll results by itself, and Payroll = No removes every payroll menu (pen test 13-12-2026)
+        if (! in_array($v['menu'], config('hris.payroll_menus', []), true)) {
+            $this->allow($request, $v['menu'], array_values(array_intersect(array_keys(config('hris_reports')), config('hris.payroll_menus', []))));
+        }
         if (isset($v['compare'])) {
             $this->allow($request, '/payroll_process', $this->schema->menus('/payroll_process')['open']);
         }

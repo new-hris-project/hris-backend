@@ -488,6 +488,11 @@ class PayrollService
         $rows = [...$rows, ['I56', 'Income', $risk], ['I59', 'Income', $c['kesC'] ?? 0], ['D03', 'Deduction', $t['jhtE'] ?? 0], ['D04', 'Tax', ($c['dt'] ?? false) ? 0 : ($c['pph'] ?? 0)],
             ['D05', 'Deduction', $risk], ['D06', 'Deduction', $c['kesE'] ?? 0], ['D07', 'Deduction', $c['kesC'] ?? 0], ['D08', 'Deduction', $t['jpE'] ?? 0], ...self::loanLines($c),
             ['I60', 'Employer', $t['jpC'] ?? 0], ['I62', 'Employer', $t['jhtC'] ?? 0]];
+        // the deductions (and the tax D04) in the order of their codes, ascending (UAT 13-12-2026: D01, D03, D04 ... not the loans last);
+        // the incomes and the employer parts keep their order. Stable: two lines of one code stay as they were.
+        $kind = fn (array $r) => in_array($r[1], ['Deduction', 'Tax'], true) ? 1 : ($r[1] === 'Employer' ? 2 : 0);
+        $at = array_keys($rows);
+        array_multisort(array_map($kind, $rows), array_map(fn ($r) => $kind($r) === 1 ? (string) $r[0] : '', $rows), SORT_NATURAL, $at, $rows);
 
         return array_values(array_map(fn ($r) => [$r[0], $r[1], Q::text($r[2])], array_filter($rows, fn ($r) => ! Q::zero($r[2]))));
     }

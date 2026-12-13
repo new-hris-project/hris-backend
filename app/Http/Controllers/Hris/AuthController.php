@@ -190,8 +190,26 @@ class AuthController extends HrisController
 
     public function twoFactorEnable(Request $request)
     {
-        $in = $request->validate(['code' => ['required', 'string', 'max:10']]);
+        // the password too, so a session left open cannot put its own authenticator on the account (pen test 13-12-2026)
+        $in = $request->validate(['code' => ['required', 'string', 'max:10'], 'password' => ['required', 'string', 'max:500']]);
         $me = $this->user($request);
+
+        [$status, $error, $message] = $this->atomic(function () use ($me, $in) {
+            $user = $this->sessions->userQuery()->where('u.id', $me->id)->lockForUpdate()->first();
+            if ($user->totp_enabled_at !== null || $this->passwords->verify($in['password'], $user->password_hash)) {
+                return [200, null, null];
+            }
+            $locked = $this->wrongPassword($user);
+            if ($locked) {
+                $this->sessions->endAll($user->id);
+            }
+            $this->audit->add(['action' => 'Edit', 'result' => 'Failed', 'route' => '/two_factor', 'record' => $user->user_id, 'detail' => 'Turning on two-step sign-in: wrong password'.($locked ? '; the account is locked' : '')], $user);
+
+            return $locked ? [423, 'LOCKED', 'This account is locked for a short time. Try again later.'] : [422, 'WRONG', 'The password is wrong.'];
+        });
+        if ($status !== 200) {
+            return $this->fail($status, $error, $message);
+        }
 
         return $this->ok($this->atomic(function () use ($me, $in) {
             $user = $this->sessions->userQuery()->where('u.id', $me->id)->lockForUpdate()->first();

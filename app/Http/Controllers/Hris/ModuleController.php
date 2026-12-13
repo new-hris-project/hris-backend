@@ -147,7 +147,7 @@ class ModuleController extends HrisController
             $this->checkSetup($v['collection'], $data);
             $e = $m['employee'] ? $this->employee($me, (string) ($v['employee_no'] ?? '')) : null;
             DevelopmentRecords::check($v['collection'], $data, fn (string $y) => $this->appraisalTaken($e?->id, $y, null), $this->planStatus(...));
-            \App\Services\Hris\Payroll\LastSptCheck::check($v['collection'], $e?->id, $data);
+            \App\Services\Hris\Payroll\LastSptCheck::check($v['collection'], $e?->id, $data, true);
             // a code of its own, or the number of the request: the same click never adds two records
             $key = ($data['kode'] ?? '') !== '' ? $data['kode'] : Str::lower($v['request_id']);
             $old = $this->store->query($v['collection'])->where('record_key', $key)->lockForUpdate()->first();
@@ -194,7 +194,7 @@ class ModuleController extends HrisController
             $data = $this->rules->check($m['fields'], $v['data'], $old);
             $this->checkSetup($name, $data + $old);
             DevelopmentRecords::check($name, $data + $old, fn (string $y) => $this->appraisalTaken($row->employee_id, $y, (int) $row->id), $this->planStatus(...));
-            \App\Services\Hris\Payroll\LastSptCheck::check($name, $row->employee_id === null ? null : (int) $row->employee_id, $data + $old);
+            \App\Services\Hris\Payroll\LastSptCheck::check($name, $row->employee_id === null ? null : (int) $row->employee_id, $data + $old, true);
             if (array_key_exists('kode', $data) && $data['kode'] !== ($old['kode'] ?? '')) {
                 throw new HrisStop(422, 'CODE', 'The code cannot be changed.');
             }

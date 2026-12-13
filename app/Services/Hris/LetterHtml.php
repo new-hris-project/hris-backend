@@ -69,6 +69,7 @@ class LetterHtml
      */
     public function render(string $docx, array $labels = []): string
     {
+        LetterMerge::guard($docx);
         $in = tempnam(sys_get_temp_dir(), 'lth');
         file_put_contents($in, $docx);
         $zip = new ZipArchive();
@@ -110,7 +111,7 @@ class LetterHtml
     {
         $d = new DOMDocument();
 
-        return @$d->loadXML($xml, LIBXML_NONET | LIBXML_PARSEHUGE) ? $d : null;
+        return ! LetterMerge::doctype($xml) && @$d->loadXML($xml, LIBXML_NONET) ? $d : null;
     }
 
     private function readTheme(string $xml): void

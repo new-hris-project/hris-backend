@@ -55,4 +55,27 @@ class DraftTest extends HrisTestCase
         $this->api('GET', 'drafts?route='.urlencode(self::SK))->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.employee_no', 'E2');
         $this->assertSame(2, DB::connection('hris')->table('audit_logs')->where('action', 'Save draft')->where('record', 'like', "Draft #$id%")->count());
     }
+
+    /** pen test 13-12-2026: a draft without an employee stays with its maker; saving or deleting needs Add or Edit */
+    public function test_a_draft_without_an_employee_is_only_for_its_maker_and_saving_needs_add_or_edit(): void
+    {
+        $this->people();
+        $view = $this->group('VIEW', 'Ordinary', [self::SK => []]);
+        $this->account('viewer', $view);
+        $this->signIn('kp02only')->assertOk();
+        $own = $this->api('POST', 'drafts', ['route' => self::SK, 'data' => ['tanggal_efektif' => '2026-11-01', 'upah_baru' => '7319555']])->assertOk()->json('data.id');
+        $this->api('GET', 'drafts?route='.urlencode(self::SK))->assertOk()->assertJsonPath('data.0.id', $own);
+
+        // another user with the menu does not see, change or delete it; the Administrator does
+        $this->signIn('viewer')->assertOk();
+        $this->api('GET', 'drafts?route='.urlencode(self::SK))->assertOk()->assertJsonCount(0, 'data');
+        $this->api('POST', 'drafts', ['route' => self::SK, 'data' => ['tanggal_efektif' => '2026-11-01']])->assertStatus(403);
+        $this->api('DELETE', "drafts/$own")->assertStatus(403);
+        $this->signIn('admin1')->assertOk();
+        $this->api('GET', 'drafts?route='.urlencode(self::SK))->assertOk()->assertJsonPath('data.0.id', $own);
+        $this->api('POST', 'drafts', ['route' => self::SK, 'data' => ['tanggal_efektif' => '2026-12-01']])->assertOk();
+        $this->signIn('kp02only')->assertOk();
+        $this->api('GET', 'drafts?route='.urlencode(self::SK))->assertOk()->assertJsonCount(1, 'data');
+        $this->api('DELETE', "drafts/$own")->assertOk();
+    }
 }

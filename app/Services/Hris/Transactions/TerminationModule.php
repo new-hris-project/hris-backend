@@ -13,8 +13,29 @@ use Illuminate\Support\Facades\DB;
  */
 class TerminationModule extends EmployeeModule
 {
+    /**
+     * Re-UAT 13-12-2026: a transaction of another module dated after the effective date blocks the termination (the tester: business
+     * trip, leave, overtime ...). The HRIS transaction types and their label; a record that ends after the effective date counts.
+     */
+    private const LATER_TYPES = ['/leave_schedule' => 'Leave / permit', '/leave_adjust' => 'Leave adjustment', '/employee_movement' => 'PCN',
+        '/trn_pelanggaran' => 'Violation'];
+
+    /** Re-UAT 13-12-2026: the Last Working Date is not a required input any more; empty = the effective date. */
+    public function onSave(array $in): array
+    {
+        if (trim((string) ($in['tanggal_kerja_terakhir'] ?? '')) === '' && trim((string) ($in['tanggal_efektif'] ?? '')) !== '') {
+            $in['tanggal_kerja_terakhir'] = $in['tanggal_efektif'];
+        }
+
+        return $in;
+    }
+
     public function prepare(array $data, ?object $employee = null): array
     {
+        // a record saved before 13-12-2026 without a Last Working Date: the effective date (Re-UAT 13-12-2026)
+        if (($data['tanggal_kerja_terakhir'] ?? '') === '') {
+            $data['tanggal_kerja_terakhir'] = $data['tanggal_efektif'];
+        }
         $data['alasan_eksternal'] = $data['alasan_eksternal'] === '' ? $data['kode_terminasi'] : $data['alasan_eksternal'];
         if ($data['hitung_pesangon'] !== 'Yes') {
             $data['bayar_pesangon'] = '';
@@ -35,11 +56,75 @@ class TerminationModule extends EmployeeModule
         if ($last !== null && $data['tanggal_efektif'] < $last) {
             return ['tanggal_efektif' => 'Payroll '.substr($last, 0, 7).' is closed. The effective date can be '.$last.' at the earliest.'];
         }
+        if ($why = $this->payrollProcessed((int) $employee->id, (string) $data['tanggal_efektif'])) {
+            return ['tanggal_efektif' => $why];
+        }
         if ($reason = $this->reasonNotForType($data, $employee)) {
             return ['kode_terminasi' => $reason];
         }
+        if ($why = $this->laterRecord($data, $employee)) {
+            return ['tanggal_efektif' => $why];
+        }
 
         return [];
+    }
+
+    /**
+     * Re-UAT 13-12-2026 (the tester: "payroll must be unprocessed before the termination is entered"): the salary of the effective
+     * month is processed for the employee and not posted yet, or a later month is processed or posted, refuses the save. A posted
+     * effective month is a late resignation (the user, 12-12-2026, see payrollLocked): the closed month rule above applies to it.
+     */
+    private function payrollProcessed(int $employee, string $date): ?string
+    {
+        $month = substr($date, 0, 7);
+        $months = $this->payroll->results($employee, $month);
+        if (($months[$month] ?? '') === 'Posted') {
+            unset($months[$month]);
+        }
+        if (! $months) {
+            return null;
+        }
+        $all = implode(', ', array_keys($months));
+        $posted = array_keys(array_filter($months, fn ($s) => $s === 'Posted'));
+
+        return "The salary payroll of $all is already processed for this employee".($posted ? ' ('.implode(', ', $posted).' posted)' : '')
+            .'. Payroll must be unprocessed before the termination is entered: '.($posted ? 'unpost and ' : '')."ungenerate the payroll of $all in Payroll Process first.";
+    }
+
+    /**
+     * Re-UAT 13-12-2026: a record of another module dated after the effective date (leave, permit, PCN, violation, overtime) or a
+     * medical claim with a document date after it (the document date must be on or before the effective date) blocks the
+     * termination. Canceled, rejected and deleted records do not count. Business trips stay in ESS (HRIS cannot read them).
+     */
+    private function laterRecord(array $data, object $employee): ?string
+    {
+        $db = DB::connection('hris');
+        $date = (string) $data['tanggal_efektif'];
+        $d = fn ($x) => date('d-m-Y', strtotime(substr((string) $x, 0, 10)));
+        $gone = ['Canceled', 'Rejected', 'Deleted'];
+        $t = $db->table('transactions')->where('employee_id', $employee->id)->whereIn('type', array_keys(self::LATER_TYPES))->whereNotIn('status', $gone)
+            ->where('is_historical', false)->whereRaw('COALESCE(effective_to, effective_date, transaction_date) > ?', [$date])
+            ->orderByRaw('COALESCE(effective_date, transaction_date)')->first(['type', 'number', 'status', 'effective_date', 'effective_to', 'transaction_date']);
+        if ($t) {
+            $on = $t->effective_to && $t->effective_to !== $t->effective_date && $t->effective_date
+                ? $d($t->effective_date).' to '.$d($t->effective_to) : $d($t->effective_date ?: ($t->effective_to ?: $t->transaction_date));
+
+            return self::LATER_TYPES[$t->type].' '.($t->number ?: 'without number').' of '.$on.' ('.($t->status === 'Open' ? 'In Progress' : $t->status)
+                .') is after the effective date '.$d($date).'. Cancel that record or choose a later effective date.';
+        }
+        $claim = $db->table('module_records')->where('collection', \App\Services\Hris\Bridge\EssMedicalPull::COLLECTION)->where('employee_id', $employee->id)
+            ->whereNotIn('status', $gone)->where('record_date', '>', $date)->orderBy('record_date')->first(['record_key', 'record_date']);
+        if ($claim) {
+            return 'Medical claim '.$claim->record_key.' has the document date '.$d($claim->record_date).', after the effective date '.$d($date)
+                .'. The document date of a medical claim must be on or before the effective date: cancel the claim or choose a later effective date.';
+        }
+        $ot = $db->table('attendance_days')->where('employee_id', $employee->id)->where('work_date', '>', $date)->where('overtime_minutes', '>', 0)
+            ->orderBy('work_date')->value('work_date');
+        if ($ot) {
+            return 'Overtime of '.$d($ot).' is after the effective date '.$d($date).'. Remove that overtime or choose a later effective date.';
+        }
+
+        return null;
     }
 
     /** UAT 11-12-2026: a termination is posted in its payroll month (February 2028 waits until payroll February 2028 is open). */

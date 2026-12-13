@@ -24,8 +24,9 @@ class TwoFactorTest extends HrisTestCase
         $secret = $this->api('POST', 'auth/2fa/setup')->assertOk()->json('data.secret');
         $this->assertMatchesRegularExpression('/^[A-Z2-7]{32}$/', $secret);
         $this->assertStringNotContainsString($secret, json_encode(DB::connection('hris')->table('users')->get()));
-        $this->api('POST', 'auth/2fa/enable', ['code' => '000000'])->assertStatus(422);
-        $this->api('POST', 'auth/2fa/enable', ['code' => $tf->code($secret, TwoFactor::step())])->assertOk()->assertJsonPath('data.two_factor', true);
+        $this->api('POST', 'auth/2fa/enable', ['code' => $tf->code($secret, TwoFactor::step()), 'password' => 'Wrong-pass-1'])->assertStatus(422)->assertJsonPath('code', 'WRONG');
+        $this->api('POST', 'auth/2fa/enable', ['code' => '000000', 'password' => self::PASSWORD])->assertStatus(422);
+        $this->api('POST', 'auth/2fa/enable', ['code' => $tf->code($secret, TwoFactor::step()), 'password' => self::PASSWORD])->assertOk()->assertJsonPath('data.two_factor', true);
 
         $login = fn (array $more) => $this->api('POST', 'auth/login', ['user_id' => 'u1', 'password' => self::PASSWORD] + $more);
         $login([])->assertStatus(401)->assertJsonPath('code', 'CODE_NEEDED');

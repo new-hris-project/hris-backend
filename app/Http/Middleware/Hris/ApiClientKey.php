@@ -19,8 +19,15 @@ class ApiClientKey
     public function handle(Request $request, Closure $next, string $scope)
     {
         $start = microtime(true);
+        // wrong keys from one computer: at most 30 a minute (pen test 13-12-2026)
+        $fails = 'hris-api-v1-fail|'.$request->ip();
+        if (RateLimiter::tooManyAttempts($fails, 30)) {
+            return ApiClients::error(429, 'rate_limited', 'Too many requests');
+        }
         $client = ApiClients::find((string) $request->header('X-Service-Key'));
         if ($client === null) {
+            RateLimiter::hit($fails, 60);
+
             return ApiClients::error(401, 'service_key_invalid', 'Service key invalid');
         }
         $key = 'hris-api-v1|'.$client['name'];

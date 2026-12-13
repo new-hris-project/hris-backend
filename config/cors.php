@@ -19,7 +19,8 @@ return [
 
     'allowed_methods' => ['*'],
 
-    'allowed_origins' => ['*'],
+    // only the HRIS screens, never every website (pen test 13-12-2026)
+    'allowed_origins' => array_values(array_filter([env('HRIS_ORIGIN', env('APP_URL'))])),
 
     'allowed_origins_patterns' => [],
 

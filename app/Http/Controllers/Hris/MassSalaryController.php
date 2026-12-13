@@ -31,7 +31,7 @@ class MassSalaryController extends HrisController
     private const SK = SalaryService::TYPE;
 
     private const ACTIONS = ['approve' => ['Approve', 'Open', 'Approved'], 'unapprove' => ['Approve', 'Approved', 'Open'], 'post' => ['Post', 'Approved', 'Posted'],
-        'unpost' => ['Post', 'Posted', 'Approved'], 'cancel' => ['Cancel', 'Open', 'Canceled']];
+        'unpost' => ['Unpost', 'Posted', 'Approved'], 'cancel' => ['Edit', 'Open', 'Canceled']];
 
     public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private EmployeeScope $scope, private SchemaService $schema,
         private PolicyService $policies, private SalaryVault $vault, private SalaryService $salary, private PayrollMonthLock $lock)

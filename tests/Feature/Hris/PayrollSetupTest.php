@@ -157,6 +157,22 @@ class PayrollSetupTest extends HrisTestCase
         $this->assertNull(app(AuditService::class)->verify()['problem']);
     }
 
+    /** pen test 13-12-2026: a rate changes the payroll of its whole scope, so the user must have all of it */
+    public function test_a_rate_follows_the_companies_of_the_data_access(): void
+    {
+        $this->master('/perusahaan', 'O02', []);
+        $body = fn (string $scope, string $code = '') => ['year' => 2026, 'scope' => $scope, 'code' => $code, 'tp' => array_fill(0, 12, 5), 'ik' => array_fill(0, 12, 0)];
+        $other = $this->api('POST', 'payroll/rates', $body('Company', 'O02'))->assertOk()->json('data');
+        $this->scopedUser('/tp_rate_annual', ['Edit', 'Approve', 'Post', 'Delete'], 'O01');
+        $this->api('POST', 'payroll/rates', $body('All employees'))->assertStatus(403);
+        $this->api('POST', 'payroll/rates', $body('Company', 'O02'))->assertStatus(403);
+        $this->api('POST', "payroll/rates/{$other['id']}/approve", ['version' => 1])->assertStatus(403);
+        $this->api('POST', "payroll/rates/{$other['id']}/delete", ['version' => 1])->assertStatus(403);
+        $mine = $this->api('POST', 'payroll/rates', $body('Company', 'O01'))->assertOk()->json('data');
+        $this->api('POST', "payroll/rates/{$mine['id']}/approve", ['version' => 1])->assertOk();
+        $this->api('POST', "payroll/rates/{$mine['id']}/post", ['version' => 2])->assertOk();
+    }
+
     public function test_a_loan_is_eliminated_with_one_deduction_and_can_be_put_back(): void
     {
         $t = $this->api('POST', 'transactions', ['type' => '/employee_loan', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),

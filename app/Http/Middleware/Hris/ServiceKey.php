@@ -17,8 +17,15 @@ class ServiceKey
         if (! config('hris_bridge.enabled')) {
             return response()->json(['success' => false, 'message' => 'Not found', 'data' => []], 404);
         }
+        // wrong keys from one computer: at most 30 a minute (pen test 13-12-2026)
+        $fails = 'hris-service-key-fail|'.$request->ip();
+        if (\Illuminate\Support\Facades\RateLimiter::tooManyAttempts($fails, 30)) {
+            return response()->json(['success' => false, 'message' => 'Too many requests', 'data' => []], 429);
+        }
         $key = (string) config('hris_bridge.service_key');
         if ($key === '' || ! hash_equals($key, (string) $request->header('X-Service-Key'))) {
+            \Illuminate\Support\Facades\RateLimiter::hit($fails, 60);
+
             return response()->json(['success' => false, 'message' => 'Service key invalid', 'data' => []], 401);
         }
 

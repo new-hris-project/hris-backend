@@ -237,6 +237,7 @@ class LetterMerge
      */
     public function each(string $content, callable $work): string
     {
+        self::guard($content);
         $in = tempnam(sys_get_temp_dir(), 'ltr');
         file_put_contents($in, $content);
         $zip = new ZipArchive();
@@ -254,7 +255,7 @@ class LetterMerge
                 }
                 $doc = new DOMDocument();
                 $xml = $zip->getFromIndex($i);
-                if ($xml === false || ! @$doc->loadXML($xml, LIBXML_NONET | LIBXML_PARSEHUGE)) {
+                if ($xml === false || self::doctype($xml) || ! @$doc->loadXML($xml, LIBXML_NONET)) {
                     throw new HrisStop(422, 'FILE', 'This Word file is damaged.');
                 }
                 if ($work($doc)) {
@@ -267,6 +268,45 @@ class LetterMerge
         } finally {
             @unlink($in);
         }
+    }
+
+    /**
+     * A Word file is a zip: before anything is unpacked, the file, the number of its parts and their unpacked size must be
+     * small, so a "zip bomb" cannot use up the memory or the processor of the server (pen test 13-12-2026).
+     */
+    public static function guard(string $content): void
+    {
+        if ($content === '' || strlen($content) > 4 * self::MAX_BYTES) {
+            throw new HrisStop(422, 'FILE', 'This Word file is too large.');
+        }
+        $in = tempnam(sys_get_temp_dir(), 'ltg');
+        file_put_contents($in, $content);
+        $zip = new ZipArchive();
+        try {
+            if ($zip->open($in) !== true) {
+                throw new HrisStop(422, 'FILE', 'This is not a Word file (.docx). Save the format in Word as .docx and upload it again.');
+            }
+            $total = 0;
+            if ($zip->numFiles > 1000) {
+                throw new HrisStop(422, 'FILE', 'This Word file has too many parts.');
+            }
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $size = (int) ($zip->statIndex($i)['size'] ?? 0);
+                $total += $size;
+                if ($size > 4 * self::MAX_BYTES || $total > 12 * self::MAX_BYTES) {
+                    throw new HrisStop(422, 'FILE', 'This Word file is too large.');
+                }
+            }
+            $zip->close();
+        } finally {
+            @unlink($in);
+        }
+    }
+
+    /** a part of a Word file never has a DOCTYPE; one with it is refused (no entities) */
+    public static function doctype(string $xml): bool
+    {
+        return stripos($xml, '<!DOCTYPE') !== false || stripos($xml, '<!ENTITY') !== false;
     }
 
     /** @return DOMElement[][] the text pieces of each paragraph, a paragraph in a text box apart from the one around it */

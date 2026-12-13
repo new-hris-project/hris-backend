@@ -66,6 +66,20 @@ class ReportTest extends HrisTestCase
         $this->assertSame(['0013'], array_column($get('/rpt_upah')->assertOk()->json('data.payruns.0.rows'), 'nik'));
         $get()->assertStatus(403);
         $this->api('GET', 'reports/payroll?menu=/rpt_upah&from=2026-11&to=2026-11&compare=1')->assertStatus(403);
+
+        // a report of other data does not open the salaries without a payroll report, nor with Payroll = No (pen test 13-12-2026)
+        $this->account('pdc1', $this->group('PDC', 'Ordinary', ['/pdc_report_builder' => [], '/report_builder' => [], '/rpt_facecard' => []]));
+        $this->signIn('pdc1')->assertOk();
+        foreach (['/pdc_report_builder', '/report_builder', '/rpt_facecard'] as $m) {
+            $get($m)->assertStatus(403);
+        }
+        $both = $this->group('PDC2', 'Ordinary', ['/pdc_report_builder' => [], '/rpt_upah' => []]);
+        $this->account('pdc2', $both);
+        $this->signIn('pdc2')->assertOk();
+        $this->assertSame(['0012', '0013'], array_column($get('/pdc_report_builder')->assertOk()->json('data.payruns.0.rows'), 'nik'));
+        $this->account('pdc3', $both, ['payroll' => false]);
+        $this->signIn('pdc3')->assertOk();
+        $get('/pdc_report_builder')->assertStatus(403);
         $this->assertStringNotContainsString('7319555', json_encode($db->table('audit_logs')->get()));
         $this->assertNull(app(AuditService::class)->verify()['problem']);
     }

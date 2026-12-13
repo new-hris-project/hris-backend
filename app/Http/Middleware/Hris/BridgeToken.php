@@ -27,6 +27,10 @@ class BridgeToken
         if (! config('hris_bridge.enabled')) {
             return $this->refuse(404, 'Not found');
         }
+        // wrong keys or tokens from one computer: at most 30 a minute (pen test 13-12-2026)
+        if (\Illuminate\Support\Facades\RateLimiter::tooManyAttempts(self::FAILS.$request->ip(), 30)) {
+            return $this->refuse(429, 'Too many requests');
+        }
         // The recruitment portal when HRIS itself called it for a signed-in user (HRIS sends the portal its internal key and the NIK):
         // the portal answers back with the same key and NIK, and that HRIS user's own rights apply (the user, 09-12-2026)
         if ($mode !== 'ess' && $request->hasHeader('X-Internal-Key') && $request->bearerToken() === null) {
@@ -84,8 +88,14 @@ class BridgeToken
         return $next($request);
     }
 
+    private const FAILS = 'hris-bridge-fail|';
+
     private function refuse(int $status, string $message, bool $expired = false)
     {
+        if ($status === 401) {
+            \Illuminate\Support\Facades\RateLimiter::hit(self::FAILS.request()->ip(), 60);
+        }
+
         return response()->json(['success' => false, 'expired_token' => $expired, 'data' => [], 'message' => $message], $status);
     }
 }
