@@ -94,7 +94,7 @@ class TerminationModule extends EmployeeModule
     /**
      * Re-UAT 13-12-2026: a record of another module dated after the effective date (leave, permit, PCN, violation, overtime) or a
      * medical claim with a document date after it (the document date must be on or before the effective date) blocks the
-     * termination. Canceled, rejected and deleted records do not count. Business trips stay in ESS (HRIS cannot read them).
+     * termination. Canceled, rejected and deleted records do not count. Business trips are asked from ESS (EssTrips, 13-12-2026).
      */
     private function laterRecord(array $data, object $employee): ?string
     {
@@ -122,6 +122,21 @@ class TerminationModule extends EmployeeModule
             ->orderBy('work_date')->value('work_date');
         if ($ot) {
             return 'Overtime of '.$d($ot).' is after the effective date '.$d($date).'. Remove that overtime or choose a later effective date.';
+        }
+        // full-api (Evan team, 13-12-2026): a business trip the employee travels on whose last day is after the effective date. The
+        // trips are in ESS: asked from api-ess (EssTrips, hris/trip_rows); a server without ESS does not check them.
+        $trips = app(\App\Services\Hris\EssTrips::class);
+        if ($trips->ready()) {
+            $rows = $trips->after([(string) $employee->employee_no], $date);
+            if ($rows === null) {
+                return 'The business trips of this employee could not be checked in ESS. Try again later.';
+            }
+            if ($trip = $rows[0] ?? null) {
+                $on = $trip['last_day'] !== $trip['start_date'] ? $d($trip['start_date']).' to '.$d($trip['last_day']) : $d($trip['start_date']);
+
+                return 'Business trip '.$trip['id'].' of '.$on.' ('.$trip['status'].') is after the effective date '.$d($date)
+                    .'. Cancel that trip or close it with the actual return date in Business Trip, or choose a later effective date.';
+            }
         }
 
         return null;

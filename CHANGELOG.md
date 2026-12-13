@@ -58,11 +58,28 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **thr:** THR NATAL excludes trainees (TRN); --thr-natal brings an existing setup in line
 - **reports:** Salary Analysis also gives generated results that are not posted yet (is_posted No), to check a month before Post
 - **leave:** unpaid leave approvers from user group right and data scope
+- **payroll:** pay after the resign month by menu - Monthly Salary Terminated Employee (re-final, A1 corrected) and Mantan Pegawai (Pasal 17 x bruto, BP 21 PDF); THR Name tax of terminated employees, default Mantan Pegawai; Other Income refuses a leaver who was not processed for the month
+- **payroll:** Monthly Salary Terminated Employee Ungenerate keeps the employee processed, so his rights can be posted in Other Income (a processed result stays locked; the user, 12-12-2026)
+- **pph:** e-Bupot BP 21 Mantan Pegawai report (posted entries and THR paid as Mantan Pegawai); THR report rows say mantan or re-final
+- **pph:** a PPh 21 Template that ends after the resign month extends the tax period: the resign month stays TER, the THR in the end month gives the final tax of the year (as the old HRIS PPh 21 end date)
+- **termination:** a resignation told after the payroll of its month was posted can be posted (that salary stays, the final tax goes through PPh21 Final); Employee Type "Basic Salary May Be 0" lets a New Employee such as Magang have a basic salary of 0
+- **new-employee:** a late hire who started in the last closed payroll month is taken; the first open payroll pays those days too (as the old HRIS)
+- **new-employee:** the list takes date_from/date_to on the join date (period filter)
+- **thr:** THR setup Excluded Business Groups - employees of a company in an excluded business group get no THR from that setup (Sugarcane at Christmas)
+- **thr:** THR setup Applies To (All employees, Company, Work Location, Business Group) with codes of the chosen master, in place of Excluded Business Groups
+- **thr:** Member Type Criteria by Business Group (the group of the employee's company)
+- **pay-item:** Monthly Upload Replaces - an Individual item set by Individual Salary Changes whose monthly upload replaces the current amount of that month (Premi Muatan)
+- **salaries:** GET salaries takes employee_no to read one employee
+- **thr:** Tax of Terminated Employees gets TER as the default: a leaver whose tax period ended before the THR month is taxed as an employee and his final stays (as Proint; the user, 13-12-2026)
+- **violation:** TP Deduction Start month on a violation whose level lowers the performance allowance; Payroll Policy decides the months allowed: the running payroll month or the next (default) or from the running month without a limit; payroll uses the chosen month (the user, 13-12-2026)
+- **termination:** a business trip in ESS after the effective date blocks the termination
 
 ### Changed
 
 - **reports:** Q::text without the deprecated stripTrailingZeros (a deprecation on every call); Salary Slip of a month 16.6 s -> 3.5 s, same text
 - **hris:** read ESS pulls through the ESS API
+- **payroll:** Generate reads only who can be in the payroll (not left, left in the last 12 months, Terminated Employee of the month, or already in the run) instead of every employee of the years; checked: THR Natal 854, Salary Nov 3,201 and Dec 3,167 all inside
+- **thr:** the processed salary of the THR month is read in one query for the loaded employees
 
 ### Fixed
 
@@ -94,6 +111,24 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **tax:** the yearly PPh 21 follows the user's PPh sheets: THR/bonus of netto months stay out of the tax allowance, a death makes all neto a year, job cost not rounded
 - **migration:** THR/bonus of the old HRIS is counted once: it is already in the migrated salary slips, so its own runs are not imported and do not count in the final PPh 21 (item 07 was doubled)
 - **thr:** findings of THR Setup - THR Item Master takes only items calculated by THR; THR Name keeps THR Date and Proportional Days; the THR run list shows the Generate choices and hides emptied migrated runs; THR Analysis rows carry KPP, religion and PTKP
+- **new-employee:** a salary amount sent as the number 0 no longer stops the save (TypeError)
+- **new-employee:** no salary item amounts (a Magang with basic 0 from the upload) no longer stops the save
+- **new-employee:** saves sent together by the upload no longer deadlock on the New Employee lock row
+- **pcn:** a PCN that only changes the employment type (Lulus Probation) posts into a month whose salary is posted; the posted month stays, a processed month still blocks
+- **thr:** the THR is taxed with the salary of its own month when that salary is processed first (Proint), else with the month before
+- **thr:** the THR is always taxed with the salary of its own month, counted now when it is not processed yet (the user, 13-12-2026)
+- **thr:** the THR tax uses the posted salary of the month before when there is one, else the salary of the THR month (the user, 13-12-2026)
+- **thr:** the THR tax uses the salary of the THR month when it is processed before the THR, else the posted month before, else the month counted now (the user, 13-12-2026)
+- **thr:** Post keeps the salary the THR was taxed with at Generate, so a salary processed again after the THR does not change the THR tax (as Proint; the user, 13-12-2026)
+- **thr:** the THR tax on the THR month takes the month without its upload items (Editable / upload replaces), as Proint taxed the THR before the uploads (THR Natal 2026 simulation: 826 of 836 as Proint; the user, 13-12-2026)
+- **thr:** the THR tax base is the posted month before less its upload items that are not wages (Non Upah, e.g. Insentif Kinerja), without processing the THR month first (THR Natal 2026: 826 of 836 as Proint; the user, 13-12-2026)
+- **payroll:** rule check loads only the employees of the month
+- **reports:** a payroll report writes its audit row last, so it does not lock the audit chain while it reads
+- **new-employee:** an item paid from the salary decision that Salary by Criteria maps to the job (e.g. Biaya Lokasi) goes into the first salary decision at Post; 16 hires of 12-12-2026 had none, so the payroll never paid it
+- **thr:** without a posted month before, the THR tax base is the current salary of the THR month (basic and taxed fixed items, whole month, no benefits or non-wage uploads), as the Current columns of Salary Analysis (THR Natal 2026: 828 of 836 as Proint; the user, 13-12-2026)
+- **thr:** a resign date in the THR month with the final already done the month before (a Transfer of the 1st) taxes that final again with the THR, as Proint (THR Natal 2026: 836 of 836 as Proint; the user, 13-12-2026)
+- **uat:** UAT 20261209 (3) - termination BRD guards (processed payroll, later records of other modules, medical document date, Last Working Date, PDC tab for Open), PCN department by work location, PPh-21 Employee Define handlers, KPP Changes, BPJS membership forms and Excel, PPh Annual per A1, PPh Final in parts, Income Master (KPP, active only, New/Edit/Delete), Last SPT for active only and money separators, KPP change makes the month before final, Prepare Transfer hint, KPP Master once, loan subsidy applied once (employee loan = amount x share), loan filters and elimination, salary item columns, slip deductions by code, job history end dates and company; also the pen-test hardening of 13-12-2026
+- **thr:** Other Income takes an item calculated by THR (T01, T04) for the THR month, also 0, as the override of the THR formula (0 = no THR) without changing the THR setup; the monthly payroll never pays it (the user, 13-12-2026)
 
 ### Other
 
