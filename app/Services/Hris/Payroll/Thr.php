@@ -340,19 +340,15 @@ final class Thr
 
     /** The tax of the THR first (TER of the month before with and without it); the monthly payroll of the month finalizes it. */
     /**
-     * The month whose income the THR is taxed with: the THR month itself when its salary is already processed or posted (Proint: the
-     * salary first, then the THR; the user, 13-12-2026), else the month before (THR March 2026 before the March salary matched February,
-     * 391 of 391). A THR of January uses January (the year before is closed). @return array{0:string, 1:BigRational}
+     * The THR is taxed with the income of its own month (the user, 13-12-2026: "sy tdk ingin menggunakan gaji bulan lalu ... gaji bulan
+     * ini + THR saja walaupun blm terproses"): the bruto of that salary when it is processed or posted, else the salary of the month as
+     * the payroll would count it now (the package and the monthly inputs entered so far). @return array{0:string, 1:BigRational}
      */
     private function taxBase(int $employeeId, string $period): array
     {
         $own = $this->data->salaryBruto($employeeId, $period);
-        if ($own !== null) {
-            return [$period, Q::n($own)];
-        }
-        $base = str_ends_with($period, '-01') ? $period : (new \DateTimeImmutable($period.'-01'))->modify('-1 month')->format('Y-m');
 
-        return [$base, $this->engine->monthBruto($employeeId, $base)];
+        return [$period, $own !== null ? Q::n($own) : $this->engine->monthBruto($employeeId, $period)];
     }
 
     private function taxed(array $e, int $employeeId, string $period, BigRational $total, array $parts, array $info, ?BigRational $paid = null): array
