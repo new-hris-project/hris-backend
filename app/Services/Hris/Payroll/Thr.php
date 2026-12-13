@@ -366,14 +366,14 @@ final class Thr
         }
         // the wages without the monthly uploads (the user, 13-12-2026: "Ya, tanpa upload"; the current salary, as the Current columns of
         // Salary Analysis): 1. the posted salary of the month before less its taxed upload items (Editable, e.g. Insentif Kinerja); THR
-        // Natal 2026: 826 of 836 as Proint, without processing December first; 2. else the THR month counted now without its uploads (a new
-        // hire). The month before a January THR is in a closed year: January is used.
+        // Natal 2026: 826 of 836 as Proint, without processing December first; 2. else the current salary of the THR month, a whole month of
+        // the basic salary and the taxed fixed items (a new hire; the 5 joiners of November as Proint: "Ya, Current Desember"). The month before a January THR is in a closed year: January is used.
         $before = (new \DateTimeImmutable($period.'-01'))->modify('-1 month')->format('Y-m');
         if (substr($before, 0, 4) === substr($period, 0, 4) && ($posted = $this->data->posted($employeeId, $before)) !== null && isset($posted['bruto'])) {
             return [$before, Q::max(0, Q::sub(Q::n($posted['bruto']), $this->engine->nonWagesTaxed($employeeId, $before, $posted)))];
         }
 
-        return [$period, $this->engine->monthBruto($employeeId, $period, true)];
+        return [$period, $this->engine->currentBruto($employeeId, $period)];
     }
 
     private function taxed(array $e, int $employeeId, string $period, BigRational $total, array $parts, array $info, ?BigRational $paid = null): array

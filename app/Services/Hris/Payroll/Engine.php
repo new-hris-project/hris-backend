@@ -163,6 +163,27 @@ class Engine
             && (strcasecmp((string) $this->data->item($code, 'metode'), 'Editable') === 0 || $this->data->uploadReplaces($code));
     }
 
+    /**
+     * The taxed current salary of a month: the basic salary and the taxed fixed items of the salary package for a whole month (the Current
+     * columns of Salary Analysis), without monthly inputs, proration, benefits or upload items that are not wages. The THR tax base of a new hire without a salary in the
+     * month before, as Proint (THR Natal 2026: the 5 joiners of November; the user, 13-12-2026: "Ya, Current Desember").
+     */
+    public function currentBruto(int $id, string $p): BigRational
+    {
+        $pk = $this->package($id, $p);
+        $taxed = $this->data->taxItems($id, $p);
+        $sum = Q::n($pk['basic']);
+        foreach ($pk['items'] as [$code, $amount]) {
+            $isTaxed = $taxed !== null ? isset($taxed[strtoupper((string) $code)]) : $this->data->item((string) $code, 'pph21') !== 'Not taxable';
+            // an upload item that is not wages (e.g. Insentif Kinerja kept in a salary decision) is not in the base, as the month before
+            if ($isTaxed && ! $this->nonWageUpload((string) $code) && Q::pos(Q::n($amount))) {
+                $sum = Q::add($sum, Q::n($amount));
+            }
+        }
+
+        return $sum;
+    }
+
     /** true: the month without its upload items that are not wages, for the THR tax of the THR month (the user, 13-12-2026) */
     private bool $noUploads = false;
 

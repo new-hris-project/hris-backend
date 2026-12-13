@@ -502,7 +502,10 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $novRun = $this->generate()->assertOk()->json('data.id');
         $salary = $res($novRun);
         $again = $res($this->generate('2026-11', ['type' => 'THR', 'code' => 'NTL', 'cutoff' => '2026-11-23'])->assertOk()->json('data.id'));
-        $this->assertSame(['2026-11', (string) Q::n($salary['bruto'])], [$again['basePeriod'], (string) Q::n($again['month'])]);
+        // no posted month before: the current salary of the THR month (basic and taxed fixed items, a whole month, no benefits), not the
+        // processed bruto (the user, 13-12-2026: "Ya, Current Desember")
+        $this->assertSame(['2026-11', '10000000'], [$again['basePeriod'], (string) Q::n($again['month'])]);
+        $this->assertTrue(Q::n($salary['bruto'])->isGreaterThan(10000000));
         $this->act($novRun, 'post')->assertOk();
         $this->generate('2026-12')->assertOk();
         $decThr = $this->generate('2026-12', ['type' => 'THR', 'code' => 'NTL', 'cutoff' => '2026-12-20'])->assertOk()->json('data.id');
@@ -724,11 +727,12 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertSame('10000000', (string) Q::n($t['total']));
         $tax = app(PayrollData::class)->load([$a], '2026')->tax;
         $ter = fn ($v) => Q::round(Q::pct($v, $tax->rate('A', $v)));
-        // no posted November: the monthly income of the THR month itself, counted now (not the yearly tax of December) is the base (the user, 13-12-2026)
+        // no posted November: the current salary of the THR month (basic and taxed fixed items, a whole month, without the benefits of the
+        // counted month) is the base (the user, 13-12-2026: "Ya, Current Desember"; the November joiners of THR Natal as Proint)
         $this->assertSame('2026-12', $t['basePeriod']);
-        $this->assertSame((string) Q::n($before['bruto']), (string) Q::n($t['month']));
-        $this->assertSame((string) Q::sub($ter(Q::add($before['bruto'], 10000000)), $ter($before['bruto'])), (string) Q::n($t['pph']));
-        $this->assertNotSame((string) Q::round(Q::pct(10000000, $tax->rate('A', 20000000))), (string) Q::n($t['pph']));
+        $this->assertSame('10000000', (string) Q::n($t['month']));
+        $this->assertTrue(Q::n($before['bruto'])->isGreaterThan(10000000));
+        $this->assertSame((string) Q::sub($ter(Q::n(20000000)), $ter(Q::n(10000000))), (string) Q::n($t['pph']));
 
         // December with the THR: the THR tax is paid already, so it is taken off the last tax
         $run = $this->generate('2026-12')->assertOk()->json('data.id');
