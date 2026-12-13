@@ -617,6 +617,9 @@ class TransactionController extends HrisController
         }
         /** @var Module|null $module */
         $module = isset($t['module']) ? app($t['module']) : null;
+        if ($module) {
+            $module->old = $old;
+        }
         $this->limits($t, $data);
         if ($module && $saving && $module->checksOnApproval()) {
             // kept as typed; compared with the employee when it is approved

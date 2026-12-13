@@ -35,14 +35,45 @@ class ViolationModule extends Module
         if ($why = $this->belowActive($data, $employee, $id)) {
             $out['kode_peringatan'] = $why;
         }
+        // a level that lowers the performance allowance needs the first month of the deduction: the running payroll month or
+        // the month after, never another (the user, 13-12-2026: "walaupun input, tidak bebas"). A saved record keeps its month.
+        $level = $this->master('/tingkat_peringatan', (string) $data['kode_peringatan']) ?? [];
+        $month = (string) ($data['periode_potongan'] ?? '');
+        $saved = $id ? (string) ($this->old['periode_potongan'] ?? '') : '';
+        if ((float) ($level['potongan_tp'] ?? 0) > 0 && ($month === '' || $month !== $saved)) {
+            [$from, $to] = $this->tpMonths();
+            if ($month === '') {
+                $out['periode_potongan'] = 'This level lowers the performance allowance: choose the first month of the deduction ('.$from.($to === null ? ' or later' : ' or '.$to).').';
+            } elseif ($to === null && (! preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month) || $month < $from)) {
+                $out['periode_potongan'] = 'Choose '.$from.' (the running payroll month) or a later month (YYYY-MM).';
+            } elseif ($to !== null && ($month < $from || $month > $to)) {
+                $out['periode_potongan'] = 'Choose '.$from.' (the running payroll month) or '.$to.'.';
+            }
+        }
 
         return $out;
     }
 
+    /**
+     * [running payroll month, the last month allowed]: the running month is the month after the last posted or paid monthly payroll,
+     * else this month. Payroll Policy "TP Deduction Start" (the user, 13-12-2026): the running month or the next (default), or
+     * from the running month without a last month (null).
+     */
+    public function tpMonths(): array
+    {
+        $last = DB::connection('hris')->table('payroll_runs')->where('type', 'Salary')->whereIn('status', ['Posted', 'Paid'])->max('period');
+        $run = $last ? (new DateTimeImmutable($last.'-01'))->modify('+1 month')->format('Y-m') : now()->format('Y-m');
+
+        $free = str_starts_with((string) $this->policies->value('pay', 'sp_tp_start'), 'From the running');
+
+        return [$run, $free ? null : (new DateTimeImmutable($run.'-01'))->modify('+1 month')->format('Y-m')];
+    }
+
+
     /** The violations of the employee for the form (not canceled), with the rank of their level: the form shows the active ones. */
     public function hint(object $employee): array
     {
-        return ['active' => $this->warnings($employee, null, false)->values()->all()];
+        return ['active' => $this->warnings($employee, null, false)->values()->all(), 'tp_months' => $this->tpMonths()];
     }
 
     /**
@@ -113,7 +144,7 @@ class ViolationModule extends Module
         if ((float) ($level['potongan_tp'] ?? 0) <= 0 || ($data['tanggal_mulai'] ?? '') === '') {
             return null;
         }
-        $start = $this->firstMonth($data['tanggal_mulai']);
+        $start = preg_match('/^\d{4}-\d\d$/', (string) ($data['periode_potongan'] ?? '')) ? $data['periode_potongan'] : $this->firstMonth($data['tanggal_mulai']);
         $months = (int) ($level['potongan_bulan'] ?? 0);
         $to = match (true) {
             $months > 0 => (new DateTimeImmutable($start.'-01'))->modify('+'.($months - 1).' months')->format('Y-m'),

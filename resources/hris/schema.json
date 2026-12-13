@@ -5984,6 +5984,10 @@
      "type": "date",
      "required": false
     },
+    "periode_potongan": {
+     "type": "text",
+     "required": false
+    },
     "catatan": {
      "type": "area",
      "required": false

@@ -13,6 +13,9 @@ use Illuminate\Support\Facades\DB;
  */
 abstract class Module
 {
+    /** @var array<string, mixed> the saved data of the record being changed (empty for a new one) */
+    public array $old = [];
+
     public function __construct(protected PolicyService $policies, protected PayrollLock $payroll)
     {
     }

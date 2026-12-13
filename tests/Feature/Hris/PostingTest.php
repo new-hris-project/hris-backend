@@ -17,7 +17,7 @@ class PostingTest extends HrisTestCase
 {
     private const LOAN = ['loan_type' => 'L01', 'effective_date' => '2026-11-15', 'total' => '12000000', 'tenor' => '12', 'amount_per_month' => '1000000'];
 
-    private const VIOLATION = ['kode_peringatan' => 'P1', 'kode_pelanggaran' => 'V1', 'tanggal_peringatan' => '2026-10-01', 'tanggal_mulai' => '2026-10-01'];
+    private const VIOLATION = ['kode_peringatan' => 'P1', 'kode_pelanggaran' => 'V1', 'tanggal_peringatan' => '2026-10-01', 'tanggal_mulai' => '2026-10-01', 'periode_potongan' => '2026-10'];
 
     protected function setUp(): void
     {
@@ -90,6 +90,7 @@ class PostingTest extends HrisTestCase
 
     public function test_the_simple_types_are_posted_unposted_and_posted_again(): void
     {
+        $this->travelTo('2026-10-05'); // the running payroll month is October: the deduction may start in 2026-10 or 2026-11
         $oid = ['periode' => '2026-11', 'kode_komponen_gaji' => 'I12', 'upah' => '5'];
         $sbs = ['kode_komponen_gaji' => 'I17', 'tanggal_awal' => '2026-11-01', 'tanggal_akhir' => '2027-10-31', 'interval_per_periode' => '1', 'upah_per_periode' => '5'];
         foreach (['/award_entry' => ['tanggal_award' => '2026-11-01', 'kode_award' => 'A1'], '/trn_pelanggaran' => self::VIOLATION, '/ScreenSalaryAdjustment' => $oid, '/salary_by_schedule' => $sbs] as $type => $data) {
@@ -114,6 +115,7 @@ class PostingTest extends HrisTestCase
 
     public function test_the_end_date_of_a_violation_follows_the_level(): void
     {
+        $this->travelTo('2026-10-05'); // the running payroll month is October: the deduction may start in 2026-10 or 2026-11
         $end = fn (array $x) => $this->add('/trn_pelanggaran', $x + self::VIOLATION)->assertStatus(201)->json('data');
         $r = $end(['tanggal_akhir' => '2099-01-01']);
         $this->assertSame(['2027-03-31', '2027-03-31'], [$r['data']['tanggal_akhir'], $r['effective_to']]);
@@ -233,6 +235,7 @@ class PostingTest extends HrisTestCase
 
     public function test_a_posted_payroll_blocks_the_months_it_used(): void
     {
+        $this->travelTo('2026-10-05'); // the running payroll month is October: the deduction may start in 2026-10 or 2026-11
         $oid = $this->posted('/ScreenSalaryAdjustment', ['periode' => '2026-11', 'kode_komponen_gaji' => 'I12', 'upah' => '5']);
         $sbs = $this->posted('/salary_by_schedule', ['kode_komponen_gaji' => 'I17', 'tanggal_awal' => '2026-11-01', 'tanggal_akhir' => '2026-12-31', 'interval_per_periode' => '1', 'upah_per_periode' => '5']);
         $loan = $this->posted('/employee_loan', self::LOAN);
@@ -264,8 +267,35 @@ class PostingTest extends HrisTestCase
         $this->add('/ScreenSalaryAdjustment', ['periode' => '2026-12', 'kode_komponen_gaji' => 'I12', 'upah' => '5'])->assertStatus(201);
     }
 
+    public function test_the_tp_deduction_starts_in_the_running_payroll_month_or_the_next(): void
+    {
+        // the user, 13-12-2026: the first month of the TP deduction is typed on the violation, but only the running payroll month
+        // (the month after the last posted monthly payroll) or the month after
+        $this->travelTo('2026-10-05');
+        $v = fn (array $x) => $this->add('/trn_pelanggaran', $x + self::VIOLATION);
+        $v(['periode_potongan' => ''])->assertStatus(422)->assertJsonPath('errors.periode_potongan.0', 'This level lowers the performance allowance: choose the first month of the deduction (2026-10 or 2026-11).');
+        foreach (['2026-09', '2026-12', 'x'] as $m) {
+            $v(['periode_potongan' => $m])->assertStatus(422)->assertJsonPath('errors.periode_potongan.0', 'Choose 2026-10 (the running payroll month) or 2026-11.');
+        }
+        $v(['kode_peringatan' => 'T1', 'periode_potongan' => ''])->assertStatus(201);
+        $id = $v(['periode_potongan' => '2026-11'])->assertStatus(201)->json('data.id');
+        // the month chosen, not the issue date, gives the payroll months of the deduction (2 months of level P1)
+        $this->assertSame(['2026-11', '2026-12'], app(\App\Services\Hris\Transactions\ViolationModule::class)->payrollMonths(['kode_peringatan' => 'P1', 'tanggal_mulai' => '2026-10-01', 'periode_potongan' => '2026-11'], []));
+        $this->assertSame(['2026-10', '2026-11'], $this->api('GET', 'transactions/hint?type=%2Ftrn_pelanggaran&employee_no=E1')->assertOk()->json('data.tp_months'));
+        // later the running month moves on: a saved month is kept when the record is changed, a new month is checked again
+        $this->travelTo('2026-12-05');
+        $this->api('PUT', "transactions/$id", ['version' => 1, 'data' => ['catatan' => 'x']])->assertOk();
+        $this->api('PUT', "transactions/$id", ['version' => 2, 'data' => ['periode_potongan' => '2026-10']])->assertStatus(422);
+        // Payroll Policy TP Deduction Start = from the running payroll month without a limit
+        $this->master('/policy', 'pay', ['sp_tp_start' => 'From the running payroll month (no limit)']);
+        $v(['periode_potongan' => '2026-11'])->assertStatus(422)->assertJsonPath('errors.periode_potongan.0', 'Choose 2026-12 (the running payroll month) or a later month (YYYY-MM).');
+        $this->assertArrayNotHasKey('periode_potongan', $v(['periode_potongan' => '2028-03'])->json('errors') ?? []); // (refused only because an earlier P1 is active)
+        $this->assertSame(['2026-12', null], $this->api('GET', 'transactions/hint?type=%2Ftrn_pelanggaran&employee_no=E1')->assertOk()->json('data.tp_months'));
+    }
+
     public function test_the_first_month_of_a_warning_follows_the_cut_off_day(): void
     {
+        $this->travelTo('2026-10-05'); // the running payroll month is October: the deduction may start in 2026-10 or 2026-11
         $first = fn (string $d) => app(ViolationModule::class)->firstMonth($d);
         $this->assertSame(['2026-10', '2026-10', '2026-11', '2026-11', '2027-01'], array_map($first, ['2026-10-01', '2026-10-15', '2026-10-16', '2026-10-31', '2026-12-20']));
         $this->master('/policy', 'pay', ['cutoff' => 21]);
@@ -274,7 +304,7 @@ class PostingTest extends HrisTestCase
         $this->assertSame('2026-10', $first('2026-10-31'));
         // issued on 20 October, two months: November and December
         $this->master('/policy', 'pay', []);
-        $id = $this->posted('/trn_pelanggaran', ['tanggal_mulai' => '2026-10-20'] + self::VIOLATION);
+        $id = $this->posted('/trn_pelanggaran', ['tanggal_mulai' => '2026-10-20', 'periode_potongan' => '2026-11'] + self::VIOLATION);
         foreach (['2026-10' => 200, '2026-11' => 409, '2026-12' => 409, '2027-01' => 200] as $period => $status) {
             $this->payroll([$period]);
             $r = $this->act($id, 'unpost', (int) DB::connection('hris')->table('transactions')->where('id', $id)->value('version'), 'Test');

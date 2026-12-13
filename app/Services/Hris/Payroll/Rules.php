@@ -149,7 +149,7 @@ final class Rules
     {
         $pct = Q::n(0);
         foreach ($letters as $v) {
-            $a = $this->warningMonth($v['from']);
+            $a = preg_match('/^\d{4}-\d\d$/', (string) ($v['start'] ?? '')) ? $v['start'] : $this->warningMonth($v['from']);
             $z = max($a, substr($v['to'] ?: $v['from'], 0, 7));
             $hit = match (true) {
                 $v['months'] > 0 => $p >= $a && $p <= self::month($a, $v['months'] - 1),

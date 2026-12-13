@@ -1244,7 +1244,9 @@ class PayrollData
                 case '/trn_pelanggaran':
                     $level = $this->master('/tingkat_peringatan', (string) $t->reason_code);
                     if ($level && $t->effective_date) {
-                        $add('warnings', ['from' => $t->effective_date, 'to' => $t->effective_to, 'pct' => $level['potongan_tp'] ?? 0, 'months' => (int) ($level['potongan_bulan'] ?? 0)]);
+                        // the first month of the deduction chosen on the violation (the user, 13-12-2026); older records: by the issue date
+                        $add('warnings', ['from' => $t->effective_date, 'to' => $t->effective_to, 'pct' => $level['potongan_tp'] ?? 0, 'months' => (int) ($level['potongan_bulan'] ?? 0),
+                            'start' => (string) ($opened($t, 'data')['periode_potongan'] ?? '')]);
                     }
                     break;
                 default:
