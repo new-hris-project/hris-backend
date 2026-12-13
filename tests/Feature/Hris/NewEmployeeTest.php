@@ -198,9 +198,11 @@ class NewEmployeeTest extends HrisTestCase
         DB::connection('hris')->table('transactions')->insert(['type' => '/award_entry', 'number' => 'AWD/1', 'employee_id' => $first, 'transaction_date' => '2026-11-05', 'status' => 'Open', 'data' => '{}', 'created_at' => HrisTime::now()]);
         $this->act($id, 'unpost', 'Wrong')->assertStatus(409)->assertJson(['message' => 'This employee has other transactions (AWD/1). Unpost and cancel those first.']);
         DB::connection('hris')->table('transactions')->where('number', 'AWD/1')->update(['status' => 'Canceled']);
-        $lock->months = ['2026-11'];
-        $this->act($id, 'unpost', 'Wrong')->assertStatus(409)->assertJson(['message' => 'Payroll 2026-11 is already posted. Unpost that payroll first.']);
-        $lock->months = [];
+        // a processed payroll of the month blocks too, not only a posted one (the user, 13-12-2026)
+        $run = DB::connection('hris')->table('payroll_runs')->insertGetId(['type' => 'Salary', 'period' => '2026-11', 'status' => 'Processed', 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
+        DB::connection('hris')->table('payroll_results')->insert(['run_id' => $run, 'employee_id' => $first, 'status' => 'Processed', 'totals_encrypted' => 'x', 'created_at' => HrisTime::now()]);
+        $this->act($id, 'unpost', 'Wrong')->assertStatus(409)->assertJsonPath('message', fn ($m) => str_starts_with($m, 'The payroll of 2026-11 is already processed for this employee'));
+        DB::connection('hris')->table('payroll_results')->where('run_id', $run)->delete();
 
         $this->act($id, 'unpost', 'Wrong')->assertOk()->assertJsonPath('data.status', 'Approved')->assertJsonPath('data.employee_no', null);
         $this->api('GET', 'employees')->assertOk()->assertJsonPath('data.total', 0);

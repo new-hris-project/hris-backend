@@ -230,9 +230,10 @@ class NewEmployeeService
     /** Why the employee cannot be taken back now, or null. */
     public function blocked(object $row): ?string
     {
-        $months = $this->payroll->posted((int) $row->employee_id, substr($row->effective_date, 0, 7));
-        if ($months) {
-            return 'Payroll '.implode(', ', $months).' is already posted. Unpost that payroll first.';
+        // a processed payroll counts too, not only a posted one (the user, 13-12-2026: what went into a payroll cannot be unposted)
+        $lock = app(PayrollMonthLock::class);
+        if ($why = $lock->message($lock->employee((int) $row->employee_id, substr($row->effective_date, 0, 7)), 'unpost this New Employee')) {
+            return $why;
         }
         $other = $this->db()->table('transactions')->where('employee_id', $row->employee_id)->where('id', '<>', $row->id)->where('status', '<>', 'Canceled')
             ->lockForUpdate()->get(['type', 'number'])->first();

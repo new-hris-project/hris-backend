@@ -599,6 +599,35 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertSame('2026-11-01', $engine->tpFrom($data->employee($b, '2026-12'), 2026));
     }
 
+    public function test_the_payroll_keeps_its_sequence(): void
+    {
+        // the user, 13-12-2026: November was unposted while December was generated; a THR was unposted after the salary
+        $this->employee('E1');
+        $nov = $this->generate('2026-11')->assertOk()->json('data.id');
+        $this->act($nov, 'post')->assertOk();
+        $dec = $this->generate('2026-12')->assertOk()->json('data.id');
+        $this->act($nov, 'unpost')->assertStatus(409)->assertJsonPath('code', 'LATER_SALARY');
+        $this->act($nov, 'ungenerate')->assertStatus(409)->assertJsonPath('code', 'LATER_SALARY');
+        $this->act($dec, 'ungenerate')->assertOk();
+        $this->act($nov, 'unpost')->assertOk();
+        $this->act($nov, 'post')->assertOk();
+        // a THR of December: not after the December salary is processed
+        $this->master('/komponen_gaji', 'T01', ['metode' => 'Individual', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No', 'sistem' => 'THR']);
+        $add = fn (string $c, array $d) => $this->api('POST', 'modules/records', ['collection' => $c, 'request_id' => (string) Str::uuid(), 'data' => $d]);
+        $add('/thr_item', ['kode' => 'T01', 'nama' => 'THR', 'pph' => 'Yes'])->assertStatus(201);
+        $r = $add('/thr_setup', ['kode' => 'THRS', 'nama' => 'THR S', 'jenis' => 'THR', 'member' => 'All Employee', 'ref_date' => 'Join Date', 'tka_rule' => 'Not paid',
+            'items' => json_encode([['code' => 'T01', 'type' => 'F', 'formula' => 'I01']])])->assertStatus(201)->json('data');
+        $r = $this->api('POST', "modules/records/{$r['id']}/status", ['version' => $r['version'], 'status' => 'Approved'])->assertOk()->json('data');
+        $this->api('POST', "modules/records/{$r['id']}/status", ['version' => $r['version'], 'status' => 'Active'])->assertOk();
+        $thr = $this->generate('2026-12', ['type' => 'THR', 'code' => 'THRS', 'cutoff' => '2026-12-20', 'service_by' => 'Month'])->assertOk()->json('data.id');
+        $this->act($thr, 'post')->assertOk();
+        $dec = $this->generate('2026-12')->assertOk()->json('data.id');
+        $this->act($thr, 'unpost')->assertStatus(409)->assertJsonPath('code', 'SALARY_PROCESSED');
+        $this->act($dec, 'ungenerate')->assertOk();
+        $this->act($thr, 'unpost')->assertOk();
+        $this->act($thr, 'ungenerate')->assertOk();
+    }
+
     public function test_a_month_is_judged_by_the_cut_off_of_its_own_run(): void
     {
         // December 2026 (cut-off 13-12) paid again the November days of two employees who joined on 15-11, which November

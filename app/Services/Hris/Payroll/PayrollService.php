@@ -197,6 +197,8 @@ class PayrollService
         if ($final) {
             throw new HrisStop(409, 'BLOCKED', 'PPh21 Final is already processed for '.implode(', ', array_slice($final, 0, 10)).'. Cancel it in PPh21 Final first.');
         }
+        $this->thrBeforeSalary($run, $rows->pluck('employee_id')->all());
+        $this->salaryBeforeNext($run, $rows->pluck('employee_id')->all());
         if ($run->type === 'THR') {
             // a THR that paid a loan or is paid with the salary is part of the monthly payroll from its month: unpost that first
             $linked = $rows->filter(function ($r) {
@@ -218,6 +220,8 @@ class PayrollService
     public function ungenerate(object $user, object $run, ?array $employees): int
     {
         [$run, $rows] = $this->open($user, $run, $employees, null);
+        $this->thrBeforeSalary($run, $rows->pluck('employee_id')->all());
+        $this->salaryBeforeNext($run, $rows->pluck('employee_id')->all());
         $posted = $rows->where('status', 'Posted')->count();
         if ($posted) {
             throw new HrisStop(409, 'POSTED', "$posted employee(s) are still posted. Unpost them first.");
@@ -540,6 +544,41 @@ class PayrollService
     }
 
     /** A THR that pays a loan or is paid with the salary needs the monthly payroll of its month and later not posted yet. @param int[] $employees */
+    /**
+     * A THR is part of the tax of its month: once the monthly salary of that month (or later) is processed, the THR cannot be
+     * unposted or ungenerated; ungenerate that salary first (the user, 13-12-2026: "bnr2 hrs sequence tidak boleh suka2").
+     */
+    private function thrBeforeSalary(object $run, array $employees): void
+    {
+        if ($run->type !== 'THR' || $employees === []) {
+            return;
+        }
+        $done = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->join('employees as e', 'e.id', '=', 'r.employee_id')
+            ->where('p.type', 'Salary')->whereIn('r.status', ['Processed', 'Posted'])->where('p.period', '>=', $run->period)->whereIn('r.employee_id', $employees)
+            ->orderBy('e.employee_no')->distinct()->sharedLock()->pluck('e.employee_no')->all();
+        if ($done) {
+            throw new HrisStop(409, 'SALARY_PROCESSED', 'The monthly salary of '.$run->period.' or later is already processed for '.implode(', ', array_slice($done, 0, 10))
+                .(count($done) > 10 ? ' and '.(count($done) - 10).' more' : '').'. The THR is part of the tax of that month: ungenerate that salary first. Nothing was changed.');
+        }
+    }
+
+    /**
+     * The salary of a month cannot be unposted or ungenerated while a later month is processed for the employee: that month
+     * took its carry, its loans and its tax from this one (the user, 13-12-2026: November was unposted while December was generated).
+     */
+    private function salaryBeforeNext(object $run, array $employees): void
+    {
+        if ($run->type !== 'Salary' || $employees === []) {
+            return;
+        }
+        $later = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->join('employees as e', 'e.id', '=', 'r.employee_id')
+            ->where('p.type', 'Salary')->whereIn('r.status', ['Processed', 'Posted'])->where('p.period', '>', $run->period)->whereIn('r.employee_id', $employees)
+            ->selectRaw('min(p.period) as period, count(distinct r.employee_id) as n')->sharedLock()->first();
+        if ($later && (int) $later->n > 0) {
+            throw new HrisStop(409, 'LATER_SALARY', 'The monthly salary of '.$later->period.' is already processed for '.$later->n.' of these employees. Ungenerate the later month first. Nothing was changed.');
+        }
+    }
+
     private function salaryAfter(array $employees, string $period): void
     {
         if ($employees === []) {
