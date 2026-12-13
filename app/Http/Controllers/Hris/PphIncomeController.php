@@ -254,8 +254,10 @@ class PphIncomeController extends HrisController
 
     /**
      * The user, 11-12-2026: no change that makes a processed or posted payroll inconsistent. The income of a month counts in the
-     * cumulative and final PPh 21 of the later months of the year, so a payroll month of the year from the first month of the
-     * record on that is processed or posted refuses Save, Approve, Unapprove and Cancel.
+     * PPh 21 of that month (TER) and in the yearly (final) tax: December, the resign month, or a month that closed the tax period
+     * (a move to another company). So Save, Approve, Unapprove and Cancel are refused when one of those months is processed or
+     * posted. A posted TER month in between does not use the income of another month, so it does not refuse (December 2026: the
+     * income of January to April of 33 employees who came in May, while May to November are posted; the user 13-12-2026).
      */
     private function taxClosed(int $employeeId, string $year, array $months, string $what): void
     {
@@ -264,7 +266,27 @@ class PphIncomeController extends HrisController
             return;
         }
         $lock = app(\App\Services\Hris\PayrollMonthLock::class);
-        if ($why = $lock->message($lock->employee($employeeId, $year.'-'.min($months), $year.'-12'), $what)) {
+        $all = $lock->employee($employeeId, $year.'-'.min($months), $year.'-12');
+        $e = $this->db()->table('employees')->where('id', $employeeId)->first(['resign_date', 'join_date']);
+        $final = [$year.'-12' => true];
+        if ($e && $this->resigned($e) && str_starts_with((string) $e->resign_date, $year)) {
+            $final[substr((string) $e->resign_date, 0, 7)] = true;
+        }
+        $own = array_flip(array_map(fn ($m) => $year.'-'.$m, $months));
+        // the other processed months: refused when their result is a final tax (a move to another company closed the period)
+        $other = array_keys(array_diff_key($all, $own, $final));
+        if ($other) {
+            $vault = app(\App\Services\Hris\SalaryVault::class);
+            foreach ($this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('r.employee_id', $employeeId)->where('p.type', 'Salary')
+                ->whereIn('p.period', $other)->whereIn('r.status', ['Processed', 'Posted'])->get(['r.employee_id', 'r.totals_encrypted', 'p.period']) as $r) {
+                $t = json_decode($vault->open(\App\Services\Hris\SalaryVault::purpose('payroll_results.totals', $r->employee_id), $r->totals_encrypted), true);
+                if (! empty($t['final'])) {
+                    $final[$r->period] = true;
+                }
+            }
+        }
+        $hit = array_filter($all, fn ($s, $p) => isset($own[$p]) || isset($final[$p]), ARRAY_FILTER_USE_BOTH);
+        if ($why = $lock->message($hit, $what)) {
             throw new HrisStop(409, 'PAYROLL_PROCESSED', $why);
         }
     }

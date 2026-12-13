@@ -98,6 +98,33 @@ class PphIncomeTest extends HrisTestCase
         $this->api('POST', "pph/income/$new/unapprove", ['version' => 2])->assertOk()->assertJsonPath('data.status', 'Open');
     }
 
+    public function test_income_of_months_before_the_payroll_is_allowed_while_later_ter_months_are_posted_but_not_after_december(): void
+    {
+        // December 2026: 33 employees came in May; January to April were paid by the old HRIS. Their income counts only in those
+        // months and in the yearly tax of December, so a posted TER month in between does not refuse it (the user, 13-12-2026)
+        $db = DB::connection('hris');
+        $vault = app(\App\Services\Hris\SalaryVault::class);
+        $post = function (string $period, array $totals, string $status = 'Posted') use ($db, $vault) {
+            $run = $db->table('payroll_runs')->insertGetId(['type' => 'Salary', 'period' => $period, 'status' => $status, 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
+            $db->table('payroll_results')->insert(['run_id' => $run, 'employee_id' => $this->active, 'status' => $status, 'created_at' => HrisTime::now(),
+                'totals_encrypted' => $vault->seal(\App\Services\Hris\SalaryVault::purpose('payroll_results.totals', $this->active), json_encode($totals))]);
+
+            return $run;
+        };
+        $post('2025-05', ['bruto' => '6000000', 'pph' => '0']);
+        $post('2025-06', ['bruto' => '6000000', 'pph' => '0']);
+        $this->save('E1', '2025', [1, 2, 3, 4])->assertOk();
+        // a processed December (the yearly tax) refuses
+        $dec = $post('2025-12', ['bruto' => '6000000', 'pph' => '0', 'final' => ['reason' => 'December']], 'Processed');
+        $rec = $db->table('module_records')->where('collection', '/pph_income_monthly')->where('employee_id', $this->active)->first(['id', 'version']);
+        $id = (int) $rec->id;
+        $this->api('POST', "pph/income/$id/approve", ['version' => (int) $rec->version])->assertStatus(409)->assertJsonPath('code', 'PAYROLL_PROCESSED');
+        $db->table('payroll_results')->where('run_id', $dec)->delete();
+        // a posted month that closed the tax period (a move to another company) refuses too
+        $post('2025-07', ['bruto' => '6000000', 'pph' => '0', 'final' => ['reason' => 'Move']]);
+        $this->api('POST', "pph/income/$id/approve", ['version' => (int) $rec->version])->assertStatus(409)->assertJsonPath('code', 'PAYROLL_PROCESSED');
+    }
+
     public function test_a_last_spt_is_refused_for_a_resigned_employee(): void
     {
         $add = fn (string $no) => $this->api('POST', 'modules/records', ['collection' => '/employee_last_spt', 'request_id' => (string) Str::uuid(), 'employee_no' => $no,
