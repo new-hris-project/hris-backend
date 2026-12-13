@@ -182,6 +182,19 @@ class PayrollTest extends HrisTestCase
         $this->api('GET', 'payroll/rule-check?period=2026-13')->assertStatus(422);
     }
 
+    public function test_the_rule_check_loads_only_the_employees_of_the_month(): void
+    {
+        // load test 13-12-2026: all 19,214 employees were loaded for 3,198 results (18 s, 718 MB)
+        $in = $this->employee('E1');
+        $this->employee('E2', '10000000', ['employment_status' => 'Inactive', 'join_date' => '2015-01-01', 'resign_date' => '2018-01-31']);
+        $this->generate()->assertOk();
+        $data = app(\App\Services\Hris\Payroll\PayrollData::class);
+        $this->app->instance(\App\Services\Hris\Payroll\PayrollData::class, $data);
+        $rows = $this->api('GET', 'payroll/rule-check?period=2026-11')->assertOk()->json('data.rows');
+        $this->assertSame(['E1'], array_column($rows, 'employee_no'));
+        $this->assertSame([$in], array_keys((new \ReflectionProperty($data, 'employees'))->getValue($data)));
+    }
+
     public function test_a_large_payroll_is_posted_in_parts_and_the_home_follows_each_change(): void
     {
         config(['hris.payroll_part' => 1]);

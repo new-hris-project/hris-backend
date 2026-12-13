@@ -50,10 +50,13 @@ class PayrollController extends HrisController
         if (! $run) {
             return $this->ok(['run' => null, 'rows' => []]);
         }
-        $data = app(\App\Services\Hris\Payroll\PayrollData::class)->load(null, substr($v['period'], 0, 4));
+        $results = $this->visible($request, $run)->orderBy('e.employee_no')->get(['payroll_results.*', 'e.employee_no', 'e.full_name', 'e.join_date as e_join', 'e.resign_date as e_resign']);
+        // only the employees of the month, not every employee of the years (load test 13-12-2026: 19,214 employees loaded
+        // for 3,198 results took 18 s and 718 MB of the 768 MB limit)
+        $data = app(\App\Services\Hris\Payroll\PayrollData::class)->load($results->pluck('employee_id')->map(fn ($x) => (int) $x)->unique()->values()->all(), substr($v['period'], 0, 4));
         $rules = $data->rules;
         $out = [];
-        foreach ($this->visible($request, $run)->orderBy('e.employee_no')->get(['payroll_results.*', 'e.employee_no', 'e.full_name', 'e.join_date as e_join', 'e.resign_date as e_resign']) as $r) {
+        foreach ($results as $r) {
             $t = $this->payroll->totals($r);
             $paid = [];
             foreach ($t['comp'] ?? [] as $x) {
