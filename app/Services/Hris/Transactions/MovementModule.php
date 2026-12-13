@@ -801,6 +801,47 @@ class MovementModule extends EmployeeModule
         return [];
     }
 
+    /**
+     * A PCN that only changes the employment type (Lulus Probation, no company, place, organization, job or level) and whose type
+     * may be effective in a closed month is not refused by a posted salary of the months from its date (the user, 13-12-2026:
+     * probation ends in November after November is posted). The posted months do not change; a month that is only processed
+     * still blocks.
+     */
+    public function payrollLocked(int $employee, array $data, array $t, string $name, string $what): ?string
+    {
+        $range = $this->payrollMonths($data, $t);
+        if ($range === null) {
+            return null;
+        }
+        $lock = app(\App\Services\Hris\PayrollMonthLock::class);
+        $months = $lock->employee($employee, $range[0], $range[1]);
+        if ($months && $this->typeOnly($data)) {
+            $months = array_filter($months, fn ($s) => $s !== 'Posted');
+        }
+
+        return $lock->message($months, "$what this $name");
+    }
+
+    /** Only the employment type changes and the PCN type may be effective in a closed payroll month. */
+    private function typeOnly(array $data): bool
+    {
+        foreach (array_keys(self::FIELDS) as $f) {
+            if ($f !== 'after_type' && (string) ($data[$f] ?? '') !== '') {
+                return false;
+            }
+        }
+        foreach (self::CONTRACT as $f) {
+            if (trim((string) ($data[$f] ?? '')) !== '') {
+                return false;
+            }
+        }
+        if ($this->acting($data) || (string) ($data['tipe_pcn'] ?? '') === '') {
+            return false;
+        }
+
+        return $this->closedAllowed($this->type((string) $data['tipe_pcn']));
+    }
+
     /** The type may be effective in a closed payroll month: PCN Type › Closed Payroll Month, or by default a type that makes the employee permanent. */
     private function closedAllowed(array $type): bool
     {

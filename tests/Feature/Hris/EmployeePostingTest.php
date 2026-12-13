@@ -370,6 +370,27 @@ class EmployeePostingTest extends HrisTestCase
         $this->act($term, 'unpost', 'x')->assertOk();
     }
 
+    public function test_a_type_only_pcn_posts_into_a_posted_payroll_month(): void
+    {
+        // the user, 13-12-2026: probation ends in November after November is posted; the posted month stays as it is
+        $this->app->instance(\App\Services\Hris\PayrollMonthLock::class, new class extends \App\Services\Hris\PayrollMonthLock
+        {
+            public function employee(int $employee, string $from, ?string $to = null): array
+            {
+                return $from <= '2026-11' ? ['2026-11' => 'Posted'] : [];
+            }
+        });
+        $this->employee('PRB3', ['employee_type_code' => 'PRB', 'contract_start' => '2026-08-01', 'contract_end' => '2026-11-14']);
+        $this->posted($this->pcn('Pass', [], 'PRB3'));
+        $this->assertSame('PMN', $this->facts('PRB3')['employee_type_code']);
+        // a PCN that changes more than the type is still refused
+        $this->employee('E3');
+        $id = $this->pcn('Free', ['after' => 'J2'], 'E3')->assertStatus(201)->json('data.id');
+        $this->act($id, 'approve')->assertOk();
+        $this->assertStringContainsString('2026-11 posted', (string) $this->act($id, 'post')->json('message'));
+        $this->assertSame('J1', $this->facts('E3')['job_title_code']);
+    }
+
     public function test_everything_is_checked_again_when_posting(): void
     {
         $id = $this->pcn('Step Up', ['after_level' => 'C10'])->json('data.id');
