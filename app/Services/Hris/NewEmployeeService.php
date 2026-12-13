@@ -119,10 +119,43 @@ class NewEmployeeService
         $db = $this->db()->table('transaction_lines');
         (clone $db)->where('transaction_id', $id)->delete();
         $n = 0;
-        foreach (json_decode($data['salary']['salary_items'], true) as $code => $amount) {
+        foreach (json_decode($data['salary']['salary_items'], true) + $this->criteriaOfDecision($data) as $code => $amount) {
             (clone $db)->insert(['transaction_id' => $id, 'line_no' => ++$n, 'item_code' => (string) $code, 'effective_from' => $data['profile']['join_date'],
                 'amount_encrypted' => $this->vault->seal(SalaryVault::purpose('transaction_lines.amount', $employeeId ?? ''), $amount)]);
         }
+    }
+
+    /**
+     * The items by criteria paid from the salary decision (Paid from Salary Decision = Yes, e.g. Biaya Lokasi) that Salary by Criteria maps
+     * to the job of the new hire, at the start date: they go into his first salary decision, as a salary change maps them (PayrollController),
+     * else the payroll never pays them (16 hires of 12-12-2026 had no Biaya Lokasi, Proint paid it). An amount typed in the form stays.
+     *
+     * @return array<string, string>
+     */
+    public function criteriaOfDecision(array $data): array
+    {
+        $p = $data['profile'] ?? [];
+        $date = max((string) ($p['join_date'] ?? ''), (string) ($p['start_date'] ?? '')) ?: HrisTime::today();
+        $period = substr($date, 0, 7);
+        $pd = app(\App\Services\Hris\Payroll\PayrollData::class)->load([], substr($date, 0, 4));
+        $codes = array_unique(array_column(array_filter($pd->criteria($period), fn (array $h) => $h['sk'] && $h['by']), 'code'));
+        if (! $codes) {
+            return [];
+        }
+        $items = array_filter(array_map('trim', explode(',', (string) ($pd->master('/template_gaji', (string) ($data['salary']['template'] ?? ''))['tpl_items'] ?? ''))));
+        $own = json_decode((string) ($data['salary']['salary_items'] ?? ''), true) ?: [];
+        $job = ['company' => $p['company_code'] ?? '', 'location' => $p['physical_location_code'] ?? '', 'payroll_location' => $p['payroll_location_code'] ?? '',
+            'department' => $p['department_code'] ?? '', 'title' => $p['job_title_code'] ?? '', 'level' => $p['job_level_code'] ?? '', 'type' => $p['employee_type_code'] ?? '',
+            'poh' => $p['point_of_hire_code'] ?? ''];
+        $mapped = (new \App\Services\Hris\Payroll\Engine($pd))->criteriaMapped(array_map(fn ($x) => (string) $x, $job), $period);
+        $out = [];
+        foreach ($codes as $code) {
+            if ((! $items || in_array($code, $items, true)) && ! isset($own[$code]) && isset($mapped[$code]) && \App\Services\Hris\Payroll\Q::pos($mapped[$code])) {
+                $out[$code] = \App\Services\Hris\Payroll\Q::text($mapped[$code]);
+            }
+        }
+
+        return $out;
     }
 
     /** Makes the employee. @return array{0:int, 1:string} the id and the employee ID */

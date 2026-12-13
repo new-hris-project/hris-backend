@@ -162,6 +162,20 @@ class NewEmployeeTest extends HrisTestCase
             ->assertJsonPath('data.employee.base_salary', '7319001');
     }
 
+    public function test_an_item_paid_from_the_salary_decision_that_the_criteria_map_to_the_job_goes_into_the_first_salary_decision(): void
+    {
+        // Biaya Lokasi (Items by Criteria, Paid from Salary Decision = Yes): 16 hires of 12-12-2026 had none, so the payroll never paid it
+        $this->master('/kriteria_gaji', 'I51', 'I51', ['kode' => 'I51', 'kriteria' => 'Job Level', 'start_date' => '2026-01-01', 'end_date' => '2999-12-31', 'dari_sk' => 'Yes',
+            'amounts' => json_encode([['v' => ['C1'], 'upah' => 350000], ['v' => ['C2'], 'upah' => 500000]])]);
+        $id = $this->add()->assertStatus(201)->json('data.id');
+        $this->api('GET', 'new-employees/'.$id)->assertOk()->assertJsonPath('data.criteria_items.I51', '350000');
+        $this->act($id, 'approve')->assertOk();
+        $this->act($id, 'post')->assertOk();
+        $e = DB::connection('hris')->table('employees')->first();
+        $this->assertSame(['basic' => '7319001', 'items' => ['I13' => '250000.5', 'I31' => '7319002', 'I51' => '350000']], app(SalaryService::class)->at($e->id, '2026-11-03'));
+        $this->assertNull(app(AuditService::class)->verify()['problem']);
+    }
+
     public function test_unpost_takes_everything_back_and_posting_again_makes_a_new_employee(): void
     {
         // before the first request: the controller keeps its services

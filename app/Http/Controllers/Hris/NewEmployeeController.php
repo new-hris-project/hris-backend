@@ -308,6 +308,8 @@ class NewEmployeeController extends HrisController
                 $out[$code] = Q::text($amount);
             }
         }
+        // the items paid from the salary decision that the job maps (e.g. Biaya Lokasi): Post puts them into the salary decision
+        $out += $this->service->criteriaOfDecision($d);
 
         return (object) $out;
     }
