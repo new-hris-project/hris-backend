@@ -452,6 +452,13 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         }
         $thr = $this->generate('2026-11', ['type' => 'THR', 'code' => 'NTL', 'cutoff' => '2026-11-23'])->assertOk()->json('data.id');
         $this->assertSame(['E1'], array_keys($this->rows($thr)));
+        // the THR is taxed with the month before while the salary of its month is not processed; once that salary is processed first, the
+        // THR is taxed with it (the user, 13-12-2026: Proint processes the salary, then the THR)
+        $res = fn (int $run) => app(PayrollService::class)->totals(DB::connection('hris')->table('payroll_results')->where('run_id', $run)->where('status', '<>', 'Replaced')->first());
+        $this->assertSame('2026-10', $res($thr)['basePeriod']);
+        $salary = $res($this->generate()->assertOk()->json('data.id'));
+        $again = $res($this->generate('2026-11', ['type' => 'THR', 'code' => 'NTL', 'cutoff' => '2026-11-23'])->assertOk()->json('data.id'));
+        $this->assertSame(['2026-11', (string) Q::n($salary['bruto'])], [$again['basePeriod'], (string) Q::n($again['month'])]);
     }
 
     public function test_thr_as_blue_policy_service_period_name_items_and_process_entry(): void

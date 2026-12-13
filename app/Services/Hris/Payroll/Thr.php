@@ -327,8 +327,7 @@ final class Thr
     private function grossedUp(int $employeeId, string $period, BigRational $taxable, BigRational $total, array $parts, array $info): array
     {
         $status = $this->data->taxStatus($employeeId, $period);
-        $basePeriod = str_ends_with($period, '-01') ? $period : (new \DateTimeImmutable($period.'-01'))->modify('-1 month')->format('Y-m');
-        $month = $this->engine->monthBruto($employeeId, $basePeriod);
+        [$basePeriod, $month] = $this->taxBase($employeeId, $period);
         $r = $this->data->tax->grossUpMonth($status, Q::add($month, $taxable), $month);
         $x = Q::max(0, $r['X']);
         if (Q::pos($x)) {
@@ -340,14 +339,29 @@ final class Thr
     }
 
     /** The tax of the THR first (TER of the month before with and without it); the monthly payroll of the month finalizes it. */
+    /**
+     * The month whose income the THR is taxed with: the THR month itself when its salary is already processed or posted (Proint: the
+     * salary first, then the THR; the user, 13-12-2026), else the month before (THR March 2026 before the March salary matched February,
+     * 391 of 391). A THR of January uses January (the year before is closed). @return array{0:string, 1:BigRational}
+     */
+    private function taxBase(int $employeeId, string $period): array
+    {
+        $own = $this->data->salaryBruto($employeeId, $period);
+        if ($own !== null) {
+            return [$period, Q::n($own)];
+        }
+        $base = str_ends_with($period, '-01') ? $period : (new \DateTimeImmutable($period.'-01'))->modify('-1 month')->format('Y-m');
+
+        return [$base, $this->engine->monthBruto($employeeId, $base)];
+    }
+
     private function taxed(array $e, int $employeeId, string $period, BigRational $total, array $parts, array $info, ?BigRational $paid = null): array
     {
         $status = $this->data->taxStatus($employeeId, $period);
         // the tax of the THR is what it adds to the TER of a month: TER(income of the month + THR) - TER(income of the month) (as Blue; the user, 04-12-2026).
         // The month is the one before the THR, as Blue: THR March 2026 matched February for 391 of 391 employees, also the 10 who left before
         // the cut-off (so a leaver of November is taxed on the income of November). A THR of January uses January (the year before is closed).
-        $basePeriod = str_ends_with($period, '-01') ? $period : (new \DateTimeImmutable($period.'-01'))->modify('-1 month')->format('Y-m');
-        $month = $this->engine->monthBruto($employeeId, $basePeriod);
+        [$basePeriod, $month] = $this->taxBase($employeeId, $period);
         $ter = fn ($v) => Q::round(Q::pct($v, $this->data->tax->rate(Tax::category($status), $v)));
         $rate = $this->data->tax->rate(Tax::category($status), Q::add($month, $total));
 

@@ -780,6 +780,26 @@ class PayrollData
     }
 
     /**
+     * The bruto of the salary of month $p of the employee when that salary is already processed or posted, else null. The THR of a month
+     * whose salary was processed first is taxed on that salary (the user, 13-12-2026: "di proint, mrk proses salary analisis dl, kmd proses
+     * THR"; THR Natal 2026: 68 of the 80 tax differences are the December salary).
+     */
+    public function salaryBruto(int $id, string $p): ?string
+    {
+        if (isset($this->results[$id][$p]['bruto'])) {
+            return (string) $this->results[$id][$p]['bruto'];
+        }
+        $r = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('r.employee_id', $id)
+            ->where('p.type', 'Salary')->where('p.period', $p)->whereIn('r.status', ['Processed', 'Posted'])->orderByDesc('r.id')->first(['r.totals_encrypted']);
+        if ($r === null) {
+            return null;
+        }
+        $t = json_decode($this->vault->open(SalaryVault::purpose('payroll_results.totals', $id), $r->totals_encrypted), true, 64, JSON_THROW_ON_ERROR);
+
+        return isset($t['bruto']) ? (string) $t['bruto'] : null;
+    }
+
+    /**
      * An imported (old HRIS) slip of the join month of someone who joined on or after the cut-off day, when the next month is
      * imported too: the old HRIS paid that month again with the next one (its TER base has it), as HRIS defers it. The tax of the
      * year counts it once (as Blue: 32 of 34 such joiners of 2026; the user, 12-12-2026).
