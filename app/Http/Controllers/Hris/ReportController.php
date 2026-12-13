@@ -69,7 +69,6 @@ class ReportController extends HrisController
         }
 
         return $this->packed($request, $this->ok($this->atomic(function () use ($v, $me) {
-            $this->audit->add(['action' => 'Report', 'route' => $v['menu'], 'record' => $v['from'].' - '.$v['to']], $me);
             $runs = $this->db()->table('payroll_runs')->whereIn('type', ['Salary', 'THR'])->whereBetween('period', [$v['from'], $v['to']])->orderBy('period')->orderBy('code')->get()->keyBy('id');
             $rows = $this->db()->table('payroll_results as r')->join('employees as e', 'e.id', '=', 'r.employee_id')->whereIn('r.run_id', $runs->keys())->whereIn('r.status', $v['draft'] ? ['Posted', 'Processed'] : ['Posted'])
                 ->whereIn('e.id', $this->scope->employees($me)->select('employees.id'))->when(isset($v['employees']), fn ($q) => $q->whereIn('e.employee_no', $v['employees']))->orderBy('r.id')->get(['r.*', 'e.employee_no', 'e.full_name', 'e.religion_code as e_religion']);
@@ -106,6 +105,9 @@ class ReportController extends HrisController
                     $at === false ? $out['thr'][] = $entry : array_push($out['thr'][$at]['rows'], ...$entry['rows']);
                 }
             }
+            // the audit row last: it locks the audit chain until the commit, and a report of 3,200 employees takes seconds
+            // (load test 13-12-2026: every change and every other report waited for it)
+            $this->audit->add(['action' => 'Report', 'route' => $v['menu'], 'record' => $v['from'].' - '.$v['to']], $me);
 
             return $out;
         })));
@@ -186,9 +188,11 @@ class ReportController extends HrisController
         $me = $this->user($request);
 
         return $this->packed($request, $this->ok($this->atomic(function () use ($menu, $parts, $data, $me) {
+            $out = $data->get($me, $parts);
+            // the audit row last (it locks the audit chain until the commit)
             $this->audit->add(['action' => 'Report Data', 'route' => $menu, 'record' => $parts ? implode(', ', $parts) : '-'], $me);
 
-            return $data->get($me, $parts);
+            return $out;
         })));
     }
 
