@@ -142,6 +142,30 @@ class PayrollTest extends HrisTestCase
         $this->assertTrue(DB::connection('hris')->table('payroll_results')->where('employee_id', $trainee)->exists());
     }
 
+    public function test_an_individual_item_whose_upload_replaces_it_is_paid_from_the_salary_decision_unless_uploaded(): void
+    {
+        // Premi Muatan (the user, 13-12-2026): the current amount comes from Individual Salary Changes; an upload of a month replaces it
+        $this->employee('E1');
+        $this->master('/komponen_gaji', 'I32', ['metode' => 'Individual', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No', 'type' => 'Non Upah', 'upload_replaces' => 'Yes']);
+        $id = $this->api('POST', 'transactions', ['type' => '/trn_personal_salary', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
+            'data' => ['tanggal_efektif' => '2026-11-01', 'upah_baru' => '10000000', 'sk_items' => '{"I32":"2000000"}']])->assertStatus(201)->json('data.id');
+        foreach (['approve', 'post'] as $step) {
+            $this->api('POST', "transactions/$id/$step", ['version' => (int) DB::connection('hris')->table('transactions')->where('id', $id)->value('version')])->assertOk();
+        }
+        $item = function (int $run) {
+            $row = $this->rows($run)['E1'];
+
+            return collect($this->api('GET', "payroll/runs/$run/results/{$row['id']}")->assertOk()->json('data.slip'))->where('item', 'I32')->sum(fn ($s) => (int) $s['amount']);
+        };
+        $run = $this->generate()->assertOk()->json('data.id');
+        $this->assertSame(2000000, $item($run));
+        $this->act($run, 'ungenerate')->assertOk();
+        // cut this month: the upload is paid instead, the decision keeps the current 2.000.000 for the next months
+        $this->income(DB::connection('hris')->table('employees')->where('employee_no', 'E1')->value('id'), '1500000', 'I32');
+        $this->assertSame(1500000, $item($this->generate()->assertOk()->json('data.id')));
+        $this->assertSame(2000000, $item($this->generate('2026-12')->assertOk()->json('data.id')));
+    }
+
     public function test_the_rule_check_shows_each_calculated_employee_of_the_month(): void
     {
         $this->employee('E1');

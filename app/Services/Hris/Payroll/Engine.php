@@ -301,7 +301,7 @@ class Engine
         $comp = array_map(fn ($c) => $this->data->isDeduction($c[0]) && Q::pos($c[1]) ? [$c[0], $c[1]->negated()] : $c, array_values(array_filter($scheduled, fn ($c) => ! $this->data->isIndividual($c[0]))));
         foreach ($this->data->individual($e['id'], Rules::last($p)) as $code => $amount) {
             // an Editable item in a salary decision (the old HRIS) is paid every month too; an upload of the month (Other Income) replaces it
-            $editable = strcasecmp((string) $this->data->item((string) $code, 'metode'), 'Editable') === 0;
+            $editable = strcasecmp((string) $this->data->item((string) $code, 'metode'), 'Editable') === 0 || $this->data->uploadReplaces((string) $code);
             if (($editable || $code === $rules->ik) && $this->data->hasUpload($e['id'], $p, (string) $code)) {
                 continue;
             }
@@ -379,7 +379,7 @@ class Engine
         $special = [$this->data->rules->tp, $this->data->rules->ik];
         foreach ($this->calculate($e['id'], $p)['comp'] as [$code, $amount]) {
             $system = (string) $this->data->item($code, 'sistem') !== '' && $code !== 'I52';
-            if (Q::pos($amount) && ! $system && ! in_array($code, $special, true) && ! $this->data->isDeduction($code) && strcasecmp((string) $this->data->item($code, 'metode'), 'Editable') !== 0) {
+            if (Q::pos($amount) && ! $system && ! in_array($code, $special, true) && ! $this->data->isDeduction($code) && strcasecmp((string) $this->data->item($code, 'metode'), 'Editable') !== 0 && ! $this->data->uploadReplaces($code)) {
                 $sum = Q::add($sum, $amount);
             }
         }

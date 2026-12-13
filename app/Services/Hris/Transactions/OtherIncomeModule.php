@@ -16,7 +16,9 @@ class OtherIncomeModule extends Module
         $item = $this->master('/komponen_gaji', $code) ?? [];
         $method = (string) ($item['metode'] ?? '');
         $tp = $code === $this->policies->value('pay', 'tp_code');
-        if ($method !== 'Editable' && ! $tp) {
+        // an Individual item with Monthly Upload Replaces = Yes: the upload replaces the current amount of that month (the user, 13-12-2026)
+        $replaces = strcasecmp($method, 'Individual') === 0 && ($item['upload_replaces'] ?? '') === 'Yes' && (string) ($item['sistem'] ?? '') === '';
+        if ($method !== 'Editable' && ! $tp && ! $replaces) {
             $system = (string) ($item['sistem'] ?? '');
             $use = $system !== '' ? ": it is calculated by $system" : (isset(self::WHERE[$method]) ? ': use '.self::WHERE[$method] : '');
 

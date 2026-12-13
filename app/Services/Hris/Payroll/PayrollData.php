@@ -414,6 +414,17 @@ class PayrollData
         return $this->item($code, 'iod') === 'Deduction';
     }
 
+    /**
+     * An Individual item whose current amount is set by Individual Salary Changes and paid every month, while an upload of a month
+     * (Other Income) replaces it for that month (master Monthly Upload Replaces = Yes; e.g. Premi Muatan, cut for a reason; the user, 13-12-2026).
+     */
+    public function uploadReplaces(string $code): bool
+    {
+        $m = $this->item($code);
+
+        return $m !== null && strcasecmp((string) ($m['metode'] ?? ''), 'Individual') === 0 && ($m['upload_replaces'] ?? '') === 'Yes' && ($m['sistem'] ?? '') === '';
+    }
+
     /** Set per employee with a salary decision: the Individual items and the performance allowance. */
     public function isIndividual(string $code): bool
     {

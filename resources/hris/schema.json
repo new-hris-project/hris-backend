@@ -1569,6 +1569,14 @@
       "Yes",
       "No"
      ]
+    },
+    "upload_replaces": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Yes",
+      "No"
+     ]
     }
    },
    "extra": [],
