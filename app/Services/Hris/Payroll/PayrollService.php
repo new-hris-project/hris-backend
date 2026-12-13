@@ -41,7 +41,15 @@ class PayrollService
     public function generate(object $user, string $type, string $code, string $period, array $companies, ?array $numbers, int $after = 0, ?int $limit = null, ?string $cutoff = null, array $opt = []): array
     {
         $setup = $type === 'THR' ? $this->setup($code) : null;
+        // only who can be in this payroll, not every employee of the years (19,000 in 2026: the THR went through all of them in parts of 200;
+        // the user, 13-12-2026: "jgn semua hal dilakukan terhadap 19 ribu data"): who has not left, who left from 12 months before the month
+        // (a carried salary, a THR or bonus of a leaver), who is in Monthly Salary Terminated Employee for the month, and who already has a result
+        $since = (new \DateTimeImmutable($period.'-01'))->modify('-12 months')->format('Y-m-d');
         $all = $this->scope->employees($user)->when($numbers !== null, fn ($q) => $q->whereIn('employees.employee_no', $numbers))->where('employees.id', '>', $after)
+            ->when($numbers === null, fn ($q) => $q->where(fn ($w) => $w->whereNull('employees.resign_date')->orWhere('employees.resign_date', '>=', $since)
+                ->orWhereIn('employees.id', fn ($s) => $s->select('employee_id')->from('transactions')->where('type', '/terminated_salary')->where('status', 'Posted')->where('period', $period))
+                ->orWhereIn('employees.id', fn ($s) => $s->select('r.employee_id')->from('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')
+                    ->where('p.type', $type)->where('p.code', $code)->where('p.period', $period)->where('r.status', '<>', 'Replaced'))))
             ->orderBy('employees.id')->when($limit !== null, fn ($q) => $q->limit($limit + 1))->pluck('employees.id')->all();
         $next = $limit !== null && count($all) > $limit ? $all[$limit - 1] : null;
         $ids = $this->lock($limit !== null ? array_slice($all, 0, $limit) : $all);
