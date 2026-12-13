@@ -54,7 +54,7 @@ return [
         // the same item can come more than once a month (only the performance allowance is once), so only an exact copy is refused
         'unique' => ['same' => ['kode_komponen_gaji', 'periode', 'upah', 'deskripsi'], 'label' => ['salary item', 'month', 'amount', 'description']],
         'date' => 'periode', 'period' => 'periode', 'description' => 'deskripsi',
-        'posting' => ['pay', 'post_oi'], 'positive' => ['upah'], 'resigned' => true,
+        'posting' => ['pay', 'post_oi'], 'resigned' => true,
         'line' => ['item' => 'kode_komponen_gaji', 'amount' => 'upah'],
     ],
     // Mantan Pegawai: Pasal 17 x bruto, BP 21 (the user, 12-12-2026); not a payroll month, so no 'payroll' key

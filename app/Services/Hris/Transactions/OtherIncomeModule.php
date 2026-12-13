@@ -18,6 +18,16 @@ class OtherIncomeModule extends Module
         $tp = $code === $this->policies->value('pay', 'tp_code');
         // an Individual item with Monthly Upload Replaces = Yes: the upload replaces the current amount of that month (the user, 13-12-2026)
         $replaces = strcasecmp($method, 'Individual') === 0 && ($item['upload_replaces'] ?? '') === 'Yes' && (string) ($item['sistem'] ?? '') === '';
+        // an item calculated by THR (T01, T04 ...): the amount of the THR month replaces the formula of THR & Bonus for this employee, 0 =
+        // no THR (the user, 13-12-2026: "diupload nol saja tanpa merubah setup THR"); the monthly payroll never pays it (Engine::monthly)
+        $thr = strcasecmp((string) ($item['sistem'] ?? ''), 'THR') === 0;
+        $amount = (string) ($data['upah'] ?? '');
+        if ($amount === '' || str_starts_with(ltrim($amount), '-') || (! $thr && ! preg_match('/[1-9]/', $amount))) {
+            return ['upah' => $thr ? 'Use 0 or a number above 0.' : 'Use a number above 0.'];
+        }
+        if ($thr) {
+            return [];
+        }
         if ($method !== 'Editable' && ! $tp && ! $replaces) {
             $system = (string) ($item['sistem'] ?? '');
             $use = $system !== '' ? ": it is calculated by $system" : (isset(self::WHERE[$method]) ? ': use '.self::WHERE[$method] : '');

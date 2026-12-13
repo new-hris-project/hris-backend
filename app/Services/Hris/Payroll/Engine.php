@@ -284,6 +284,10 @@ class Engine
             if (isset($bonus[$code])) {
                 continue;
             }
+            // an item calculated by THR uploaded for the THR month replaces the THR formula (OtherIncomeModule), never monthly pay
+            if (strcasecmp((string) $this->data->item((string) $code, 'sistem'), 'THR') === 0) {
+                continue;
+            }
             $comp[] = [$code, $this->data->isDeduction($code) ? $amount->negated() : $amount];
         }
         // the medical claims of ESS of the month (EssMedicalPull, not prorated)

@@ -630,6 +630,19 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertSame('0', (string) Q::n($total($thr)['loan'] ?? 0));
         $this->act($thr, 'ungenerate')->assertOk();
 
+        // an item calculated by THR uploaded as 0 in Other Income of the THR month: no THR for this employee, the setup unchanged, and
+        // the monthly payroll never pays a THR item (the user, 13-12-2026: "diupload nol saja tanpa merubah setup THR")
+        $this->api('POST', 'transactions', ['type' => '/ScreenSalaryAdjustment', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
+            'data' => ['periode' => '2026-11', 'kode_komponen_gaji' => 'T01', 'upah' => '-1']])->assertStatus(422);
+        $this->api('POST', 'transactions', ['type' => '/ScreenSalaryAdjustment', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
+            'data' => ['periode' => '2026-11', 'kode_komponen_gaji' => 'I12', 'upah' => '0']])->assertStatus(422)->assertJsonPath('errors.upah.0', 'Use a number above 0.');
+        $zero = $this->income($a, '0', 'T01');
+        $gen('THRA', [])->assertOk()->assertJsonPath('data.employees', 0);
+        $this->assertNotContains('T01', array_column($salary('2026-11')['comp'], 0));
+        foreach (['unpost', 'unapprove', 'cancel'] as $action) {
+            $this->api('POST', "transactions/$zero/$action", ['version' => $db->table('transactions')->where('id', $zero)->value('version'), 'reason' => 'test'])->assertOk();
+        }
+
         // a first payment of 25% in November, THR Lalu pays the rest in December
         $gen('THRA', ['pay_pct' => 25])->assertOk();
         $this->assertSame('2500000', (string) Q::n($total($thr)['total']));
