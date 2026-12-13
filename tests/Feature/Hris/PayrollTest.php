@@ -480,9 +480,18 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         // (the user, 13-12-2026)
         $res = fn (int $run) => app(PayrollService::class)->totals(DB::connection('hris')->table('payroll_results')->where('run_id', $run)->where('status', '<>', 'Replaced')->first());
         $this->assertSame('2026-11', $res($thr)['basePeriod']);
-        $salary = $res($this->generate()->assertOk()->json('data.id'));
+        $novRun = $this->generate()->assertOk()->json('data.id');
+        $salary = $res($novRun);
         $again = $res($this->generate('2026-11', ['type' => 'THR', 'code' => 'NTL', 'cutoff' => '2026-11-23'])->assertOk()->json('data.id'));
         $this->assertSame(['2026-11', (string) Q::n($salary['bruto'])], [$again['basePeriod'], (string) Q::n($again['month'])]);
+        // a THR of December: the posted November while December is not processed; December once it is processed first (the user,
+        // 13-12-2026: J05/T16 processed December before the THR)
+        $this->act($novRun, 'post')->assertOk();
+        $dec = $res($this->generate('2026-12', ['type' => 'THR', 'code' => 'NTL', 'cutoff' => '2026-12-20'])->assertOk()->json('data.id'));
+        $this->assertSame(['2026-11', (string) Q::n($salary['bruto'])], [$dec['basePeriod'], (string) Q::n($dec['month'])]);
+        $decSalary = $res($this->generate('2026-12')->assertOk()->json('data.id'));
+        $dec = $res($this->generate('2026-12', ['type' => 'THR', 'code' => 'NTL', 'cutoff' => '2026-12-20'])->assertOk()->json('data.id'));
+        $this->assertSame(['2026-12', (string) Q::n($decSalary['bruto'])], [$dec['basePeriod'], (string) Q::n($dec['month'])]);
     }
 
     public function test_thr_as_blue_policy_service_period_name_items_and_process_entry(): void
