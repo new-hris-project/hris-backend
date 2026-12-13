@@ -346,6 +346,12 @@ final class Thr
      */
     private function taxBase(int $employeeId, string $period): array
     {
+        // the posted salary of the month before when the employee has one (THR Natal 2026: 757 of 836 as Proint), else the salary of the
+        // THR month itself (a new hire; the user, 13-12-2026). The month before a January THR is in a closed year: January is used.
+        $before = (new \DateTimeImmutable($period.'-01'))->modify('-1 month')->format('Y-m');
+        if (substr($before, 0, 4) === substr($period, 0, 4) && ($posted = $this->data->posted($employeeId, $before)) !== null && isset($posted['bruto'])) {
+            return [$before, Q::n($posted['bruto'])];
+        }
         $own = $this->data->salaryBruto($employeeId, $period);
 
         return [$period, $own !== null ? Q::n($own) : $this->engine->monthBruto($employeeId, $period)];

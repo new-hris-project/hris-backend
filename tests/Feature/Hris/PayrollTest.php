@@ -669,7 +669,7 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertSame('10000000', (string) Q::n($t['total']));
         $tax = app(PayrollData::class)->load([$a], '2026')->tax;
         $ter = fn ($v) => Q::round(Q::pct($v, $tax->rate('A', $v)));
-        // the monthly income of the THR month itself, counted now (not the yearly tax of December) is the base (the user, 13-12-2026)
+        // no posted November: the monthly income of the THR month itself, counted now (not the yearly tax of December) is the base (the user, 13-12-2026)
         $this->assertSame('2026-12', $t['basePeriod']);
         $this->assertSame((string) Q::n($before['bruto']), (string) Q::n($t['month']));
         $this->assertSame((string) Q::sub($ter(Q::add($before['bruto'], 10000000)), $ter($before['bruto'])), (string) Q::n($t['pph']));
@@ -783,11 +783,11 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $thr = $this->generate('2026-12', ['type' => 'THR', 'code' => 'THRN', 'cutoff' => '2026-12-20'])->assertOk()->json('data.id');
         $t = $totals($thr);
         $this->assertTrue(Q::pos($t['total']));
-        // first the TER tax of the THR on the income of its own month (the user, 13-12-2026; a leaver has none in December)
+        // first the TER tax of the THR on the posted income of November (the month before), as Proint
         $tax = app(PayrollData::class)->load([$a], '2026')->tax;
         $ter = fn ($v) => Q::round(Q::pct($v, $tax->rate('A', $v)));
-        $this->assertSame('2026-12', $t['basePeriod']);
-        $this->assertSame((string) Q::sub($ter(Q::add($t['month'], $t['total'])), $ter($t['month'])), (string) Q::n($t['thrTer']));
+        $this->assertSame('2026-11', $t['basePeriod']);
+        $this->assertSame((string) Q::sub($ter(Q::add($n['bruto'], $t['total'])), $ter($n['bruto'])), (string) Q::n($t['thrTer']));
         // then the year again with the THR: what was really withheld (October and the final November) counts, not the monthly TER
         $f = $t['refinal'];
         $this->assertSame((string) Q::add($totals($oct)['pph'], $n['pph']), (string) Q::n($f['withheld']));
