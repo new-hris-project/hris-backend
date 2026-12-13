@@ -135,6 +135,8 @@ class BusinessTripTest extends HrisTestCase
         $this->assertSame([1, 3], array_column($narrow->invoke($c, $rows, [$in])['data']['data'], 'id'));
         $this->assertSame([1, 3], array_column($narrow->invoke($c, ['data' => $rows['data']['data']], [$in])['data'], 'id'));
         $this->assertNull($narrow->invoke($c, ['data' => ['id' => 9, 'nik' => $out]], [$in]));
+        // IDP / Talent Development / PDR name the employee nik_staff (pentest 13-12-2026)
+        $this->assertNull($narrow->invoke($c, ['data' => ['id' => 'TD1', 'nik_staff' => $out, 'nik_leader' => $in]], [$in]));
         $this->assertSame(['data' => ['id' => 9, 'nik' => $in]], $narrow->invoke($c, ['data' => ['id' => 9, 'nik' => $in]], [$in]));
     }
 

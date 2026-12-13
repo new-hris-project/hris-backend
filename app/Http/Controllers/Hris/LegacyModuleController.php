@@ -40,7 +40,7 @@ abstract class LegacyModuleController extends HrisController
     protected const CODE = '';
 
     /** the keys that hold an employee number in a request or in a row of the answer */
-    private const NIK_KEYS = ['nik', 'nik_penumpang', 'requester_nik', 'target_nik', 'employee_no'];
+    private const NIK_KEYS = ['nik', 'nik_penumpang', 'requester_nik', 'target_nik', 'employee_no', 'nik_staff'];
 
     /** routes that add up every employee (no row to cut): only a user without a data scope limit may use them (pentest 13-12-2026, #6) */
     private const ALL_EMPLOYEES = '#^(GET dashboard_|GET report_medical_rekap|GET log_generate_medical|POST (cron/)?generate_(medical|cuti)|POST regenerate_medical|POST ess_medical_template_generate_assignment|(POST|PUT|PATCH|DELETE) ess_mass_leave)#';
@@ -191,7 +191,7 @@ abstract class LegacyModuleController extends HrisController
 
         if (is_array($data) && $status < 400) {
             $data = $this->finish($name, $data);
-            if ($seen !== null && ! in_array($name, static::OPEN, true) && ! in_array($name, static::LOOKUP, true)) {
+            if ($seen !== null && ! in_array($name, static::LOOKUP, true)) {
                 $data = $this->narrow($data, $seen);
                 if ($data === null) {
                     return $this->fail(403, 'DATA_SCOPE', 'This record belongs to an employee outside your data scope.');
