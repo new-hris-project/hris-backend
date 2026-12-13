@@ -10,8 +10,20 @@ final class Thr
     /** THR Name "Tax of Terminated Employees": Mantan Pegawai (default) or Re-final (the user, 12-12-2026) */
     private string $leaverTax = 'Mantan Pegawai';
 
+    /** @var ?array{0:string, 1:BigRational} the salary the THR was taxed with at Generate, kept at Post */
+    private ?array $base = null;
+
     public function __construct(private PayrollData $data, private Engine $engine)
     {
+    }
+
+    /**
+     * Post uses the salary the THR was taxed with at Generate (Proint: the December salary is processed, the THR is processed, then the
+     * salary is processed again with the last changes; the THR tax does not change; the user, 13-12-2026). Null = choose it again.
+     */
+    public function keepBase(?array $totals): void
+    {
+        $this->base = isset($totals['basePeriod'], $totals['month']) ? [(string) $totals['basePeriod'], Q::n($totals['month'])] : null;
     }
 
     /** @return ?array<string, mixed> null = this employee gets nothing */
@@ -346,6 +358,9 @@ final class Thr
      */
     private function taxBase(int $employeeId, string $period): array
     {
+        if ($this->base !== null) {
+            return $this->base;
+        }
         // 1. the salary of the THR month when it is processed or posted before the THR (Proint: J05/T16 processed December first; the user,
         //    13-12-2026: "Ya, pakai Desember"); 2. else the posted salary of the month before (THR Natal 2026: 757 of 836 as Proint);
         // 3. else the salary of the THR month counted now (a new hire). The month before a January THR is in a closed year: January is used.

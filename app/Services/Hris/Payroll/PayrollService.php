@@ -147,6 +147,9 @@ class PayrollService
         $same = [];
         foreach ($rows as $old) {
             $e = $this->data->employee($old->employee_id, $run->period);
+            if ($run->type === 'THR') {
+                $thr->keepBase($this->totals($old));
+            }
             $totals = $run->type === 'THR' ? $thr->calculate($old->employee_id, $run->period, $setup)
                 : ($this->data->rules->eligible($e, $run->period) && $this->data->hasSalary($old->employee_id, $run->period) ? $engine->calculate($old->employee_id, $run->period) : null);
             if ($totals === null) {

@@ -490,8 +490,15 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $dec = $res($this->generate('2026-12', ['type' => 'THR', 'code' => 'NTL', 'cutoff' => '2026-12-20'])->assertOk()->json('data.id'));
         $this->assertSame(['2026-11', (string) Q::n($salary['bruto'])], [$dec['basePeriod'], (string) Q::n($dec['month'])]);
         $decSalary = $res($this->generate('2026-12')->assertOk()->json('data.id'));
-        $dec = $res($this->generate('2026-12', ['type' => 'THR', 'code' => 'NTL', 'cutoff' => '2026-12-20'])->assertOk()->json('data.id'));
+        $decThr = $this->generate('2026-12', ['type' => 'THR', 'code' => 'NTL', 'cutoff' => '2026-12-20'])->assertOk()->json('data.id');
+        $dec = $res($decThr);
         $this->assertSame(['2026-12', (string) Q::n($decSalary['bruto'])], [$dec['basePeriod'], (string) Q::n($dec['month'])]);
+        // Post keeps the salary the THR was taxed with at Generate, even when the salary is ungenerated after it (Proint: the salary is
+        // processed again after the THR; the user, 13-12-2026)
+        $this->act(DB::connection('hris')->table('payroll_runs')->where(['type' => 'Salary', 'period' => '2026-12'])->value('id'), 'ungenerate')->assertOk();
+        $this->act($decThr, 'post')->assertOk();
+        $posted = $res($decThr);
+        $this->assertSame(['2026-12', (string) Q::n($decSalary['bruto']), (string) Q::n($dec['pph'])], [$posted['basePeriod'], (string) Q::n($posted['month']), (string) Q::n($posted['pph'])]);
     }
 
     public function test_thr_as_blue_policy_service_period_name_items_and_process_entry(): void
