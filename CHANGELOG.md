@@ -73,6 +73,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **thr:** Tax of Terminated Employees gets TER as the default: a leaver whose tax period ended before the THR month is taxed as an employee and his final stays (as Proint; the user, 13-12-2026)
 - **violation:** TP Deduction Start month on a violation whose level lowers the performance allowance; Payroll Policy decides the months allowed: the running payroll month or the next (default) or from the running month without a limit; payroll uses the chosen month (the user, 13-12-2026)
 - **termination:** a business trip in ESS after the effective date blocks the termination
+- **pph:** Link to Payroll in PPh-21 Employee Define - Yes: the bruto, BPJS and PPh of the months of the PPh-21 Income Master come from it, not from the salary process (UAT 09-12-2026 point D, the user 13-12-2026); a month already processed stays locked
 
 ### Changed
 
@@ -131,7 +132,11 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **thr:** Other Income takes an item calculated by THR (T01, T04) for the THR month, also 0, as the override of the THR formula (0 = no THR) without changing the THR setup; the monthly payroll never pays it (the user, 13-12-2026)
 - **security:** data scope for the Medical run unpost and the old-module proxy (pentest #4, #6)
 - **security:** data scope also on open trip routes and on nik_staff records
+- **payroll:** December 2026 compare - TP right from the Start Date only for one not paid here before it (I31 1.43x for 10); each month judged by the cut-off of its own run (November days paid twice to 2 joiners of 15-11)
+- **payroll:** sequence guards - a salary month cannot be unposted/ungenerated while a later month is processed; a THR not after its month's salary is processed; New Employee unpost also blocked by a processed payroll (the user, 13-12-2026)
+- **payroll:** TP right from the effective date of the salary decision that gives it (not the Start Date); the carry follows last month's payroll (paid last month: start on the 1st; not paid: from the join date), not the cut-off; a PCN gives the Salary by Criteria amount of the new job from its date; New Employee criteria by the join date (the user, 13-12-2026)
 - **medical:** tolak approve OM pada klaim yang sudah disetujui
+- **idp:** require at least one development target
 
 ### Other
 

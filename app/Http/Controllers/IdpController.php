@@ -642,6 +642,11 @@ class IdpController extends BaseController
 
             return $this->jsonFalse($res);
         }
+        if (count($idp_targets) === 0) {
+            $res['message'] = 'Add at least one development target!';
+
+            return $this->jsonFalse($res);
+        }
         if (! in_array($tipe_idp, $this->tipe_idp_list)) {
             $res['message'] = "Tipe idp must be one of: '".implode("', '", $this->tipe_idp_list)."'";
 
