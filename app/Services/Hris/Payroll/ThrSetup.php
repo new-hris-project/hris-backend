@@ -223,7 +223,7 @@ final class ThrSetup
 
     /** The criteria of Member Type Criteria (Blue's "Group Member By") and the employee values they read. */
     public const CRITERIA = ['Company' => 'company', 'Organization' => 'department', 'Job Level' => 'level', 'Job Title' => 'title', 'Location' => 'location',
-        'Employment Type' => 'type', 'Religion' => 'religion'];
+        'Employment Type' => 'type', 'Religion' => 'religion', 'Business Group' => 'group'];
 
     /** Applies To of a THR setup: the field of the employee and the master of the codes. */
     public const APPLIES = ['Company' => ['company', '/perusahaan'], 'Work Location' => ['location', '/lokasi'], 'Business Group' => ['group', '/group_bisnis']];

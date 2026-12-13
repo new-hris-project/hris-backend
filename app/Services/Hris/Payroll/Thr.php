@@ -166,6 +166,8 @@ final class Thr
         }
         // Member Type Criteria (Blue's Allowance Group "Group Member By" + Member List; the user, 10-12-2026): the employee's values of the
         // chosen criteria, joined by ";", must be one of the ticked combinations
+        // the business group is the one of the employee's company (the user, 13-12-2026: THR Natal not for Sugarcane)
+        $e['group'] = (string) ($this->data->master('/perusahaan', (string) $e['company'])['kode_grup_bisnis'] ?? '');
         if ($member === 'Criteria' && ! isset(ThrSetup::members($t)[ThrSetup::memberKey($t, $e)])) {
             return null;
         }
