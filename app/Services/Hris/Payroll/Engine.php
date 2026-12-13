@@ -113,20 +113,24 @@ class Engine
     }
 
     /** The taxable income of a month without THR, for the THR tax: as posted, otherwise calculated now (the monthly TER base, also in December). */
-    public function monthBruto(int $employeeId, string $p): BigRational
+    public function monthBruto(int $employeeId, string $p, bool $noUploads = false): BigRational
     {
-        $posted = $this->data->posted($employeeId, $p);
+        $posted = $noUploads ? null : $this->data->posted($employeeId, $p);
         if ($posted !== null) {
             return Q::n($posted['bruto']);
         }
-        $before = $this->month;
+        $before = [$this->month, $this->noUploads];
         $this->month = $p;
+        $this->noUploads = $noUploads;
         try {
             return $this->monthly($this->data->employee($employeeId, $p), $p)['bruto'];
         } finally {
-            $this->month = $before;
+            [$this->month, $this->noUploads] = $before;
         }
     }
+
+    /** true: the month without its monthly uploads (Other Income), for the THR tax of the THR month (the user, 13-12-2026) */
+    private bool $noUploads = false;
 
     /**
      * The salary package of a month for the screen (Salary History): the basic salary and the fixed items of a whole
@@ -215,7 +219,7 @@ class Engine
             }
         }
         $bonus = $this->data->bonusCodes();
-        foreach ($this->data->other($e['id'], $p) as [$code, $amount]) {
+        foreach ($this->noUploads ? [] : $this->data->other($e['id'], $p) as [$code, $amount]) {
             // an Editable item of THR Setup (a bonus) is paid by THR & Bonus, not by the monthly payroll (the user, 05-12-2026)
             if (isset($bonus[$code])) {
                 continue;
@@ -302,7 +306,11 @@ class Engine
         foreach ($this->data->individual($e['id'], Rules::last($p)) as $code => $amount) {
             // an Editable item in a salary decision (the old HRIS) is paid every month too; an upload of the month (Other Income) replaces it
             $editable = strcasecmp((string) $this->data->item((string) $code, 'metode'), 'Editable') === 0 || $this->data->uploadReplaces((string) $code);
-            if (($editable || $code === $rules->ik) && $this->data->hasUpload($e['id'], $p, (string) $code)) {
+            // without the monthly uploads: an item paid by upload (Editable) is not in the month at all
+            if ($this->noUploads && $editable) {
+                continue;
+            }
+            if (($editable || $code === $rules->ik) && ! $this->noUploads && $this->data->hasUpload($e['id'], $p, (string) $code)) {
                 continue;
             }
             if (($this->data->isIndividual((string) $code) || $editable) && ! Q::zero($amount)) {

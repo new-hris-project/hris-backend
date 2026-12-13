@@ -164,6 +164,12 @@ class PayrollTest extends HrisTestCase
         $this->income(DB::connection('hris')->table('employees')->where('employee_no', 'E1')->value('id'), '1500000', 'I32');
         $this->assertSame(1500000, $item($this->generate()->assertOk()->json('data.id')));
         $this->assertSame(2000000, $item($this->generate('2026-12')->assertOk()->json('data.id')));
+        // the THR tax of the month takes the month without its upload items (the user, 13-12-2026: "Ya, tanpa upload")
+        $eid = (int) DB::connection('hris')->table('employees')->where('employee_no', 'E1')->value('id');
+        $data = app(\App\Services\Hris\Payroll\PayrollData::class)->load([$eid], '2026');
+        $engine = new \App\Services\Hris\Payroll\Engine($data);
+        $full = $engine->monthBruto($eid, '2026-11');
+        $this->assertSame((string) Q::n($full)->minus(1500000), (string) Q::n($engine->monthBruto($eid, '2026-11', true)));
     }
 
     public function test_the_rule_check_shows_each_calculated_employee_of_the_month(): void

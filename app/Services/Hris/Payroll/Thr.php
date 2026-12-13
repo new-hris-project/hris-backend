@@ -364,16 +364,17 @@ final class Thr
         // 1. the salary of the THR month when it is processed or posted before the THR (Proint: J05/T16 processed December first; the user,
         //    13-12-2026: "Ya, pakai Desember"); 2. else the posted salary of the month before (THR Natal 2026: 757 of 836 as Proint);
         // 3. else the salary of the THR month counted now (a new hire). The month before a January THR is in a closed year: January is used.
-        $own = $this->data->salaryBruto($employeeId, $period);
-        if ($own !== null) {
-            return [$period, Q::n($own)];
+        // the THR month is taken without its monthly uploads (Other Income, e.g. Insentif Kinerja): Proint taxed the THR before the
+        // uploads of the month (J05/T16 THR Natal 2026: 76 of 96 as Proint; the user, 13-12-2026: "Ya, tanpa upload")
+        if ($this->data->salaryBruto($employeeId, $period) !== null) {
+            return [$period, $this->engine->monthBruto($employeeId, $period, true)];
         }
         $before = (new \DateTimeImmutable($period.'-01'))->modify('-1 month')->format('Y-m');
         if (substr($before, 0, 4) === substr($period, 0, 4) && ($posted = $this->data->posted($employeeId, $before)) !== null && isset($posted['bruto'])) {
             return [$before, Q::n($posted['bruto'])];
         }
 
-        return [$period, $this->engine->monthBruto($employeeId, $period)];
+        return [$period, $this->engine->monthBruto($employeeId, $period, true)];
     }
 
     private function taxed(array $e, int $employeeId, string $period, BigRational $total, array $parts, array $info, ?BigRational $paid = null): array
