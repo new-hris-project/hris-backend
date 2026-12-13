@@ -902,8 +902,18 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $n = $totals($nov);
         $withheld = Q::add($totals($oct)['pph'], $n['pph']);
 
-        // THR by default: Pasal 17 x bruto (5% below 60 million), no re-final
+        // THR by default (TER, as Proint; the user, 13-12-2026): the final of November stays, the THR is taxed as an employee
         $thr = $this->generate('2026-12', ['type' => 'THR', 'code' => 'THRN', 'cutoff' => '2026-12-20'])->assertOk()->json('data.id');
+        $t = $totals($thr);
+        $this->assertArrayNotHasKey('refinal', $t);
+        $this->assertArrayNotHasKey('mantan', $t);
+        $tax = app(\App\Services\Hris\Payroll\PayrollData::class)->load([$a], '2026')->tax;
+        $ter = fn ($v) => Q::round(Q::pct($v, $tax->rate($t['cat'], $v)));
+        $this->assertSame((string) Q::sub($ter(Q::add($t['month'], $t['total'])), $ter($t['month'])), (string) Q::n($t['pph']));
+        // THR Name with Mantan Pegawai: Pasal 17 x bruto (5% below 60 million), no re-final
+        $this->act($thr, 'ungenerate')->assertOk();
+        DB::connection('hris')->table('module_records')->insert(app(ModuleStore::class)->columns('/thr_setup', 'THRM', ['kode' => 'THRM', 'leaver_tax' => 'Mantan Pegawai'] + $setup) + ['collection' => '/thr_setup', 'record_key' => 'THRM', 'status' => 'Active', 'created_at' => HrisTime::now()]);
+        $thr = $this->generate('2026-12', ['type' => 'THR', 'code' => 'THRM', 'cutoff' => '2026-12-20'])->assertOk()->json('data.id');
         $t = $totals($thr);
         $this->assertArrayNotHasKey('refinal', $t);
         $this->assertSame((string) Q::round(Q::pct($t['total'], 5)), (string) Q::n($t['pph']));

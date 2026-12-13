@@ -7,8 +7,11 @@ use Brick\Math\BigRational;
 /** THR by the THR Setup: who gets it, the length of service at the cut-off date, the amounts and the monthly tax. */
 final class Thr
 {
-    /** THR Name "Tax of Terminated Employees": Mantan Pegawai (default) or Re-final (the user, 12-12-2026) */
-    private string $leaverTax = 'Mantan Pegawai';
+    /**
+     * THR Name "Tax of Terminated Employees": TER (the default: as an employee, TER of the month with and without the THR, the final of the
+     * resign month stays; as Proint, the user, 13-12-2026), Mantan Pegawai or Re-final (the user, 12-12-2026)
+     */
+    private string $leaverTax = 'TER';
 
     /** @var ?array{0:string, 1:BigRational} the salary the THR was taxed with at Generate, kept at Post */
     private ?array $base = null;
@@ -31,7 +34,7 @@ final class Thr
     {
         $e = $this->data->employee($employeeId, $period);
         $cut = (string) $t['cutoff'];
-        $this->leaverTax = ($t['leaver_tax'] ?? '') === 'Re-final' ? 'Re-final' : 'Mantan Pegawai';
+        $this->leaverTax = in_array($t['leaver_tax'] ?? '', ['Re-final', 'Mantan Pegawai'], true) ? $t['leaver_tax'] : 'TER';
         // Applies To (the user, 13-12-2026: the THR is registered for companies, work locations or business groups, e.g. THR Natal without
         // Sugarcane, which is paid once a year at Idul Fitri): only employees whose value on the period is one of the codes
         if (! ThrSetup::applies($t, $e, fn (string $company) => (string) ($this->data->master('/perusahaan', $company)['kode_grup_bisnis'] ?? ''))) {
@@ -390,7 +393,12 @@ final class Thr
         // Pasal 17 x the bruto of the tax period, BP 21, the 1721-A1 does not change; the default) or by taxing the year again (Re-final, the
         // 1721-A1 is corrected; only in the year of the resignation, a closed year is always Mantan Pegawai)
         // the tax period of a leaver ends in the resign month, or later when his PPh 21 Template ends later (PayrollData::taxEnd)
+        // TER: someone whose tax period ended before the THR month (the final was done) is taxed as an employee, the final stays (as
+        // Proint, the user, 13-12-2026); a PPh 21 Template that ends later still moves the final to the THR month
         $resign = $this->data->taxEnd($e);
+        if ($this->leaverTax === 'TER' && $resign !== '' && $resign < $period) {
+            return $out;
+        }
         if ($resign !== '' && $resign < $period && ($this->leaverTax !== 'Re-final' || substr($resign, 0, 4) !== substr($period, 0, 4))) {
             $m = $this->data->formerTax($employeeId, $period, $total);
 

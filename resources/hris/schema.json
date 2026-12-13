@@ -7468,6 +7468,7 @@
      "required": false,
      "type": "sel",
      "options": [
+      "TER",
       "Mantan Pegawai",
       "Re-final"
      ]
