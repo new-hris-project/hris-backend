@@ -129,7 +129,41 @@ class Engine
         }
     }
 
-    /** true: the month without its monthly uploads (Other Income), for the THR tax of the THR month (the user, 13-12-2026) */
+    /**
+     * The taxed upload items of type Non Upah of a result of month $p: the THR tax base is the wages without the monthly uploads that
+     * are not wages (the user, 13-12-2026: "Upah itu seluruh komponen di Wages yg dikenakan PPh21", "Ya, tanpa upload"; Insentif
+     * Kinerja is an upload and Non Upah; THR Natal 2026: as Proint).
+     */
+    public function nonWagesTaxed(int $id, string $p, array $result): BigRational
+    {
+        $taxed = $this->data->taxItems($id, $p);
+        $sum = Q::n(0);
+        foreach (array_merge((array) ($result['comp'] ?? []), (array) ($result['allow'] ?? [])) as $c) {
+            if (! is_array($c) || ! isset($c[0], $c[1])) {
+                continue;
+            }
+            $code = (string) $c[0];
+            $upload = $this->nonWageUpload($code);
+            $isTaxed = $taxed !== null ? isset($taxed[strtoupper($code)]) : $this->data->item($code, 'pph21') !== 'Not taxable';
+            if ($upload && $isTaxed && Q::pos(Q::n($c[1]))) {
+                $sum = Q::add($sum, Q::n($c[1]));
+            }
+        }
+
+        return $sum;
+    }
+
+    /**
+     * An upload item (Editable or upload replaces) that is not wages (Non Upah), e.g. Insentif Kinerja: not in the THR tax base. Biaya
+     * Lokasi (Non Upah, by criteria) and the wages uploads (overtime, Tunjangan Prestasi) stay, as Proint (13-12-2026).
+     */
+    private function nonWageUpload(string $code): bool
+    {
+        return strcasecmp((string) $this->data->item($code, 'type'), 'Non Upah') === 0
+            && (strcasecmp((string) $this->data->item($code, 'metode'), 'Editable') === 0 || $this->data->uploadReplaces($code));
+    }
+
+    /** true: the month without its upload items that are not wages, for the THR tax of the THR month (the user, 13-12-2026) */
     private bool $noUploads = false;
 
     /**
@@ -219,7 +253,10 @@ class Engine
             }
         }
         $bonus = $this->data->bonusCodes();
-        foreach ($this->noUploads ? [] : $this->data->other($e['id'], $p) as [$code, $amount]) {
+        foreach ($this->data->other($e['id'], $p) as [$code, $amount]) {
+            if ($this->noUploads && $this->nonWageUpload((string) $code)) {
+                continue;
+            }
             // an Editable item of THR Setup (a bonus) is paid by THR & Bonus, not by the monthly payroll (the user, 05-12-2026)
             if (isset($bonus[$code])) {
                 continue;
@@ -307,10 +344,10 @@ class Engine
             // an Editable item in a salary decision (the old HRIS) is paid every month too; an upload of the month (Other Income) replaces it
             $editable = strcasecmp((string) $this->data->item((string) $code, 'metode'), 'Editable') === 0 || $this->data->uploadReplaces((string) $code);
             // without the monthly uploads: an item paid by upload (Editable) is not in the month at all
-            if ($this->noUploads && $editable) {
+            if ($this->noUploads && $this->nonWageUpload((string) $code)) {
                 continue;
             }
-            if (($editable || $code === $rules->ik) && ! $this->noUploads && $this->data->hasUpload($e['id'], $p, (string) $code)) {
+            if (($editable || $code === $rules->ik) && $this->data->hasUpload($e['id'], $p, (string) $code)) {
                 continue;
             }
             if (($this->data->isIndividual((string) $code) || $editable) && ! Q::zero($amount)) {

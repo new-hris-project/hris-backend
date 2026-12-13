@@ -490,21 +490,17 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $salary = $res($novRun);
         $again = $res($this->generate('2026-11', ['type' => 'THR', 'code' => 'NTL', 'cutoff' => '2026-11-23'])->assertOk()->json('data.id'));
         $this->assertSame(['2026-11', (string) Q::n($salary['bruto'])], [$again['basePeriod'], (string) Q::n($again['month'])]);
-        // a THR of December: the posted November while December is not processed; December once it is processed first (the user,
-        // 13-12-2026: J05/T16 processed December before the THR)
         $this->act($novRun, 'post')->assertOk();
-        $dec = $res($this->generate('2026-12', ['type' => 'THR', 'code' => 'NTL', 'cutoff' => '2026-12-20'])->assertOk()->json('data.id'));
-        $this->assertSame(['2026-11', (string) Q::n($salary['bruto'])], [$dec['basePeriod'], (string) Q::n($dec['month'])]);
-        $decSalary = $res($this->generate('2026-12')->assertOk()->json('data.id'));
+        $this->generate('2026-12')->assertOk();
         $decThr = $this->generate('2026-12', ['type' => 'THR', 'code' => 'NTL', 'cutoff' => '2026-12-20'])->assertOk()->json('data.id');
         $dec = $res($decThr);
-        $this->assertSame(['2026-12', (string) Q::n($decSalary['bruto'])], [$dec['basePeriod'], (string) Q::n($dec['month'])]);
-        // Post keeps the salary the THR was taxed with at Generate, even when the salary is ungenerated after it (Proint: the salary is
-        // processed again after the THR; the user, 13-12-2026)
+        $this->assertSame(['2026-11', (string) Q::n($salary['bruto'])], [$dec['basePeriod'], (string) Q::n($dec['month'])]);
+        // Post keeps the salary the THR was taxed with at Generate, even when November is unposted after it (the user, 13-12-2026)
         $this->act(DB::connection('hris')->table('payroll_runs')->where(['type' => 'Salary', 'period' => '2026-12'])->value('id'), 'ungenerate')->assertOk();
+        $this->act($novRun, 'unpost')->assertOk();
         $this->act($decThr, 'post')->assertOk();
         $posted = $res($decThr);
-        $this->assertSame(['2026-12', (string) Q::n($decSalary['bruto']), (string) Q::n($dec['pph'])], [$posted['basePeriod'], (string) Q::n($posted['month']), (string) Q::n($posted['pph'])]);
+        $this->assertSame(['2026-11', (string) Q::n($salary['bruto']), (string) Q::n($dec['pph'])], [$posted['basePeriod'], (string) Q::n($posted['month']), (string) Q::n($posted['pph'])]);
     }
 
     public function test_thr_as_blue_policy_service_period_name_items_and_process_entry(): void

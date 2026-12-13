@@ -361,17 +361,13 @@ final class Thr
         if ($this->base !== null) {
             return $this->base;
         }
-        // 1. the salary of the THR month when it is processed or posted before the THR (Proint: J05/T16 processed December first; the user,
-        //    13-12-2026: "Ya, pakai Desember"); 2. else the posted salary of the month before (THR Natal 2026: 757 of 836 as Proint);
-        // 3. else the salary of the THR month counted now (a new hire). The month before a January THR is in a closed year: January is used.
-        // the THR month is taken without its monthly uploads (Other Income, e.g. Insentif Kinerja): Proint taxed the THR before the
-        // uploads of the month (J05/T16 THR Natal 2026: 76 of 96 as Proint; the user, 13-12-2026: "Ya, tanpa upload")
-        if ($this->data->salaryBruto($employeeId, $period) !== null) {
-            return [$period, $this->engine->monthBruto($employeeId, $period, true)];
-        }
+        // the wages without the monthly uploads (the user, 13-12-2026: "Ya, tanpa upload"; the current salary, as the Current columns of
+        // Salary Analysis): 1. the posted salary of the month before less its taxed upload items (Editable, e.g. Insentif Kinerja); THR
+        // Natal 2026: 826 of 836 as Proint, without processing December first; 2. else the THR month counted now without its uploads (a new
+        // hire). The month before a January THR is in a closed year: January is used.
         $before = (new \DateTimeImmutable($period.'-01'))->modify('-1 month')->format('Y-m');
         if (substr($before, 0, 4) === substr($period, 0, 4) && ($posted = $this->data->posted($employeeId, $before)) !== null && isset($posted['bruto'])) {
-            return [$before, Q::n($posted['bruto'])];
+            return [$before, Q::max(0, Q::sub(Q::n($posted['bruto']), $this->engine->nonWagesTaxed($employeeId, $before, $posted)))];
         }
 
         return [$period, $this->engine->monthBruto($employeeId, $period, true)];
