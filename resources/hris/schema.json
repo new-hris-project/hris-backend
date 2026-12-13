@@ -7383,9 +7383,19 @@
      "required": false,
      "type": "text"
     },
-    "excl_group": {
+    "scope_by": {
      "required": false,
-     "type": "text"
+     "type": "sel",
+     "options": [
+      "All employees",
+      "Company",
+      "Work Location",
+      "Business Group"
+     ]
+    },
+    "scope_codes": {
+     "required": false,
+     "type": "area"
     },
     "tka_rule": {
      "required": false,

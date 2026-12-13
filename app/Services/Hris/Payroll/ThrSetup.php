@@ -225,6 +225,27 @@ final class ThrSetup
     public const CRITERIA = ['Company' => 'company', 'Organization' => 'department', 'Job Level' => 'level', 'Job Title' => 'title', 'Location' => 'location',
         'Employment Type' => 'type', 'Religion' => 'religion'];
 
+    /** Applies To of a THR setup: the field of the employee and the master of the codes. */
+    public const APPLIES = ['Company' => ['company', '/perusahaan'], 'Work Location' => ['location', '/lokasi'], 'Business Group' => ['group', '/group_bisnis']];
+
+    /** @return list<string> the codes of Applies To, upper case */
+    public static function scopeCodes(array $t): array
+    {
+        return array_values(array_unique(array_filter(array_map(fn ($x) => strtoupper(trim($x)), preg_split('/[,;\s]+/', (string) ($t['scope_codes'] ?? ''))), fn ($x) => $x !== '')));
+    }
+
+    /** The employee is one of Applies To (All employees, or nothing chosen = everyone). @param callable(string):string $group business group of a company */
+    public static function applies(array $t, array $e, callable $group): bool
+    {
+        $by = (string) ($t['scope_by'] ?? '');
+        if (! isset(self::APPLIES[$by])) {
+            return true;
+        }
+        $value = $by === 'Business Group' ? $group((string) ($e['company'] ?? '')) : (string) ($e[self::APPLIES[$by][0]] ?? '');
+
+        return in_array(strtoupper(trim($value)), self::scopeCodes($t), true);
+    }
+
     /** @return list<string> the chosen criteria, in the order of CRITERIA */
     public static function memberBy(array $t): array
     {

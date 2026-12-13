@@ -20,10 +20,9 @@ final class Thr
         $e = $this->data->employee($employeeId, $period);
         $cut = (string) $t['cutoff'];
         $this->leaverTax = ($t['leaver_tax'] ?? '') === 'Re-final' ? 'Re-final' : 'Mantan Pegawai';
-        // business groups that get no THR from this setup, by the company on the cut-off date (the user, 13-12-2026: Sugarcane is paid once
-        // a year at Idul Fitri, not at Christmas)
-        $groups = array_filter(array_map(fn ($x) => strtoupper(trim($x)), explode(',', (string) ($t['excl_group'] ?? ''))), fn ($x) => $x !== '');
-        if ($groups && in_array(strtoupper((string) ($this->data->master('/perusahaan', (string) $e['company'])['kode_grup_bisnis'] ?? '')), $groups, true)) {
+        // Applies To (the user, 13-12-2026: the THR is registered for companies, work locations or business groups, e.g. THR Natal without
+        // Sugarcane, which is paid once a year at Idul Fitri): only employees whose value on the period is one of the codes
+        if (! ThrSetup::applies($t, $e, fn (string $company) => (string) ($this->data->master('/perusahaan', $company)['kode_grup_bisnis'] ?? ''))) {
             return null;
         }
         if (($t['member'] ?? '') !== '') {

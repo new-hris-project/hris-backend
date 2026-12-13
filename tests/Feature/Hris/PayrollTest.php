@@ -430,9 +430,10 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertSame((string) Q::sub($m['terAll'], $t['pph']), (string) Q::n($m['pph']));
     }
 
-    public function test_thr_skips_the_excluded_business_groups(): void
+    public function test_thr_applies_to_the_chosen_business_groups(): void
     {
-        // the user, 13-12-2026: Sugarcane gets THR once a year at Idul Fitri, so THR Natal leaves its business group out
+        // the user, 13-12-2026: a THR is registered for companies, work locations or business groups; THR Natal is not for Sugarcane,
+        // which is paid once a year at Idul Fitri
         $this->employee('E1', '10000000');
         $this->employee('E2', '6000000', ['company_code' => 'J26']);
         $this->master('/group_bisnis', 'SGN', ['kode' => 'SGN']);
@@ -440,8 +441,11 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->master('/komponen_gaji', 'T01', ['metode' => 'Individual', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No']);
         $setup = ['kode' => 'NTL', 'nama' => 'THR Natal', 'jenis' => 'THR', 'komponen' => 'T01 = I01', 'ref_date' => 'Join Date', 'prorata' => 'Days worked / 365', 'tka_rule' => 'Not paid'];
         $add = fn (array $d) => $this->api('POST', 'modules/records', ['collection' => '/thr_setup', 'request_id' => (string) Str::uuid(), 'data' => $d + $setup]);
-        $this->assertStringContainsString('XYZ is not a code of the Business Group master', $add(['excl_group' => 'SGN,XYZ'])->assertStatus(422)->json('message'));
-        $r = $add(['excl_group' => 'SGN'])->assertStatus(201)->json('data');
+        $this->master('/group_bisnis', 'AGR', ['kode' => 'AGR']);
+        $this->master('/perusahaan', 'O01', ['kode' => 'O01', 'kode_grup_bisnis' => 'AGR']);
+        $this->assertStringContainsString('XYZ is not an active code', $add(['scope_by' => 'Business Group', 'scope_codes' => 'AGR,XYZ'])->assertStatus(422)->json('message'));
+        $this->assertStringContainsString('choose at least one code', $add(['scope_by' => 'Company', 'scope_codes' => ''])->assertStatus(422)->json('message'));
+        $r = $add(['scope_by' => 'Business Group', 'scope_codes' => 'agr'])->assertStatus(201)->json('data');
         if ($r['status'] !== 'Active') {
             $r = $this->api('POST', "modules/records/{$r['id']}/status", ['version' => $r['version'], 'status' => 'Approved'])->assertOk()->json('data');
             $this->api('POST', "modules/records/{$r['id']}/status", ['version' => $r['version'], 'status' => 'Active'])->assertOk();

@@ -368,10 +368,16 @@ class ModuleController extends HrisController
         if ($collection !== '/thr_setup') {
             return;
         }
-        // Excluded Business Groups: codes of the Business Group master (the user, 13-12-2026)
-        foreach (array_filter(array_map('trim', explode(',', (string) ($data['excl_group'] ?? ''))), fn ($x) => $x !== '') as $g) {
-            if (! $this->db()->table('master_records')->where('collection', '/group_bisnis')->where('record_key', strtoupper($g))->where('status', '!=', 'Deleted')->exists()) {
-                throw new HrisStop(422, 'THR_SETUP', "Excluded Business Groups: $g is not a code of the Business Group master.");
+        // Applies To: the codes of the chosen master (the user, 13-12-2026)
+        $by = (string) ($data['scope_by'] ?? '');
+        if (isset(ThrSetup::APPLIES[$by])) {
+            $codes = ThrSetup::scopeCodes($data);
+            if (! $codes) {
+                throw new HrisStop(422, 'THR_SETUP', "Applies To $by: choose at least one code.");
+            }
+            $known = $this->db()->table('master_records')->where('collection', ThrSetup::APPLIES[$by][1])->where('status', 'Active')->whereIn('record_key', $codes)->pluck('record_key')->map(fn ($x) => strtoupper((string) $x))->all();
+            if ($missing = array_diff($codes, $known)) {
+                throw new HrisStop(422, 'THR_SETUP', 'Applies To '.$by.': '.implode(', ', $missing).' is not an active code of its master.');
             }
         }
         $items = $this->db()->table('master_records')->where('collection', '/komponen_gaji')->where('status', '!=', 'Deleted')->pluck('record_key')->flip()->all();
