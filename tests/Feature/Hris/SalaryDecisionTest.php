@@ -190,6 +190,8 @@ class SalaryDecisionTest extends HrisTestCase
         $this->api('GET', "employees/{$this->e1}")->assertJsonPath('data.employee.base_salary', '7319001')->assertJsonPath('data.employee.salary_items.I31', '7319002');
         $this->api('GET', 'salaries?date=2026-11-01')->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('data.0', ['employee_no' => 'E1', 'basic' => '7319001', 'items' => ['I31' => '7319002'], 'template' => null]);
         $this->api('GET', 'salaries?date=2026-10-31')->assertOk()->assertJsonPath('data.0.basic', '5000000');
+        // one employee only (the Individual Salary Changes form)
+        $this->api('GET', 'salaries?date=2026-11-01&employee_no=E1')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.employee_no', 'E1');
         $this->api('GET', 'salaries')->assertStatus(422);
         foreach (['transactions', 'transaction_lines', 'employees', 'audit_logs', 'employee_assignments'] as $table) {
             foreach (DB::connection('hris')->table($table)->get() as $row) {

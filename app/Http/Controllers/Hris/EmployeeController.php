@@ -129,13 +129,15 @@ class EmployeeController extends HrisController
     /** The salary in force on a date, within the data scope, for the salary menus. */
     public function salaries(Request $request)
     {
-        $v = $request->validate(['date' => ['required', 'date_format:Y-m-d']]);
+        // employee_no: only that employee (the Individual Salary Changes form needs one, not the whole company; the user, 13-12-2026)
+        $v = $request->validate(['date' => ['required', 'date_format:Y-m-d'], 'employee_no' => ['nullable', 'string', 'max:30']]);
         $menu = config('hris_employee.salary_menu');
         $open = $this->schema->menus($menu)['open'];
         if (! $this->access->canOpen($this->user($request), [...$open, '/severance'])) {
             $this->allow($request, SalaryService::TYPE, $this->schema->transaction(SalaryService::TYPE)['menus']['open']);
         }
-        $no = $this->scope->employees($this->user($request))->orderBy('employees.employee_no')->pluck('employees.employee_no', 'employees.id');
+        $no = $this->scope->employees($this->user($request))->when($v['employee_no'] ?? null, fn ($q, $x) => $q->where('employees.employee_no', $x))
+            ->orderBy('employees.employee_no')->pluck('employees.employee_no', 'employees.id');
         $all = app(SalaryService::class)->all($no->keys()->all(), $v['date']);
 
         $template = $this->db()->table('employee_assignments')->where('type', 'SALARY_TEMPLATE')->where('is_active', true)->whereIn('employee_id', $no->keys())
