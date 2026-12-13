@@ -131,6 +131,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **thr:** Other Income takes an item calculated by THR (T01, T04) for the THR month, also 0, as the override of the THR formula (0 = no THR) without changing the THR setup; the monthly payroll never pays it (the user, 13-12-2026)
 - **security:** data scope for the Medical run unpost and the old-module proxy (pentest #4, #6)
 - **security:** data scope also on open trip routes and on nik_staff records
+- **medical:** tolak approve OM pada klaim yang sudah disetujui
 
 ### Other
 

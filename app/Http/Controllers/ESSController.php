@@ -1166,6 +1166,11 @@ class ESSController extends BaseController
             return $this->jsonFalse($res);
         }
 
+        if ($trn_medical->approved_hrd_at) {
+            $res['message'] = 'Medical has already been approved';
+            return $this->jsonFalse($res);
+        }
+
         // klaim dari saldo template: aturan dicek ulang (mis. anak sudah menikah sejak submit), gagal = approve diblokir dengan alasannya, klaim tidak otomatis ditolak
         $batas_klaim = $this->cek_ulang_klaim_template($trn_medical, $template, $reason);
         if ($template && $batas_klaim === null) {
