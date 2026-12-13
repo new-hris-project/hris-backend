@@ -583,6 +583,35 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertNotNull($b);
     }
 
+    public function test_the_tp_right_starts_at_the_start_date_only_for_one_not_paid_here_before(): void
+    {
+        // December 2026: the Start Date of most employees is the end of the probation; only one who came from another payroll
+        // (Non-staff to Staff, no salary here before the Start Date) has the TP right from the Start Date
+        $db = DB::connection('hris');
+        $a = $this->employee('E1', '10000000', ['join_date' => '2026-08-18', 'start_date' => '2026-11-18']);
+        $b = $this->employee('E2', '10000000', ['join_date' => '2025-07-01', 'start_date' => '2026-11-01']);
+        $run = $db->table('payroll_runs')->insertGetId(['type' => 'Salary', 'period' => '2026-09', 'status' => 'Posted', 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
+        $db->table('payroll_results')->insert(['run_id' => $run, 'employee_id' => $a, 'status' => 'Posted', 'created_at' => HrisTime::now(),
+            'totals_encrypted' => app(\App\Services\Hris\SalaryVault::class)->seal(\App\Services\Hris\SalaryVault::purpose('payroll_results.totals', $a), '{}')]);
+        $data = app(\App\Services\Hris\Payroll\PayrollData::class)->load([$a, $b], '2026');
+        $engine = new \App\Services\Hris\Payroll\Engine($data);
+        $this->assertSame('2026-08-18', $engine->tpFrom($data->employee($a, '2026-12'), 2026));
+        $this->assertSame('2026-11-01', $engine->tpFrom($data->employee($b, '2026-12'), 2026));
+    }
+
+    public function test_a_month_is_judged_by_the_cut_off_of_its_own_run(): void
+    {
+        // December 2026 (cut-off 13-12) paid again the November days of two employees who joined on 15-11, which November
+        // (cut-off 15-11) had already paid
+        $rules = new \App\Services\Hris\Payroll\Rules(config('hris.policy_default.pay'), []);
+        $dec = $rules->withMonthCutoffs(['2026-11' => 16])->withCutoffDate('2026-12-13');
+        $this->assertTrue(\App\Services\Hris\Payroll\Q::zero($dec->plan('2026-11-15', null, '2026-12')['carry']));
+        $this->assertFalse(\App\Services\Hris\Payroll\Q::zero($dec->plan('2026-11-16', null, '2026-12')['carry']));
+        $this->assertTrue($dec->plan('2026-12-14', null, '2026-12')['deferred']);
+        // without a run of its own the month keeps the cut-off of the policy (16)
+        $this->assertTrue(\App\Services\Hris\Payroll\Q::zero($rules->withCutoffDate('2026-12-13')->plan('2026-11-15', null, '2026-12')['carry']));
+    }
+
     public function test_thr_process_entry_loan_thr_lalu_and_payment_monthly(): void
     {
         $a = $this->employee('E1', '10000000');

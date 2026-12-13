@@ -78,6 +78,13 @@ class PayrollData
         $this->salaryBrutos = [];
         $this->masters();
         $db = $this->db();
+        // the cut-off day of each month by the cut-off date of its own salary run (Rules::withMonthCutoffs)
+        $days = [];
+        foreach ($db->table('payroll_runs')->where('type', 'Salary')->whereNotNull('cutoff_date')->whereBetween('period', [((int) $year - 1).'-12', $year.'-12'])
+            ->orderBy('id')->get(['period', 'cutoff_date']) as $r) {
+            $days[$r->period] = min(32, max(1, (int) substr((string) $r->cutoff_date, 8, 2) + 1));
+        }
+        $this->rules = $this->rules->withMonthCutoffs($days);
         $this->postedMonths = array_flip($db->table('payroll_runs')->where('type', 'Salary')->whereIn('status', ['Posted', 'Transferred', 'Paid'])->whereBetween('period', [$year.'-01', $year.'-12'])->distinct()->pluck('period')->all());
         foreach ($db->table('employees')->where('employee_no', 'not like', '~%')->when($ids !== null, fn ($q) => $q->whereIn('id', $ids))->orderBy('id')->get() as $e) {
             $this->employees[$e->id] = [
@@ -1174,6 +1181,7 @@ class PayrollData
         $all = fn (string $c) => array_values($this->masters[$c]);
         $this->rules = new Rules(array_merge(config('hris.policy_default.pay'), array_filter($this->policies->get('pay'), fn ($v) => $v !== null && $v !== '')),
             array_filter(array_map(fn ($h) => (string) ($h['tanggal'] ?? ''), $all('/trn_hari_libur'))));
+
         $this->taxPolicy = array_merge(config('hris.policy_default.pph'), array_filter($this->policies->get('pph'), fn ($v) => $v !== null && $v !== ''));
         $this->tax = new Tax($all('/pph_ter'), $all('/pph_pajak'), $all('/ptkp'), $all('/biaya_jabatan')[0] ?? [], $all('/pph_pesangon'), $this->taxPolicy);
         foreach ($this->modules->all('/tp_rate_annual', 'Posted') as $r) {

@@ -96,13 +96,26 @@ final class Rules
      */
     public function withCutoffDate(string $date): self
     {
-        return new self(['cutoff' => (int) substr($date, 8, 2) + 1] + $this->policy, array_keys($this->holidays));
+        $day = (int) substr($date, 8, 2) + 1;
+
+        // a month without a run of its own keeps the cut-off of the policy (base_cutoff), not the one of this run
+        return new self(['cutoff' => $day, 'base_cutoff' => $this->policy['base_cutoff'] ?? $this->cutoff, 'month_cutoffs' => [substr($date, 0, 7) => $day] + ($this->policy['month_cutoffs'] ?? [])] + $this->policy, array_keys($this->holidays));
+    }
+
+    /**
+     * The cut-off day of each month from the cut-off date of its own salary run (period => day). A month is judged by its own
+     * cut-off: December 2026 (cut-off 13-12) paid again the November days of employees who joined on 15-11, which November
+     * (cut-off 15-11) had already paid. @param array<string, int> $days
+     */
+    public function withMonthCutoffs(array $days): self
+    {
+        return new self(['month_cutoffs' => $days + ($this->policy['month_cutoffs'] ?? [])] + $this->policy, array_keys($this->holidays));
     }
 
     /** Joined on or after the cut-off day: paid next month. */
     public function deferred(?string $join, ?string $resign, string $p): bool
     {
-        return $join && substr($join, 0, 7) === $p && (int) substr($join, 8, 2) >= $this->cutoff
+        return $join && substr($join, 0, 7) === $p && (int) substr($join, 8, 2) >= ($this->policy['month_cutoffs'][$p] ?? $this->policy['base_cutoff'] ?? $this->cutoff)
             && ($this->policy['defer_leave'] !== 'Paid in that month' || ! ($resign && substr($resign, 0, 7) === $p));
     }
 

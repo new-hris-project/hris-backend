@@ -437,13 +437,39 @@ class Engine
         $rules = $this->data->rules;
         $second = $code === $rules->ik;
 
-        // an employee who came from another payroll (Non-staff to Staff, the user, 03-12-2026) has the right from the Start Date
-        $from = max((string) $e['join'], (string) ($e['start'] ?? '')) ?: null;
+        // an employee who came from another payroll (Non-staff to Staff, the user, 03-12-2026) has the right from the Start Date. Only
+        // such an employee: one paid here between the join date and the Start Date (the Start Date of most employees is the end of
+        // the probation) has the right from the join date (December 2026: I31 1.43x for employees of August whose Start Date was November)
+        $from = $this->tpFrom($e, $year);
 
         return $rules->allowance($year, $from, $e['resign'],
             fn (string $p) => $this->data->allowanceBase($e, $code, $p),
             fn (string $p) => $this->data->allowanceRate($e, $p, $second ? 'ik' : 'tp'),
             fn (string $p) => $second && $rules->policy['sp_apply'] === 'First item only' ? 0 : $rules->warning($this->data->warnings($e['id']), $p));
+    }
+
+    /** The first day of the right to the performance allowance: the Start Date for one not paid here before it, else the join date. */
+    public function tpFrom(array $e, int $year): ?string
+    {
+        $from = (string) $e['join'];
+        $start = (string) ($e['start'] ?? '');
+        if ($start > $from && ! $this->paidHereBefore((int) $e['id'], $from, $start, $year)) {
+            $from = $start;
+        }
+
+        return $from ?: null;
+    }
+
+    /** A posted salary of the employee in a month from the join month up to the month before the Start Date (in this year). */
+    private function paidHereBefore(int $id, string $join, string $start, int $year): bool
+    {
+        for ($p = max(substr($join, 0, 7), $year.'-01'); $p < substr($start, 0, 7) && $p <= $year.'-12'; $p = Rules::month($p, 1)) {
+            if ($this->data->posted($id, $p) !== null) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** The fixed income of a month besides the basic salary, with the full performance allowance (a base of THR). */
