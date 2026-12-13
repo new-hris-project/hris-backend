@@ -21,6 +21,20 @@ class RoleHolders
     public const MEDICAL = ['/ess_medical_claim', ['Approve']];
 
     /**
+     * The final approver of a leave with unpaid (potong gaji) days, after the superior (the user, 12-12-2026): whoever holds the
+     * Approve button of the right "Unpaid Leave Approval" (a right without a screen, any position) and whose data scope covers the
+     * employee (company, location, ...). One of them is enough. Before, one NIK per company in ess_master.mst_approval_cuti_potong_gaji.
+     */
+    public const UNPAID_LEAVE = ['/unpaid_leave_approval', ['Approve']];
+
+    public const UNPAID_LEAVE_KEY = 'ess.leave.unpaid_approve';
+
+    /** The approver keys api-employee-self-service asks about for one employee (GET role-holders?key=&employee_no=). */
+    public const APPROVER_ROLES = [
+        self::UNPAID_LEAVE_KEY => self::UNPAID_LEAVE,
+    ];
+
+    /**
      * The "send email" keys api-employee-self-service asks about (GET hris-ess/role-holders) and the role of each.
      * HRIS User Group has no Send Email button, so the email goes to the people who do the work.
      */
@@ -39,8 +53,11 @@ class RoleHolders
         'ess.employees.view_all' => '/rpt_facecard',
     ];
 
-    /** @return list<string> the employee numbers of the active users who hold the role */
-    public function niks(string $menu, array $buttons): array
+    /**
+     * @param  string|null  $for  an employee number: only the users whose data scope covers that employee
+     * @return list<string> the employee numbers of the active users who hold the role
+     */
+    public function niks(string $menu, array $buttons, ?string $for = null): array
     {
         try {
             $sessions = app(SessionService::class);
@@ -49,8 +66,9 @@ class RoleHolders
             foreach ($sessions->userQuery()->where('u.status', 'Active')->where('g.status', 'Active')->whereNotNull('u.employee_no')
                 ->where('u.employee_no', '<>', '')->get() as $u) {
                 $menus = $access->menus($u);
-                if ($buttons === [] ? ($menus === null || array_key_exists($menu, $menus))
-                    : ($menus !== null && array_intersect($buttons, $menus[$menu] ?? []))) {
+                if (($buttons === [] ? ($menus === null || array_key_exists($menu, $menus))
+                    : ($menus !== null && array_intersect($buttons, $menus[$menu] ?? [])))
+                    && ($for === null || app(EmployeeScope::class)->employees($u)->where('employees.employee_no', $for)->exists())) {
                     $out[] = (string) $u->employee_no;
                 }
             }
@@ -64,9 +82,16 @@ class RoleHolders
         }
     }
 
-    /** @return list<string>|null the holders of the role of a "send email" key; null for a key that is not listed */
-    public function forEmailKey(string $key): ?array
+    /**
+     * @return list<string>|null the holders of the role of a "send email" key; null for a key that is not listed. An approver key
+     * needs the employee ($for): its holders are only those who see that employee; without one, nobody.
+     */
+    public function forEmailKey(string $key, ?string $for = null): ?array
     {
+        if (isset(self::APPROVER_ROLES[$key])) {
+            return $for === null || $for === '' ? [] : $this->niks(...[...self::APPROVER_ROLES[$key], $for]);
+        }
+
         if (isset(self::VIEW_ROLES[$key])) {
             return $this->niks(self::VIEW_ROLES[$key], []);
         }

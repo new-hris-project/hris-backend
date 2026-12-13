@@ -62,7 +62,7 @@ class OrgController extends Controller
     public function roleHolders(Request $r, RoleHolders $roles): JsonResponse
     {
         $key = (string) $r->query('key', $r->query('role', ''));
-        $niks = $roles->forEmailKey($key);
+        $niks = $roles->forEmailKey($key, $r->query('employee_no') !== null ? (string) $r->query('employee_no') : null);
 
         return $niks === null ? ApiClients::error(422, 'validation_failed', 'Unknown key', ['key' => 'unknown'])
             : response()->json(['data' => ['key' => $key, 'employee_no' => array_values($niks)]]);
