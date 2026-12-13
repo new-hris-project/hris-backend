@@ -914,6 +914,18 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $tax = app(\App\Services\Hris\Payroll\PayrollData::class)->load([$a], '2026')->tax;
         $ter = fn ($v) => Q::round(Q::pct($v, $tax->rate($t['cat'], $v)));
         $this->assertSame((string) Q::sub($ter(Q::add($t['month'], $t['total'])), $ter($t['month'])), (string) Q::n($t['pph']));
+        // a resign date on the 1st of the THR month (a Transfer) with the final already done in November: that final is taxed again with
+        // the THR, as Proint (the user, 13-12-2026: "Ikuti Proint: 0")
+        $this->act($thr, 'ungenerate')->assertOk();
+        DB::connection('hris')->table('employees')->where('id', $a)->update(['resign_date' => '2026-12-01']);
+        $thr = $this->generate('2026-12', ['type' => 'THR', 'code' => 'THRN', 'cutoff' => '2026-12-20'])->assertOk()->json('data.id');
+        $t = $totals($thr);
+        $this->assertSame(['2026-10', '2026-11'], [$t['refinal']['from'], $t['refinal']['to']]);
+        $this->assertSame((string) Q::n($t['refinal']['last']), (string) Q::n($t['pph']));
+        $this->assertSame((string) $withheld, (string) Q::n($t['refinal']['withheld']));
+        $this->act($thr, 'ungenerate')->assertOk();
+        DB::connection('hris')->table('employees')->where('id', $a)->update(['resign_date' => '2026-11-25']);
+        $thr = $this->generate('2026-12', ['type' => 'THR', 'code' => 'THRN', 'cutoff' => '2026-12-20'])->assertOk()->json('data.id');
         // THR Name with Mantan Pegawai: Pasal 17 x bruto (5% below 60 million), no re-final
         $this->act($thr, 'ungenerate')->assertOk();
         DB::connection('hris')->table('module_records')->insert(app(ModuleStore::class)->columns('/thr_setup', 'THRM', ['kode' => 'THRM', 'leaver_tax' => 'Mantan Pegawai'] + $setup) + ['collection' => '/thr_setup', 'record_key' => 'THRM', 'status' => 'Active', 'created_at' => HrisTime::now()]);

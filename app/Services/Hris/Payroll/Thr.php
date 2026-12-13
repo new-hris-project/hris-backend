@@ -396,6 +396,14 @@ final class Thr
         // TER: someone whose tax period ended before the THR month (the final was done) is taxed as an employee, the final stays (as
         // Proint, the user, 13-12-2026); a PPh 21 Template that ends later still moves the final to the THR month
         $resign = $this->data->taxEnd($e);
+        // the final of the year was already done in the month before the THR (e.g. a Transfer that leaves on the 1st of the THR month): the
+        // year of that final is taxed again with the THR, as Proint (THR Natal 2026, a Transfer of 01-12 with a final of PKP 0 gave 0; the
+        // user, 13-12-2026: "Ikuti Proint: 0")
+        // only when the resign date is in the THR month (a leaver whose tax period ended before keeps TER, above)
+        if ($resign !== '' && $resign >= $period && $basePeriod < $period && isset(($this->data->posted($employeeId, $basePeriod) ?? [])['final'])
+            && ($again = $this->leaverFinal($e, $employeeId, $period, $total, $pph, $basePeriod)) !== null) {
+            return ['thrTer' => $pph, 'refinal' => $again, 'pph' => $again['last']] + $out;
+        }
         if ($this->leaverTax === 'TER' && $resign !== '' && $resign < $period) {
             return $out;
         }
@@ -421,9 +429,9 @@ final class Thr
      * What was paid is the tax really withheld (the leaving month as posted, with its final tax, and earlier THRs), not the monthly TER of
      * those months as Blue counts it (Blue gave back tax that was never withheld; the user, 04-12-2026). Gross-up and death are left as they are.
      */
-    private function leaverFinal(array $e, int $id, string $period, BigRational $total, BigRational $thrTax): ?array
+    private function leaverFinal(array $e, int $id, string $period, BigRational $total, BigRational $thrTax, ?string $end = null): ?array
     {
-        $resign = $this->data->taxEnd($e);
+        $resign = $end ?? $this->data->taxEnd($e);
         $year = substr($period, 0, 4);
         if ($resign === '' || $resign >= $period || substr($resign, 0, 4) !== $year || ($this->data->termination($id, $year)['death'] ?? false)) {
             return null;
