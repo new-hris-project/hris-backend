@@ -74,6 +74,35 @@ class MedicalAndChangeTest extends HrisTestCase
         $this->assertNull(app(AuditService::class)->verify()['problem']);
     }
 
+    public function test_unposting_a_medical_run_only_touches_the_employees_of_the_data_scope(): void
+    {
+        $a = $this->staff('0012', 'C1', '2020-01-01');
+        $b = $this->staff('0013', 'C1', '2020-01-01');
+        DB::connection('hris')->table('employees')->where('employee_no', '0012')->update(['physical_location_code' => 'KP01']);
+        DB::connection('hris')->table('employees')->where('employee_no', '0013')->update(['physical_location_code' => 'KP02']);
+        $this->master('/ess_medical_type', 'RJ', 'Outpatient', ['kode' => 'RJ', 'gender' => 'All']);
+        $this->master('/ess_medical_plafon', 'RJ|2025-01-01|C1', 'RJ', ['kode_medical' => 'RJ', 'level' => 'C1', 'start_date' => '2025-01-01', 'plafon' => '6000000', 'plafon_proporsional' => 'Yes']);
+        $this->account('admin1', $this->group('ADM', 'Administrator'));
+        $this->signIn('admin1')->assertOk();
+        $this->master('/ess_medical_template', 'MED-A', 'Medical A', ['kode' => 'MED-A']);
+        foreach (['0012', '0013'] as $no) {
+            $this->api('POST', 'modules/records', ['collection' => '/ess_medical_template_assignment', 'request_id' => (string) \Illuminate\Support\Str::uuid(), 'employee_no' => $no, 'data' => ['template' => 'MED-A']])->assertStatus(201);
+        }
+        $run = $this->api('POST', 'medical/generate', ['year' => 2026])->assertOk()->assertJsonPath('data.created', 2)->json('data.id');
+
+        $g = $this->group('KP1', 'Ordinary', ['/generate_medical' => ['Add', 'Unpost']], ['member_rule' => '{"trustee":"Selected"}', 'criteria' => '{"loc":true,"jl":false,"dep":false}', 'data_scope' => '{"loc":["KP01"]}']);
+        DB::connection('hris')->table('access_group_companies')->insert(['group_id' => $g, 'company_code' => 'O01']);
+        $this->account('kp1', $g);
+        $this->signIn('kp1')->assertOk();
+        // the run is visible, but only the limits of KP01 stop counting; the run stays Posted because KP02 still has limits
+        $this->assertContains((int) $run, array_map('intval', array_column($this->api('GET', 'medical/runs')->assertOk()->json('data'), 'id')));
+        $this->api('POST', "medical/runs/$run/unpost", ['version' => 1])->assertOk()->assertJsonPath('data.status', 'Posted');
+        $this->assertSame(['Unposted'], DB::connection('hris')->table('medical_balances')->where('employee_id', $a)->pluck('status')->unique()->all());
+        $this->assertSame(['Active'], DB::connection('hris')->table('medical_balances')->where('employee_id', $b)->pluck('status')->unique()->all());
+        // nothing left in the scope: refused
+        $this->api('POST', "medical/runs/$run/unpost", ['version' => 1])->assertStatus(403);
+    }
+
     public function test_a_data_change_is_only_applied_when_posted_and_can_be_taken_back(): void
     {
         $e = $this->staff('0012', 'C1', '2020-01-01');

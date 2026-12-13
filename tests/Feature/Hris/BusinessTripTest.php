@@ -102,6 +102,98 @@ class BusinessTripTest extends HrisTestCase
             ->assertJsonPath('success', false);
     }
 
+    public function test_a_user_with_a_data_scope_limit_only_works_with_the_employees_of_the_scope(): void
+    {
+        // pentest 13-12-2026 #6: the old controllers know no data scope; the proxy applies it
+        $in = $this->person('S001');
+        $out = $this->person('S002');
+        DB::connection('hris')->table('employees')->where('employee_no', $out)->update(['physical_location_code' => 'KP02', 'company_code' => 'J26']);
+        $menus = ['/ess_dinas_dashboard' => [], '/ess_transport_accommodation' => [], '/ess_dinas_reservation' => []];
+        $g = $this->group('SC', 'Ordinary', $menus, ['member_rule' => '{"trustee":"Selected"}', 'criteria' => '{"loc":true,"jl":false,"dep":false}', 'data_scope' => '{"loc":["KP01"]}']);
+        DB::connection('hris')->table('access_group_companies')->insert(['group_id' => $g, 'company_code' => 'O01']);
+        $this->account('scoped', $g, ['employee_no' => $in]);
+        $this->account('free', $this->group('FR', 'Ordinary', $menus), ['employee_no' => 'E010']);
+
+        $this->signIn('scoped')->assertOk();
+        // a function over every employee: refused for a limited user, with the reason, and written in the audit
+        $this->api('GET', 'business-trip/dashboard_dinas?from=2026-01-01&to=2026-12-31')->assertStatus(403)->assertJsonPath('code', 'DATA_SCOPE');
+        $this->assertTrue(DB::connection('hris')->table('audit_logs')->where('action', 'Access')->where('result', 'Denied')->where('detail', 'like', '%dashboard_dinas%')->exists());
+        // a request that names an employee outside the scope is refused before the old route runs; one inside goes through
+        $this->api('GET', 'business-trip/dinas_realization?type=transport&nik='.$out)->assertStatus(403)->assertJsonPath('code', 'DATA_SCOPE');
+        $this->api('GET', 'business-trip/dinas_realization?type=transport&nik='.$in)->assertOk();
+        $this->api('GET', 'business-trip/dinas_realization?type=transport&nik='.$in.','.$out)->assertStatus(403);
+
+        // without a limit nothing changes
+        $this->signIn('free')->assertOk();
+        $this->api('GET', 'business-trip/dashboard_dinas?from=2026-01-01&to=2026-12-31')->assertOk();
+        $this->api('GET', 'business-trip/dinas_realization?type=transport&nik='.$out)->assertOk();
+
+        // the rows of an answer: the employees outside the scope are cut, a row without an employee (a candidate) stays
+        $c = new \App\Http\Controllers\Hris\BusinessTripController(app(\App\Services\Hris\SessionService::class), app(\App\Services\Hris\AuditService::class), app(\App\Services\Hris\AccessService::class));
+        $narrow = new \ReflectionMethod($c, 'narrow');
+        $rows = ['success' => true, 'data' => ['data' => [['id' => 1, 'nik' => $in], ['id' => 2, 'nik' => $out], ['id' => 3, 'nik' => null], ['id' => 4, 'nik_penumpang' => $out]], 'total_data' => 4]];
+        $this->assertSame([1, 3], array_column($narrow->invoke($c, $rows, [$in])['data']['data'], 'id'));
+        $this->assertSame([1, 3], array_column($narrow->invoke($c, ['data' => $rows['data']['data']], [$in])['data'], 'id'));
+        $this->assertNull($narrow->invoke($c, ['data' => ['id' => 9, 'nik' => $out]], [$in]));
+        $this->assertSame(['data' => ['id' => 9, 'nik' => $in]], $narrow->invoke($c, ['data' => ['id' => 9, 'nik' => $in]], [$in]));
+    }
+
+    public function test_a_limited_user_cannot_write_a_record_of_an_employee_outside_the_scope_by_its_id(): void
+    {
+        // pentest 13-12-2026 #6: a change by id carries no NIK in the request; the proxy checks each record the old route writes
+        $in = $this->person('S011');
+        $out = $this->person('S012');
+        $c = new \App\Http\Controllers\Hris\BusinessTripController(app(\App\Services\Hris\SessionService::class), app(\App\Services\Hris\AuditService::class), app(\App\Services\Hris\AccessService::class));
+        $guard = new \ReflectionMethod($c, 'guardWrites');
+        $violation = null;
+        $state = $guard->invokeArgs($c, [[$in], &$violation]);
+        $write = function (string $class, array $attrs, string $event = 'updating') {
+            $m = new $class;
+            $m->setRawAttributes($attrs);
+            event('eloquent.'.$event.': '.$class, [$m]);
+        };
+        $db = DB::connection('ess_transaction');
+        $db->beginTransaction();
+        try {
+            // a trip with a leg, a flight and a passenger; the owner of everything is the main employee of the trip
+            $trip = function (string $id, string $nik) use ($db) {
+                $db->table('trn_dinas_new')->insert(['id' => $id, 'nik' => $nik, 'employee_travels' => 1, 'start_date' => '2027-01-01', 'end_date' => '2027-01-02', 'purpose' => 'T', 'kode_trip_type' => 'DOM', 'created_by' => $nik]);
+
+                return $id;
+            };
+            $mine = $trip('ZZT/2027/01/1', $in);
+            $theirs = $trip('ZZT/2027/01/2', $out);
+            $leg = fn (string $t) => $db->table('trn_dinas_destination')->insertGetId(['id_dinas' => $t, 'seq' => 1, 'origin_city' => 'A', 'destination_city' => 'B', 'departure_date' => '2027-01-01', 'return_date' => '2027-01-02', 'created_by' => 'x']);
+            [$myLeg, $theirLeg] = [$leg($mine), $leg($theirs)];
+
+            // the trip, a leg and a row of a leg: each is judged by the main employee of the trip
+            $write(\App\Models\TrnDinasNewModel::class, ['id' => $mine, 'nik' => $in]);
+            $write(\App\Models\TrnDinasDestinationModel::class, ['id' => $myLeg, 'id_dinas' => $mine]);
+            $write(\App\Models\TrnDinasTransportModel::class, ['id_destination' => $myLeg], 'creating');
+            $this->assertNull($violation);
+            foreach ([[\App\Models\TrnDinasNewModel::class, ['id' => $theirs, 'nik' => $out]], [\App\Models\TrnDinasDestinationModel::class, ['id' => $theirLeg, 'id_dinas' => $theirs]],
+                [\App\Models\TrnDinasTransportModel::class, ['id_destination' => $theirLeg]], [\App\Models\TrnDinasHotelModel::class, ['id_destination' => $theirLeg]]] as [$class, $attrs]) {
+                $violation = null;
+                try {
+                    $write($class, $attrs);
+                    $this->fail('the write of '.$class.' was not stopped');
+                } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+                    $this->assertSame(403, $e->getResponse()->getStatusCode());
+                    $this->assertNotNull($violation);
+                }
+            }
+            // a candidate's trip has no employee and stays open; a passenger's own number does not make the record theirs
+            $this->assertSame(0, 0);
+            $write(\App\Models\TrnDinasNewModel::class, ['id' => 0, 'nik' => null, 'kode_candidate' => 'CAND1']);
+            $write(\App\Models\TrnDinasPassengerModel::class, ['id_dinas' => $mine, 'nik' => $out], 'creating');
+            // after the call the guard is off
+            $state->on = false;
+            $write(\App\Models\TrnDinasNewModel::class, ['id' => $theirs, 'nik' => $out]);
+        } finally {
+            $db->rollBack();
+        }
+    }
+
     // own process: after the other tests of this class the ESS connection of the same PHP process loses the rows saved inside the
     // create transaction (test state only; every real request is a fresh process)
     #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]

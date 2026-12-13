@@ -129,6 +129,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **thr:** a resign date in the THR month with the final already done the month before (a Transfer of the 1st) taxes that final again with the THR, as Proint (THR Natal 2026: 836 of 836 as Proint; the user, 13-12-2026)
 - **uat:** UAT 20261209 (3) - termination BRD guards (processed payroll, later records of other modules, medical document date, Last Working Date, PDC tab for Open), PCN department by work location, PPh-21 Employee Define handlers, KPP Changes, BPJS membership forms and Excel, PPh Annual per A1, PPh Final in parts, Income Master (KPP, active only, New/Edit/Delete), Last SPT for active only and money separators, KPP change makes the month before final, Prepare Transfer hint, KPP Master once, loan subsidy applied once (employee loan = amount x share), loan filters and elimination, salary item columns, slip deductions by code, job history end dates and company; also the pen-test hardening of 13-12-2026
 - **thr:** Other Income takes an item calculated by THR (T01, T04) for the THR month, also 0, as the override of the THR formula (0 = no THR) without changing the THR setup; the monthly payroll never pays it (the user, 13-12-2026)
+- **security:** data scope for the Medical run unpost and the old-module proxy (pentest #4, #6)
 
 ### Other
 

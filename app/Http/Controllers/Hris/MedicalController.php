@@ -52,7 +52,13 @@ class MedicalController extends HrisController
     {
         $this->may($request);
 
-        return $this->ok($this->db()->table('medical_generations')->orderByDesc('id')->limit(200)->get()->all());
+        $me = $this->user($request);
+        $mine = $this->scope->employees($me)->select('employees.id');
+
+        // only the runs that touch the employees of the data scope (or that this user made)
+        return $this->ok($this->db()->table('medical_generations')
+            ->where(fn ($w) => $w->where('created_by', $me->id)->orWhereIn('id', $this->db()->table('medical_balances')->whereIn('employee_id', $mine)->select('generation_id')))
+            ->orderByDesc('id')->limit(200)->get()->all());
     }
 
     public function generate(Request $request)
@@ -116,9 +122,17 @@ class MedicalController extends HrisController
             if ($run->status !== 'Posted') {
                 throw new HrisStop(409, 'STATUS', 'This run is already unposted.');
             }
-            $this->saveVersion('medical_generations', $run->id, $v['version'], ['status' => 'Unposted', 'unposted_at' => HrisTime::now(), 'unposted_by' => $me->id], $me);
-            $this->db()->table('medical_balances')->where('generation_id', $run->id)->where('status', 'Active')
+            // only the limits of the employees of the data scope stop counting; a run that still has limits outside the scope stays Posted
+            $mine = $this->scope->employees($me)->select('employees.id');
+            $active = fn () => $this->db()->table('medical_balances')->where('generation_id', $run->id)->where('status', 'Active');
+            if (! $active()->whereIn('employee_id', $mine)->exists()) {
+                throw new HrisStop(403, 'SCOPE', 'This run has no limits of the employees in your data scope.');
+            }
+            $active()->whereIn('employee_id', $mine)
                 ->update(['status' => 'Unposted', 'version' => $this->db()->raw('version + 1'), 'updated_at' => HrisTime::now(), 'updated_by' => $me->id]);
+            if (! $active()->exists()) {
+                $this->saveVersion('medical_generations', $run->id, $v['version'], ['status' => 'Unposted', 'unposted_at' => HrisTime::now(), 'unposted_by' => $me->id], $me);
+            }
             $this->audit->add(['action' => 'Unpost', 'route' => self::MENU, 'record' => 'Medical '.$run->year.' #'.$run->id], $me);
 
             return $this->db()->table('medical_generations')->where('id', $run->id)->first();
