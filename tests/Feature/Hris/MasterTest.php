@@ -59,7 +59,7 @@ class MasterTest extends HrisTestCase
     public function test_every_list_in_the_schema_is_complete(): void
     {
         $schema = app(SchemaService::class);
-        $types = ['text', 'area', 'date', 'email', 'num', 'money', 'pct', 'bool', 'sel', 'ref', 'refs', 'emp', 'json'];
+        $types = ['text', 'area', 'date', 'email', 'num', 'money', 'pct', 'bool', 'sel', 'ref', 'refs', 'emp', 'json', 'image'];
         foreach ($schema->collections() as $name) {
             $c = $schema->collection($name);
             $this->assertNotEmpty($c['menus']['open'], $name);

@@ -120,6 +120,17 @@ class FieldRules
             case 'json':
                 // a list of rows that a service of the collection checks (the recruitment forms and templates)
                 return mb_strlen($v) <= 500000 && is_array(json_decode($v, true)) ? [$v, null] : [$v, 'This list is not readable.'];
+            case 'image':
+                // a picture kept as a data URI, e.g. the letterhead logo (/kop_surat, team Evan 14-12-2026): PNG, JPG or WebP, at most 300 KB
+                if (! preg_match('~^data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$~', $v, $m) || ($bin = base64_decode($m[2], true)) === false) {
+                    return [$v, 'Choose a PNG, JPG or WebP picture.'];
+                }
+                if (strlen($bin) > 300 * 1024) {
+                    return [$v, 'The picture is larger than 300 KB.'];
+                }
+                $info = @getimagesizefromstring($bin);
+
+                return [$v, $info && in_array($info['mime'], ['image/png', 'image/jpeg', 'image/webp'], true) ? null : 'This file is not a picture.'];
             case 'area':
                 return [$v, mb_strlen($v) <= 20000 ? null : 'Use at most 20,000 characters.'];
             case 'text':

@@ -137,6 +137,8 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **payroll:** TP right from the effective date of the salary decision that gives it (not the Start Date); the carry follows last month's payroll (paid last month: start on the 1st; not paid: from the join date), not the cut-off; a PCN gives the Salary by Criteria amount of the new job from its date; New Employee criteria by the join date (the user, 13-12-2026)
 - **medical:** tolak approve OM pada klaim yang sudah disetujui
 - **idp:** require at least one development target
+- **pph-income:** the Income Master of months before the payroll is allowed while later TER months are posted; refused only by the months themselves, December, the resign month or a posted final (company move) - December 2026: Jan-Apr income of 33 employees who came in May (the user, 13-12-2026)
+- **letterhead:** the Letterhead logo is a picture field (PNG, JPG or WebP up to 300 KB) instead of text of 255 characters, so a real logo can be saved (team Evan, 14-12-2026)
 
 ### Other
 

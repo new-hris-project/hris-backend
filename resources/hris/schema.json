@@ -5790,7 +5790,7 @@
      "required": false
     },
     "logo": {
-     "type": "text",
+     "type": "image",
      "required": false
     }
    },
