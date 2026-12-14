@@ -289,7 +289,7 @@ Route::middleware('hris.session')->group(function () {
             Route::post('payroll/payments/{payment}/pay', [BankAccountController::class, 'pay'])->whereNumber('payment');
             Route::get('bank-accounts', [BankAccountController::class, 'index']);
             Route::post('payroll/runs/{id}/{action}', [PayrollController::class, 'action'])
-                ->whereIn('action', ['post', 'unpost', 'ungenerate', 'transfer', 'cancel-transfer', 'pay', 'cancel-payment']);
+                ->whereIn('action', ['post', 'unpost', 'ungenerate', 'recalculate', 'transfer', 'cancel-transfer', 'pay', 'cancel-payment']);
             Route::post('payroll/final/{result}/cancel', [PayrollController::class, 'finalCancel']);
         });
 

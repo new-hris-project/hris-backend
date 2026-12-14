@@ -25,7 +25,7 @@ class PayrollController extends HrisController
     private const TERMINATED = '/terminated_salary';
 
     /** action => button */
-    private const ACTIONS = ['post' => 'Post', 'unpost' => 'Unpost', 'ungenerate' => 'Unpost', 'transfer' => 'Post', 'cancel-transfer' => 'Unpost', 'pay' => 'Post', 'cancel-payment' => 'Unpost'];
+    private const ACTIONS = ['post' => 'Post', 'unpost' => 'Unpost', 'ungenerate' => 'Unpost', 'recalculate' => 'Add', 'transfer' => 'Post', 'cancel-transfer' => 'Unpost', 'pay' => 'Post', 'cancel-payment' => 'Unpost'];
 
     public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private EmployeeScope $scope,
         private SchemaService $schema, private PayrollService $payroll, private FinalTaxService $final, private SalaryVault $vault, private SensitiveData $sensitive)
@@ -303,6 +303,7 @@ class PayrollController extends HrisController
                 'post' => $this->payroll->post($me, $run, $who),
                 'unpost' => $this->payroll->unpost($me, $run, $who),
                 'ungenerate' => $this->payroll->ungenerate($me, $run, $who),
+                'recalculate' => $this->payroll->recalculate($me, $run, $who ?? throw new HrisStop(422, 'EMPLOYEES', 'Choose the employees.')),
                 'transfer' => $this->payroll->transfer($me, $run, $v['date'], $part),
                 'cancel-transfer' => $this->payroll->cancelTransfer($me, $run, $part),
                 'pay' => $this->payroll->pay($me, $run, $v['date'], $part),

@@ -113,6 +113,35 @@ class PayrollTest extends HrisTestCase
         $this->assertSame('2026-11-20', substr((string) DB::connection('hris')->table('payroll_runs')->where('type', 'Salary')->value('cutoff_date'), 0, 10));
     }
 
+    public function test_the_monthly_salary_editor_changes_one_employee_without_ungenerate(): void
+    {
+        // the user, 14-12-2026: edit one employee in the pop-up of Monthly Salary, no ungenerate; Save calculates him again
+        $a = $this->employee('E1');
+        $this->employee('E2');
+        $run = (int) $this->generate()->assertOk()->json('data.id');
+        $db = DB::connection('hris');
+        $net = fn (int $e) => $db->table('payroll_results')->where('employee_id', $e)->where('status', '<>', 'Replaced')->get(['status', 'totals_encrypted'])->map(fn ($r) => $r->status)->all();
+        $post = function (string $text) {
+            $id = $this->api('POST', 'transactions', ['type' => '/ScreenSalaryAdjustment', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
+                'data' => ['periode' => '2026-11', 'kode_komponen_gaji' => 'I12', 'upah' => '500000', 'deskripsi' => $text]])->assertStatus(201)->json('data.id');
+            $this->api('POST', "transactions/$id/approve", ['version' => 1])->assertOk();
+
+            return $this->api('POST', "transactions/$id/post", ['version' => 2]);
+        };
+        // another source is still refused while the month is processed
+        $post('Upload')->assertStatus(409)->assertJsonPath('code', 'PAYROLL_PROCESSED');
+        // the editor may post it; recalculate keeps the result Processed and takes the new item
+        $post('Monthly Salary Editor')->assertOk();
+        $this->act($run, 'recalculate', ['employees' => [$a]])->assertOk();
+        $this->assertSame(['Processed'], $net($a));
+        $this->assertSame('500000', (string) Q::n(collect($this->rows($run)['E1']['slip'] ?? $this->api('GET', "payroll/runs/$run/results/".$db->table('payroll_results')->where('employee_id', $a)->where('status', 'Processed')->value('id'))->json('data.slip'))->firstWhere('item', 'I12')['amount'] ?? 0));
+        // a posted month stays locked, also for the editor; recalculate only takes Processed results
+        $this->act($run, 'post', ['employees' => [$a]])->assertOk();
+        $this->api('POST', 'transactions', ['type' => '/ScreenSalaryAdjustment', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
+            'data' => ['periode' => '2026-11', 'kode_komponen_gaji' => 'I12', 'upah' => '100000', 'deskripsi' => 'Monthly Salary Editor']])->assertStatus(422);
+        $this->act($run, 'recalculate', ['employees' => [$a]])->assertStatus(422);
+    }
+
     public function test_an_employee_without_salary_data_is_not_processed(): void
     {
         // no basic salary and no posted Salary Decision: not processed, shown in the errors (the user, 12-12-2026)

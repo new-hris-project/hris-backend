@@ -60,4 +60,24 @@ class OtherIncomeModule extends Module
     {
         return $this->paid((int) $row->employee_id, $data['periode'], $data['periode']);
     }
+
+    /** The text the Monthly Salary Editor writes in the description of its records. */
+    public const EDITOR = 'Monthly Salary Editor';
+
+    /**
+     * The Monthly Salary Editor changes one employee while the month is Processed, without ungenerate (the user, 14-12-2026);
+     * the screen calculates that employee again at once, and Post calculates again anyway. A posted month stays locked.
+     */
+    public function payrollLocked(int $employee, array $data, array $t, string $name, string $what): ?string
+    {
+        if (trim((string) ($data['deskripsi'] ?? '')) === self::EDITOR && preg_match('/^\d{4}-\d\d$/', (string) ($data['periode'] ?? ''))) {
+            $months = app(\App\Services\Hris\PayrollMonthLock::class)->employee($employee, $data['periode'], $data['periode']);
+            if ($months && ! in_array('Posted', $months, true)) {
+                return null;
+            }
+        }
+
+        return parent::payrollLocked($employee, $data, $t, $name, $what);
+    }
+
 }

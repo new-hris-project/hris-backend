@@ -187,6 +187,39 @@ class PayrollService
         return count($rows);
     }
 
+    /**
+     * Calculates processed salary results again and keeps them Processed (Monthly Salary Editor, the user 14-12-2026: edit one
+     * employee without ungenerate). A posted result is not touched; Post calculates again anyway.
+     * @param int[] $employees
+     */
+    public function recalculate(object $user, object $run, array $employees): int
+    {
+        if ($run->type !== 'Salary') {
+            throw new HrisStop(422, 'TYPE', 'Only a monthly salary is calculated again here.');
+        }
+        [$run, $rows] = $this->open($user, $run, $employees, 'Processed');
+        $this->data->load($rows->pluck('employee_id')->all(), substr($run->period, 0, 4));
+        if ($run->cutoff_date) {
+            $this->data->cutoffDate(substr((string) $run->cutoff_date, 0, 10));
+        }
+        $engine = new Engine($this->data);
+        foreach ($rows as $old) {
+            $e = $this->data->employee($old->employee_id, $run->period);
+            if (! $this->data->rules->eligible($e, $run->period) || ! $this->data->hasSalary($old->employee_id, $run->period)) {
+                throw new HrisStop(409, 'NOT_ELIGIBLE', 'No longer in this payroll: '.$e['no'].'. Ungenerate this employee, or correct the data.');
+            }
+            $totals = $engine->calculate($old->employee_id, $run->period);
+            if ($this->same($old, $e, $totals)) {
+                continue;
+            }
+            $this->replace($old, $user);
+            $this->save($run, $e, $totals, 'Processed', $user);
+        }
+        $this->touch($run, $user);
+
+        return count($rows);
+    }
+
     /** @param int[]|null $employees */
     public function unpost(object $user, object $run, ?array $employees): int
     {
