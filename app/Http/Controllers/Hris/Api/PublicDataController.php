@@ -255,7 +255,7 @@ class PublicDataController extends Controller
             $out[$keys[$kind]] = $code === null ? null : ['code' => $code, 'name' => $this->masterName($collection, $code)];
         }
         try {
-            $tpl = Membership::pphTemplate($e['company'], (string) $e['location'], (string) ($job['employee_type_code'] ?? ''));
+            $tpl = Membership::pphTemplate($e['company']);
             $out['tax_template'] = ['code' => $tpl, 'name' => $this->masterName('/pph_template', $tpl)];
         } catch (HrisStop $x) {
             [$out['tax_template'], $errors['tax_template']] = [null, $x->getMessage()];

@@ -107,22 +107,6 @@ class UatMappingTest extends HrisTestCase
             ->assertStatus(422);
     }
 
-    public function test_template_members_by_company_location_and_type_come_first_as_the_old_hris(): void
-    {
-        $this->master('/pph_template', 'GRP', 'Group', ['companies' => 'O01']);
-        // without member rows: the companies of the template, and no BPJS TK template from members
-        $this->assertSame('GRP', Membership::pphTemplate('O01', 'KP01', 'PMN'));
-        $this->assertNull(Membership::bpjsTkTemplate('O01', 'KP01', 'PMN'));
-        $this->setting('pphTplMem', [['tpl' => 'UMUM', 'co' => ['O01'], 'loc' => ['KP01'], 'typ' => ['PMN']], ['tpl' => 'TRAINEE', 'co' => ['O01'], 'loc' => ['KP01'], 'typ' => ['TRN']]]);
-        $this->setting('bpjsTkTplMem', [['tpl' => 'ESTATE', 'co' => ['O01'], 'loc' => [], 'typ' => []], ['tpl' => 'AVIATION', 'co' => ['O01'], 'loc' => ['KP01'], 'typ' => []]]);
-        $this->assertSame('UMUM', Membership::pphTemplate('O01', 'KP01', 'PMN'));
-        $this->assertSame('TRAINEE', Membership::pphTemplate('O01', 'KP01', 'TRN'));
-        $this->assertStringContainsString('No PPh 21 template matches company O01, work location KP02', $this->stop(fn () => Membership::pphTemplate('O01', 'KP02', 'PMN')));
-        // the row that matches the most parts wins; an empty list means any
-        $this->assertSame('AVIATION', Membership::bpjsTkTemplate('O01', 'KP01', 'PMN'));
-        $this->assertSame('ESTATE', Membership::bpjsTkTemplate('O01', 'KP09', 'CON'));
-    }
-
     public function test_a_pcn_to_another_company_takes_the_pph_template_of_that_company_and_unpost_puts_it_back(): void
     {
         $this->master('/pph_template', 'TO1', 'Of O01', ['companies' => 'O01']);

@@ -191,7 +191,7 @@ class NewEmployeeService
         $auto = Membership::resolve(['company' => (string) $p['company_code'], 'location' => (string) $p['physical_location_code'],
             'payroll_location' => (string) ($p['payroll_location_code'] ?? ''), 'level' => (string) $p['job_level_code']]);
         // the PPh 21 template of the company (members of PPh 21 Template, the user, 11-12-2026): refused when none
-        $data['tax']['pph_template'] = Membership::pphTemplate((string) $p['company_code'], (string) ($p['physical_location_code'] ?? ''), (string) ($p['employee_type_code'] ?? ''));
+        $data['tax']['pph_template'] = Membership::pphTemplate((string) $p['company_code']);
         foreach (['KPP' => ['tax', 'kpp'], 'BPJS_HEALTH' => ['bpjs_health', 'registration_code'], 'BPJS_EMPLOYMENT' => ['bpjs_employment', 'registration_code']] as $kind => [$part, $k]) {
             if ($auto[$kind] !== null) {
                 $data[$part][$k] = $auto[$kind];
@@ -611,7 +611,7 @@ class NewEmployeeService
         // employee is a C&B Diary exception. Without a member template the approval and the posting are refused.
         if (($company = (string) ($d['profile']['company_code'] ?? '')) !== '') {
             try {
-                $t['pph_template'] = Membership::pphTemplate($company, (string) ($d['profile']['physical_location_code'] ?? ''), (string) ($d['profile']['employee_type_code'] ?? ''));
+                $t['pph_template'] = Membership::pphTemplate($company);
             } catch (HrisStop $x) {
                 if ($this->final) {
                     $this->error('tax.pph_template', $x->getMessage());
@@ -654,16 +654,7 @@ class NewEmployeeService
         }
         // the template of the payroll location is the default; an expatriate, aviation or consultant template stays when chosen
         // (data of 11-12-2026: those differ per employee, not per location)
-        // BPJS TK Template › Members (company, work location, employment type; old HRIS mst_bpjs_tk_detail, the user 14-12-2026) first
-        try {
-            $template = (string) (Membership::bpjsTkTemplate((string) ($p['company_code'] ?? ''), (string) ($p['physical_location_code'] ?? ''), (string) ($p['employee_type_code'] ?? '')) ?? '');
-        } catch (HrisStop $x) {
-            $template = '';
-            if ($this->final && $d['bpjs_employment']['template'] === '') {
-                $this->error('bpjs_employment.template', $x->getMessage());
-            }
-        }
-        $template = $template !== '' ? $template : (string) ($this->master('/lokasi', (string) $p['payroll_location_code'])['kode_bpjs_tk'] ?? '');
+        $template = (string) ($this->master('/lokasi', (string) $p['payroll_location_code'])['kode_bpjs_tk'] ?? '');
         if ($template !== '' && $d['bpjs_employment']['template'] === '') {
             $d['bpjs_employment']['template'] = $template;
         }
