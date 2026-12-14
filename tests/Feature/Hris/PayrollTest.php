@@ -135,6 +135,18 @@ class PayrollTest extends HrisTestCase
         $this->act($run, 'recalculate', ['employees' => [$a]])->assertOk();
         $this->assertSame(['Processed'], $net($a));
         $this->assertSame('500000', (string) Q::n(collect($this->rows($run)['E1']['slip'] ?? $this->api('GET', "payroll/runs/$run/results/".$db->table('payroll_results')->where('employee_id', $a)->where('status', 'Processed')->value('id'))->json('data.slip'))->firstWhere('item', 'I12')['amount'] ?? 0));
+        // a second Save: the editor takes its record back (with a reason) and posts the new amount, still without ungenerate
+        $old = (int) $db->table('transactions')->where('type', '/ScreenSalaryAdjustment')->where('status', 'Posted')->value('id');
+        foreach (['unpost', 'unapprove', 'cancel'] as $action) {
+            $this->api('POST', "transactions/$old/$action", ['version' => (int) $db->table('transactions')->where('id', $old)->value('version'), 'reason' => 'Changed in Monthly Salary Editor'])->assertOk();
+        }
+        $id = $this->api('POST', 'transactions', ['type' => '/ScreenSalaryAdjustment', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
+            'data' => ['periode' => '2026-11', 'kode_komponen_gaji' => 'I12', 'upah' => '700000', 'deskripsi' => 'Monthly Salary Editor']])->assertStatus(201)->json('data.id');
+        $this->api('POST', "transactions/$id/approve", ['version' => 1])->assertOk();
+        $this->api('POST', "transactions/$id/post", ['version' => 2])->assertOk();
+        $this->act($run, 'recalculate', ['employees' => [$a]])->assertOk();
+        $slip = $this->api('GET', "payroll/runs/$run/results/".$db->table('payroll_results')->where('employee_id', $a)->where('status', 'Processed')->value('id'))->json('data.slip');
+        $this->assertSame('700000', (string) Q::n(collect($slip)->firstWhere('item', 'I12')['amount'] ?? 0));
         // a posted month stays locked, also for the editor; recalculate only takes Processed results
         $this->act($run, 'post', ['employees' => [$a]])->assertOk();
         $this->api('POST', 'transactions', ['type' => '/ScreenSalaryAdjustment', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
