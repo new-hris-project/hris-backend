@@ -144,6 +144,58 @@ class PphIncomeTest extends HrisTestCase
         $this->api('POST', "pph/income/$id/approve", ['version' => (int) $rec->version])->assertStatus(409)->assertJsonPath('code', 'PAYROLL_PROCESSED');
     }
 
+    public function test_a_kpp_per_month_is_saved_and_shown_per_month_and_an_old_record_keeps_the_kpp_of_the_record(): void
+    {
+        // the user, 14-12-2026 (migration ANJ): months 1-2 under KPP K1, month 3 under KPP K2
+        $id = $this->save('E1', '2025', [1, 2, 3], ['kpp' => 'K1', 'kpps' => ['01' => 'K1', '02' => 'K1', '03' => 'K2']])->assertOk()->json('data.id');
+        $one = $this->api('GET', 'pph/income/one?employee=E1&year=2025')->assertOk();
+        $this->assertSame(['01' => 'K1', '02' => 'K1', '03' => 'K2'], $one->json('data.record.kpps'));
+        $this->assertSame('K1', $one->json('data.kpp_months.03'));
+        // the month before the KPP change is final (KPP Change) in the calculated PPh 21
+        $this->assertSame([true, 'KPP Change'], [$one->json('data.tax.02.final'), $one->json('data.tax.02.reason')]);
+        $this->save('E1', '2025', [1], ['kpps' => ['01' => 'K3'], 'version' => 1])->assertStatus(422)->assertJsonValidationErrors(['kpps.01']);
+        $this->api('POST', "pph/income/$id/approve", ['version' => 1])->assertOk();
+        $d = $this->api('GET', 'pph/detail?employee=E1&year=2025')->assertOk();
+        $this->assertSame(['2025-01' => 'K1', '2025-02' => 'K1', '2025-03' => 'K2'], array_column($d->json('data.months'), 'kpp', 'p'));
+        $this->assertTrue($d->json('data.info.kpp_multi'));
+        // a record saved before 14-12-2026 has only the KPP of the record: every month has that KPP
+        $db = DB::connection('hris');
+        $store = app(\App\Services\Hris\ModuleStore::class);
+        $r = $db->table('module_records')->where('id', $id)->first();
+        $f = $store->fields($r);
+        $data = array_diff_key($f, ['netto' => 1, 'gross' => 1, 'kpps' => 1]);
+        $data['kpp'] = 'K2';
+        $db->table('module_records')->where('id', $id)->update($store->columns(\App\Services\Hris\Payroll\IncomeMaster::COLLECTION, $r->record_key, $data, ['netto' => $f['netto'], 'gross' => $f['gross']]));
+        $d = $this->api('GET', 'pph/detail?employee=E1&year=2025')->assertOk();
+        $this->assertSame(['2025-01' => 'K2', '2025-02' => 'K2', '2025-03' => 'K2'], array_column($d->json('data.months'), 'kpp', 'p'));
+        $this->assertFalse($d->json('data.info.kpp_multi'));
+    }
+
+    public function test_a_kpp_change_after_a_processed_month_needs_the_pph21_final_of_the_old_kpp(): void
+    {
+        // UAT 14-12-2026: November processed under KPP K1 (TER); a December Income Master under another KPP is refused
+        $db = DB::connection('hris');
+        $vault = app(\App\Services\Hris\SalaryVault::class);
+        $db->table('employee_assignments')->insert(['employee_id' => $this->active, 'type' => 'LINK_PAYROLL', 'code' => 'No', 'is_active' => true, 'effective_from' => '2025-12-01', 'created_at' => HrisTime::now()]);
+        $run = $db->table('payroll_runs')->insertGetId(['type' => 'Salary', 'period' => '2025-11', 'status' => 'Processed', 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
+        $res = $db->table('payroll_results')->insertGetId(['run_id' => $run, 'employee_id' => $this->active, 'status' => 'Processed', 'created_at' => HrisTime::now(),
+            'totals_encrypted' => $vault->seal(\App\Services\Hris\SalaryVault::purpose('payroll_results.totals', $this->active), json_encode(['bruto' => '6000000', 'pph' => '0', 'kpp' => 'K1']))]);
+        $this->save('E1', '2025', [12], ['kpp' => 'K2'])->assertStatus(422)
+            ->assertJsonPath('errors', ['kpps.12' => ['The KPP changes from K1 in December 2025: finalize the PPh 21 of K1 first (PPh21 Final).']]);
+        // the same KPP is fine
+        $id = $this->save('E1', '2025', [12], ['kpp' => 'K1'])->assertOk()->json('data.id');
+        // and Approve checks it again: the record of December under K2 saved while November was not processed yet
+        $db->table('payroll_results')->where('id', $res)->update(['status' => 'Replaced']);
+        $this->save('E1', '2025', [12], ['kpp' => 'K2', 'version' => 1])->assertOk();
+        $db->table('payroll_results')->where('id', $res)->update(['status' => 'Processed']);
+        $this->api('POST', "pph/income/$id/approve", ['version' => 2])->assertStatus(422)->assertJsonValidationErrors(['kpps.12']);
+        // a posted PPh21 Final of November finalizes K1
+        $fin = $db->table('payroll_runs')->insertGetId(['type' => 'Final Tax', 'code' => '', 'period' => '2025-11', 'status' => 'Posted', 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
+        $db->table('payroll_results')->insert(['run_id' => $fin, 'employee_id' => $this->active, 'status' => 'Posted', 'created_at' => HrisTime::now(),
+            'totals_encrypted' => $vault->seal(\App\Services\Hris\SalaryVault::purpose('payroll_results.totals', $this->active), json_encode(['reason' => 'KPP Change']))]);
+        $this->api('POST', "pph/income/$id/approve", ['version' => 2])->assertOk();
+    }
+
     public function test_a_last_spt_is_refused_for_a_resigned_employee(): void
     {
         $add = fn (string $no) => $this->api('POST', 'modules/records', ['collection' => '/employee_last_spt', 'request_id' => (string) Str::uuid(), 'employee_no' => $no,

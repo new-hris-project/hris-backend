@@ -14,6 +14,7 @@ use App\Services\Hris\Payroll\Rules;
 use App\Services\Hris\SchemaService;
 use App\Services\Hris\SessionService;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 /**
  * PPh-21 Income Master (UAT 11-12-2026, as Pro-Int): per employee and year, the income of each month by PPh item of the
@@ -33,6 +34,8 @@ class PphIncomeController extends HrisController
     private const CALCULATED = IncomeMaster::CALCULATED;
 
     private const METHODS = ['netto' => 'Netto', 'gross' => 'Gross Up'];
+
+    private const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
     public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private EmployeeScope $scope,
         private SchemaService $schema, private ModuleStore $store)
@@ -108,19 +111,21 @@ class PphIncomeController extends HrisController
             // the months that can be entered: worked, not after this month, not paid by the payroll (UAT 13-12-2026)
             'open_months' => array_values(array_diff($this->workMonths($e, $v['year']), $this->paid((int) $e->id, $v['year']))),
             'kpp_default' => $this->kppOf($e, $v['year']),
+            // the KPP assigned in each month (01..12), the default of a month without its own KPP (the user, 14-12-2026)
+            'kpp_months' => $this->kppMonths($e, $v['year']),
             'items' => $this->items(), 'calculated' => self::CALCULATED, 'methods' => self::METHODS, 'paid' => $this->paid((int) $e->id, $v['year']),
             // the months of the record that use the payroll (paid, Link to Payroll = Yes): the Income Master month is not used (B4)
             'payroll_used' => $r ? $this->payrollUsed((int) $e->id, $v['year'], $f['months'] ?? []) : [],
             'tax' => $r ? $this->tax((int) $e->id, $v['year'], $f) : (object) [],
             'record' => $r ? ['id' => (int) $r->id, 'status' => $r->status, 'version' => (int) $r->version, 'reason' => (string) ($f['reason'] ?? ''), 'kpp' => (string) ($f['kpp'] ?? ''),
-                'netto' => $f['netto'] ?? (object) [], 'gross' => $f['gross'] ?? (object) []] : null]);
+                'kpps' => (object) ($f['kpps'] ?? []), 'netto' => $f['netto'] ?? (object) [], 'gross' => $f['gross'] ?? (object) []] : null]);
     }
 
     /** Saves the months of one employee and year (a new record or the Open one). */
     public function save(Request $request)
     {
         $v = $request->validate(['employee' => ['required', 'string', 'max:30'], 'year' => ['required', 'regex:/^(19|20)\d{2}$/'], 'version' => ['nullable', 'integer'],
-            'reason' => ['nullable', 'string', 'max:300'], 'kpp' => ['nullable', 'string', 'max:30'], 'netto' => ['present', 'array'], 'gross' => ['present', 'array']]);
+            'reason' => ['nullable', 'string', 'max:300'], 'kpp' => ['nullable', 'string', 'max:30'], 'kpps' => ['nullable', 'array'], 'kpps.*' => ['nullable', 'string', 'max:30'], 'netto' => ['present', 'array'], 'gross' => ['present', 'array']]);
         $me = $this->user($request);
 
         return $this->ok($this->atomic(function () use ($request, $v, $me) {
@@ -148,7 +153,17 @@ class PphIncomeController extends HrisController
             if ($kpp !== '' && ! $this->db()->table('master_records')->where('collection', '/kpp')->where('record_key', $kpp)->whereNotIn('status', ['Deleted', 'Inactive'])->exists()) {
                 throw new HrisStop(422, 'KPP', 'Choose a KPP of the KPP Master.');
             }
-            $data = ['year' => $v['year'], 'months' => $months, 'reason' => trim((string) ($v['reason'] ?? '')), 'kpp' => $kpp];
+            // the KPP of each month with an amount (the user, 14-12-2026): chosen, else the KPP of the record
+            $kpps = [];
+            foreach ($months as $m) {
+                $k = trim((string) ($v['kpps'][$m] ?? $v['kpps'][(string) (int) $m] ?? '')) ?: $kpp;
+                if ($k !== '' && $k !== $kpp && ! $this->db()->table('master_records')->where('collection', '/kpp')->where('record_key', $k)->whereNotIn('status', ['Deleted', 'Inactive'])->exists()) {
+                    throw ValidationException::withMessages(['kpps.'.$m => ['Choose a KPP of the KPP Master for '.self::MONTHS[(int) $m - 1].'.']]);
+                }
+                $kpps[$m] = $k;
+            }
+            $this->kppChange((int) $e->id, $v['year'], array_diff_key($kpps, array_flip($used)));
+            $data = ['year' => $v['year'], 'months' => $months, 'reason' => trim((string) ($v['reason'] ?? '')), 'kpp' => $kpp, 'kpps' => $kpps];
             $key = $e->employee_no.'|'.$v['year'];
             $cols = $this->store->columns(self::COLLECTION, $key, $data, $amounts) + ['employee_id' => $e->id, 'company_code' => $e->company_code,
                 'location_code' => $e->physical_location_code, 'department_code' => $e->department_code, 'job_level_code' => $e->job_level_code];
@@ -195,6 +210,7 @@ class PphIncomeController extends HrisController
                 $e = $this->db()->table('employees')->where('id', $r->employee_id)->first();
                 $this->activeOnly($e);
                 $this->worked($e, (string) $f['year'], $f['months'] ?? []);
+                $this->kppChange((int) $r->employee_id, (string) $f['year'], array_diff_key($this->monthKpps($f), array_flip($used)));
             }
             $reason = trim((string) ($v['reason'] ?? ''));
             if ($step === 'Cancel' && $reason === '') {
@@ -222,7 +238,7 @@ class PphIncomeController extends HrisController
     private function tax(int $employeeId, string $year, array $fields): array
     {
         $data = app(PayrollData::class)->load([$employeeId], $year);
-        $data->useIncome($employeeId, IncomeMaster::byMonth($fields, $year), (string) ($fields['kpp'] ?? ''));
+        $data->useIncome($employeeId, IncomeMaster::byMonth($fields, $year), (string) ($fields['kpp'] ?? ''), IncomeMaster::kpps($fields, $year));
         $out = [];
         foreach ((new Engine($data))->incomeTax($employeeId, $year) as $p => $row) {
             $out[substr($p, 5, 2)] = Q::plain(['bruto' => Q::round($row['bruto']), 'allow' => Q::round($row['allow']), 'iur' => Q::round($row['iur']), 'pph' => Q::round($row['pph']),
@@ -338,6 +354,71 @@ class PphIncomeController extends HrisController
         }
         throw new HrisStop(422, 'NOT_ACTIVE', 'The employee did not work in month '.implode(', ', $bad).' of '.$year.' (joined '.$e->join_date
             .($this->resigned($e) ? ', resigned '.$e->resign_date : '').'). Enter only months in which the employee was active.');
+    }
+
+    /** @return array<string, string> month (01..12) => the KPP of that month of a saved record (an old record: the KPP of the record) */
+    private function monthKpps(array $f): array
+    {
+        $out = [];
+        foreach (IncomeMaster::kpps($f, (string) ($f['year'] ?? '')) as $p => $k) {
+            $out[substr($p, 5, 2)] = $k;
+        }
+
+        return $out;
+    }
+
+    /** @return array<string, string> month (01..12) => the KPP assigned on the last day of the month (blank before the first KPP) */
+    private function kppMonths(object $e, string $year): array
+    {
+        $rows = $this->db()->table('employee_assignments')->where('employee_id', $e->id)->where('type', 'KPP')->where('is_active', true)->orderBy('effective_from')->orderBy('id')
+            ->get(['code', 'effective_from'])->map(fn ($a) => ['code' => (string) $a->code, 'from' => $a->effective_from])->all();
+        $out = [];
+        for ($k = 1; $k <= 12; $k++) {
+            $out[sprintf('%02d', $k)] = (string) (PayrollData::pick($rows, Rules::last(sprintf('%s-%02d', $year, $k)))['code'] ?? '');
+        }
+
+        return $out;
+    }
+
+    /**
+     * The user, 14-12-2026: the KPP of an Income Master month may differ from the KPP of the month processed before it (a salary
+     * result of the payroll, Processed or Posted) only when the PPh 21 of that old KPP is finalized: the result has the final
+     * tax, or a PPh21 Final (Final Tax result, posted) closes it. An Income Master month before it in the same record needs
+     * nothing: the tax engine makes the month before a KPP change final itself (PayrollData::periodEnd).
+     *
+     * @param  array<string, string>  $kpps  month (01..12) => KPP of the months that use this record
+     */
+    private function kppChange(int $employeeId, string $year, array $kpps): void
+    {
+        $kpps = array_filter($kpps, fn ($k) => $k !== '');
+        if (! $kpps) {
+            return;
+        }
+        ksort($kpps);
+        $vault = app(\App\Services\Hris\SalaryVault::class);
+        $results = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('p.type', 'Salary')->where('r.employee_id', $employeeId)
+            ->whereIn('r.status', ['Processed', 'Posted'])->where('p.period', 'like', $year.'-%')->orderBy('p.period')->get(['r.employee_id', 'r.totals_encrypted', 'p.period'])
+            ->keyBy(fn ($r) => substr((string) $r->period, 5, 2));
+        $finals = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('p.type', 'Final Tax')->where('r.employee_id', $employeeId)
+            ->where('r.status', 'Posted')->where('p.period', 'like', $year.'-%')->pluck('p.period')->map(fn ($p) => (string) $p)->all();
+        $assigned = null;
+        foreach ($kpps as $m => $now) {
+            // the month processed before it: an Income Master month of this record is final by the engine
+            for ($k = (int) $m - 1; $k >= 1 && ! isset($kpps[sprintf('%02d', $k)]) && ! isset($results[sprintf('%02d', $k)]); $k--);
+            $q = sprintf('%02d', $k);
+            if ($k < 1 || isset($kpps[$q])) {
+                continue;
+            }
+            $t = json_decode((string) $vault->open(\App\Services\Hris\SalaryVault::purpose('payroll_results.totals', $employeeId), $results[$q]->totals_encrypted), true) ?: [];
+            if (! isset($t['kpp'])) {
+                $assigned ??= $this->kppMonths($this->db()->table('employees')->where('id', $employeeId)->first(['id']), $year);
+            }
+            $old = trim((string) ($t['kpp'] ?? $assigned[$q] ?? ''));
+            $closed = ! empty($t['final']) || array_filter($finals, fn ($p) => $p >= $year.'-'.$q && $p < $year.'-'.$m);
+            if ($old !== '' && $old !== $now && ! $closed) {
+                throw ValidationException::withMessages(['kpps.'.$m => ["The KPP changes from $old in ".self::MONTHS[(int) $m - 1]." $year: finalize the PPh 21 of $old first (PPh21 Final)."]]);
+            }
+        }
     }
 
     /** The KPP of the employee in the year: as assigned on the last day of the year, or of the resign date in that year. */

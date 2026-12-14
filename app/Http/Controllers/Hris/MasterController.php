@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Hris;
 
+use App\Services\Hris\Payroll\PayrollData;
 use App\Services\Hris\AccessService;
 use App\Services\Hris\AuditService;
 use App\Services\Hris\FieldRules;
@@ -123,6 +124,7 @@ class MasterController extends HrisController
             $data = $this->sparepart($name, app(RecruitmentSetup::class)->check($name, $this->rules->check($c['fields'], $v['data'])));
             $this->inScope($me, $c, $data);
             $key = $this->key($c, $data);
+            $this->salaryItem($name, $data, $key);
             $cols = $this->columns($name, $c, $data, $key);
             $this->noOverlap($name, $data, 0, $v['status'] ?? 'Active');
             // a processed or posted payroll keeps the data it used (findings 11-12-2026)
@@ -152,6 +154,7 @@ class MasterController extends HrisController
             $this->inScope($me, $c, $old);
             $data = $this->sparepart($name, app(RecruitmentSetup::class)->check($name, $this->rules->check($c['fields'], $v['data'], $old)));
             $this->inScope($me, $c, $data);
+            $this->salaryItem($name, $data, (string) $row->record_key);
             foreach ($c['key'] as $k) {
                 if ((string) ($data[$k] ?? '') !== (string) ($old[$k] ?? '')) {
                     throw ValidationException::withMessages([$k => ['The key of a record does not change. Make this record inactive and add a new one.']]);
@@ -373,6 +376,29 @@ class MasterController extends HrisController
         $companies = $this->companies($user, $c);
         if ($companies !== null && ! in_array((string) ($data['kode_perusahaan'] ?? ''), $companies, true)) {
             throw new HrisStop(403, 'NO_ACCESS', 'You have no access to this company.');
+        }
+    }
+
+    /**
+     * Salary Item (the user, 14-12-2026): Calculated by Attendance Penalty is a Deduction; an item calculated by Attendance Penalty
+     * or Attendance Payment reads the attendance, so it is not Monthly; a daily item of Attendance Payment cannot be set to Monthly.
+     */
+    private function salaryItem(string $name, array $data, string $key): void
+    {
+        if ($name !== '/komponen_gaji') {
+            return;
+        }
+        $sys = (string) ($data['sistem'] ?? '');
+        if ($sys === PayrollData::ATTENDANCE_PENALTY && ($data['iod'] ?? '') !== 'Deduction') {
+            throw ValidationException::withMessages(['iod' => ['An item calculated by Attendance Penalty is a Deduction.']]);
+        }
+        if (($data['value_type'] ?? '') === 'Monthly') {
+            if (in_array($sys, [PayrollData::ATTENDANCE_PENALTY, PayrollData::ATTENDANCE_PAYMENT], true)) {
+                throw ValidationException::withMessages(['value_type' => ['An item calculated by '.$sys.' reads the attendance: choose Daily.']]);
+            }
+            if ($this->db()->table('daily_items')->where('item_code', $key)->where('is_active', true)->exists()) {
+                throw ValidationException::withMessages(['value_type' => ['This item is paid per day in Time Management › Attendance Payment: make it inactive there first, or choose Daily.']]);
+            }
         }
     }
 

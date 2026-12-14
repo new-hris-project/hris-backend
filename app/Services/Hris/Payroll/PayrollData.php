@@ -134,6 +134,7 @@ class PayrollData
             }
         }
         $this->loadDaily($all, $year);
+        $this->loadPenalties($all, $year);
         $this->loadTaxOpening($all, $year);
 
         return $this;
@@ -145,6 +146,9 @@ class PayrollData
     /** @var array<int, string> employee id => the KPP of the Approved PPh-21 Income Master of the year */
     private array $incomeKpp = [];
 
+    /** @var array<int, array<string, string>> employee id => month => the KPP of that Income Master month (the user, 14-12-2026) */
+    private array $incomeKppMonth = [];
+
     /** @var array<int, array{net:BigRational, tax:BigRational}> employee id => the Last SPT of the year (previous employer) */
     private array $lastSpt = [];
 
@@ -155,7 +159,7 @@ class PayrollData
      */
     private function loadTaxOpening(array $ids, string $year): void
     {
-        $this->income = $this->lastSpt = $this->incomeKpp = [];
+        $this->income = $this->lastSpt = $this->incomeKpp = $this->incomeKppMonth = [];
         foreach (array_chunk($ids, 1000) as $part) {
             foreach ($this->modules->query(IncomeMaster::COLLECTION)->where('status', 'Approved')->where('record_date', $year.'-01-01')
                 ->whereIn('employee_id', $part)->get() as $r) {
@@ -163,6 +167,8 @@ class PayrollData
                 $this->income[(int) $r->employee_id] = IncomeMaster::byMonth($f, $year);
                 // the KPP of the record (USER DECISION B, 13-12-2026)
                 $this->incomeKpp[(int) $r->employee_id] = (string) ($f['kpp'] ?? '');
+                // and the KPP of each month (the user, 14-12-2026); an old record has the KPP of the record in every month
+                $this->incomeKppMonth[(int) $r->employee_id] = IncomeMaster::kpps($f, $year);
             }
             $spt = $this->modules->query(LastSptCheck::COLLECTION)->whereIn('status', ['Active', 'Approved', 'Posted', 'Closed'])->whereIn('employee_id', $part)->orderBy('id')->get();
             foreach ($spt as $r) {
@@ -182,11 +188,14 @@ class PayrollData
     }
 
     /** For the screen of the PPh-21 Income Master: the months of a record that is not approved yet, to show its tax before Approve. */
-    public function useIncome(int $id, array $byMonth, ?string $kpp = null): void
+    public function useIncome(int $id, array $byMonth, ?string $kpp = null, ?array $kpps = null): void
     {
         $this->income[$id] = $byMonth;
         if ($kpp !== null) {
             $this->incomeKpp[$id] = $kpp;
+        }
+        if ($kpps !== null) {
+            $this->incomeKppMonth[$id] = $kpps;
         }
     }
 
@@ -227,7 +236,19 @@ class PayrollData
     private function loadDaily(array $ids, string $year): void
     {
         $db = $this->db();
-        $this->dailyCodes = array_fill_keys($db->table('daily_items')->where('is_active', true)->pluck('item_code')->map(fn ($c) => (string) $c)->all(), true);
+        // Monthly / Daily of the salary item (the user, 14-12-2026): Daily reads the attendance, Monthly never does. Empty = as before:
+        // Daily when the item is a daily item of Attendance Payment. An item calculated by Attendance Payment is always daily.
+        $this->dailyCodes = [];
+        foreach ($db->table('daily_items')->where('is_active', true)->pluck('item_code') as $c) {
+            if ($this->item((string) $c, 'value_type') !== 'Monthly') {
+                $this->dailyCodes[(string) $c] = true;
+            }
+        }
+        foreach ($this->masters['/komponen_gaji'] as $code => $m) {
+            if (($m['value_type'] ?? '') === 'Daily' || ($m['sistem'] ?? '') === self::ATTENDANCE_PAYMENT) {
+                $this->dailyCodes[(string) $code] = true;
+            }
+        }
         if (! $this->dailyCodes) {
             return;
         }
@@ -253,6 +274,99 @@ class PayrollData
         foreach ($this->rows['daily'][$id] ?? [] as $r) {
             if ($r['period'] === $p && isset($this->dailyCodes[$r['code']])) {
                 $out[] = [$r['code'], $r['amount']];
+            }
+        }
+
+        return $out;
+    }
+
+    public const ATTENDANCE_PAYMENT = 'Attendance Payment';
+
+    public const ATTENDANCE_PENALTY = 'Attendance Penalty';
+
+    /** THP of the salary item (the user, 14-12-2026): No = shown and taxed by its other settings, but not in the take home pay. Empty = Yes. */
+    public function inThp(string $code): bool
+    {
+        return $this->item($code, 'thp') !== 'No';
+    }
+
+    /** @var array<int, array<string, mixed>> the rows of Attendance Penalty, oldest effective date first */
+    private array $penalties = [];
+
+    /** @var array{0: array<string, int>, 1: int} the cut-off day per company and the default */
+    private array $penaltyCut = [[], 16];
+
+    /**
+     * Attendance Penalty (the user, 14-12-2026): the rows and the approved unpaid permissions of ESS (posted Schedule Leave &
+     * Absence that came from ESS, ess_links) of the year and of the month before it (a cut-off period starts in the month before).
+     */
+    private function loadPenalties(array $ids, string $year): void
+    {
+        $db = $this->db();
+        // the table comes with migration 2026_12_14_000230; a database without it has no penalties (never stops the payroll)
+        try {
+            $this->penalties = $db->table('attendance_penalties')->orderBy('effective_from')->orderBy('id')->get()->map(fn ($r) => (array) $r)->all();
+        } catch (\Illuminate\Database\QueryException) {
+            $this->penalties = [];
+        }
+        if (! $this->penalties) {
+            return;
+        }
+        $types = array_fill_keys(array_map(fn ($r) => (string) $r['leave_type'], $this->penalties), true);
+        $w = app(\App\Services\Hris\TimeManagement\DailyWages::class);
+        $this->penaltyCut = [$w->cutoffs(), $w->defaultCutoff()];
+        $from = ((int) $year - 1).'-11-01';
+        $to = $year.'-12-31';
+        foreach (array_chunk($ids, 500) as $part) {
+            foreach ($db->table('transactions as t')->where('t.type', '/leave_schedule')->where('t.status', 'Posted')->whereIn('t.employee_id', $part)
+                ->whereExists(fn ($q) => $q->from('ess_links as l')->whereColumn('l.transaction_id', 't.id')->where('l.state', 'posted'))
+                ->get(['t.employee_id', 't.data']) as $t) {
+                $d = json_decode((string) $t->data, true) ?: [];
+                $a = substr((string) ($d['mulai'] ?? ''), 0, 10);
+                $z = substr((string) ($d['akhir'] ?? $a), 0, 10) ?: $a;
+                if ($a !== '' && isset($types[(string) ($d['jenis'] ?? '')]) && $a <= $to && $z >= $from) {
+                    $this->rows['unpaid'][(int) $t->employee_id][] = ['type' => (string) $d['jenis'], 'from' => $a, 'to' => $z, 'half' => ($d['hari'] ?? 'Full Day') !== 'Full Day'];
+                }
+            }
+        }
+    }
+
+    /**
+     * The days of the approved unpaid permissions of ESS in the cut-off period of the company, per Attendance Penalty row in force
+     * at the end of that period (the newest row of a leave type and item from its effective date; an inactive one stops it).
+     * Only an item calculated by Attendance Penalty that is not Monthly. A half day counts 0.5.
+     *
+     * @return array<int, array{row: array, days: BigRational, from: string, to: string}>
+     */
+    public function unpaidDays(array $e, string $p): array
+    {
+        if (! $this->penalties || empty($this->rows['unpaid'][$e['id']])) {
+            return [];
+        }
+        [$from, $to] = \App\Services\Hris\TimeManagement\DailyWages::range($p, $this->penaltyCut[0][(string) $e['company']] ?? $this->penaltyCut[1]);
+        $now = [];
+        foreach ($this->penalties as $r) {
+            if (substr((string) $r['effective_from'], 0, 10) <= $to) {
+                $now[$r['leave_type'].'|'.$r['item_code']] = $r;
+            }
+        }
+        $out = [];
+        foreach ($now as $r) {
+            $code = (string) $r['item_code'];
+            if (! $r['is_active'] || $this->item($code, 'sistem') !== self::ATTENDANCE_PENALTY || $this->item($code, 'value_type') === 'Monthly') {
+                continue;
+            }
+            $days = Q::n(0);
+            foreach ($this->rows['unpaid'][$e['id']] as $u) {
+                $a = max($u['from'], $from, (string) $e['join']);
+                $z = min($u['to'], $to);
+                if ($u['type'] === $r['leave_type'] && $a <= $z) {
+                    $n = $this->rules->workDays($a, $z);
+                    $days = Q::add($days, $u['half'] ? Q::mul($n, Q::div(1, 2)) : $n);
+                }
+            }
+            if (Q::pos($days)) {
+                $out[] = ['row' => $r, 'days' => $days, 'from' => $from, 'to' => $to];
             }
         }
 
@@ -354,11 +468,18 @@ class PayrollData
         return $posted === null || isset($posted['final']);
     }
 
-    /** The KPP of month $p: of the Approved PPh-21 Income Master in its months, otherwise as assigned (with the C&B Diary exceptions). */
+    /**
+     * The KPP of month $p: of the Approved PPh-21 Income Master in its months (the KPP of that month, the user 14-12-2026, else
+     * the KPP of the record), also when it replaces a posted payroll (Link to Payroll = No); otherwise as assigned (with the
+     * C&B Diary exceptions).
+     */
     public function kppAt(int $id, string $p): string
     {
-        if (isset($this->income[$id][$p]) && ! isset($this->results[$id][$p]) && ($this->incomeKpp[$id] ?? '') !== '') {
-            return $this->incomeKpp[$id];
+        if (isset($this->income[$id][$p]) && (! isset($this->results[$id][$p]) || $this->incomeReplacesPayroll($id, $p))) {
+            $k = ($this->incomeKppMonth[$id][$p] ?? '') ?: ($this->incomeKpp[$id] ?? '');
+            if ($k !== '') {
+                return $k;
+            }
         }
 
         return $this->assigned($id, 'KPP', $p);
@@ -821,7 +942,7 @@ class PayrollData
             return null;
         }
 
-        return strtoupper($v) === 'NONE' ? [] : array_fill_keys(array_values(array_filter(array_map(fn ($x) => strtoupper(trim(explode(':', $x)[0])), preg_split('/[,s]+/', $v)))), true);
+        return strtoupper($v) === 'NONE' ? [] : array_fill_keys(array_values(array_filter(array_map(fn ($x) => strtoupper(trim(explode(':', $x)[0])), preg_split('/[,\s]+/', $v)))), true);
     }
 
     /** @return string[] */

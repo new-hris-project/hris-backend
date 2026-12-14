@@ -85,7 +85,10 @@ class PphDetail
             $engine = new Engine($data);
             foreach ($rows as $r) {
                 $id = (int) $r->employee_id;
-                $by = IncomeMaster::byMonth($store->fields($r), (string) $year);
+                $f = $store->fields($r);
+                $by = IncomeMaster::byMonth($f, (string) $year);
+                // the KPP of each month of the record (the user, 14-12-2026); an old record has the KPP of the record
+                $kpps = IncomeMaster::kpps($f, (string) $year);
                 foreach ($engine->incomeTax($id, (string) $year) as $p => $t) {
                     $payroll = ($out[$id][$p]['status'] ?? '') !== '';
                     if ($p < $from || $p > $to || ($payroll && ! $data->incomeReplacesPayroll($id, $p))) {
@@ -100,7 +103,7 @@ class PphDetail
                     $m['ptkp'] = $status;
                     $m['cat'] = Tax::category($status);
                     $m['rate'] = $t['final'] ? '0' : Q::text($t['rate']);
-                    $m['kpp'] = $this->kpp($id, Rules::last($p));
+                    $m['kpp'] = ($kpps[$p] ?? '') ?: $this->kpp($id, Rules::last($p));
                     $m['template'] = $this->code($id, 'PPH_TEMPLATE', Rules::last($p));
                     $m['method'] = Q::pos($t['allow']) ? 'Gross Up' : 'Netto';
                     foreach (['netto', 'gross'] as $k) {

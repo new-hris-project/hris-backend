@@ -1500,7 +1500,9 @@
       "PPh 21",
       "THR",
       "Leave Travel Allowance",
-      "Medical Claim (ESS)"
+      "Medical Claim (ESS)",
+      "Attendance Penalty",
+      "Attendance Payment"
      ]
     },
     "metode": {
@@ -1576,6 +1578,22 @@
      "options": [
       "Yes",
       "No"
+     ]
+    },
+    "thp": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    "value_type": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Monthly",
+      "Daily"
      ]
     }
    },

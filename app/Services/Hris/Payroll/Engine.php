@@ -311,6 +311,10 @@ class Engine
         foreach ($this->data->medical($e['id'], $p) as [$code, $amount]) {
             $comp[] = [$code, $this->data->isDeduction($code) ? $amount->negated() : $amount];
         }
+        // Attendance Penalty (the user, 14-12-2026): the approved unpaid permissions of ESS in the cut-off period x the rate per day
+        foreach ($this->penalties($e, $p) as [$code, $amount]) {
+            $comp[] = [$code, $this->data->isDeduction($code) ? $amount->negated() : $amount];
+        }
         $x = ['basic' => Q::round(Q::mul($e['basic'], Q::add($plan['now'], $plan['carry']))), 'comp' => $comp];
         $this->totals($x);
         $x['ptkp'] = $this->data->taxStatus($e['id'], $this->month);
@@ -807,6 +811,52 @@ class Engine
     private function pay(array &$x): void
     {
         $x['thp'] = Q::add(Q::sub($x['gross'], $x['kesE'], $x['tkE'], $x['dt'] ? 0 : $x['pph'], $x['loan'], $x['ded']), $x['thrPay'] ?? 0);
+        // an item with THP = No stays in the gross / deductions and the tax, but does not add to or subtract from the take home pay
+        // (the user, 14-12-2026); the amounts of the slip are signed: an income is added back out, a deduction is given back
+        $out = array_filter($x['comp'] ?? [], fn ($c) => ! $this->data->inThp((string) $c[0]));
+        if ($out) {
+            $x['notThp'] = Q::add(0, ...array_column($out, 1));
+            $x['thp'] = Q::sub($x['thp'], $x['notThp']);
+        }
+    }
+
+    /**
+     * Attendance Penalty: per row the days x the rate per day: Fixed amount per day, or the amount of the base item for the
+     * employee (the basic salary or an item of the salary package of the month) / the working days of the cut-off period.
+     *
+     * @return array<int, array{0:string, 1:BigRational}> positive amounts
+     */
+    private function penalties(array $e, string $p): array
+    {
+        $out = [];
+        $pack = null;
+        foreach ($this->data->unpaidDays($e, $p) as $u) {
+            $r = $u['row'];
+            if ($r['basis'] === \App\Http\Controllers\Hris\AttendancePenaltyController::FIXED) {
+                $rate = Q::n($r['amount'] ?? 0);
+            } else {
+                $base = (string) $r['base_item_code'];
+                if (in_array($base, config('hris.basic_items'), true)) {
+                    $amount = Q::n($e['basic']);
+                } else {
+                    if ($pack === null) {
+                        $pack = [];
+                        foreach ($this->package((int) $e['id'], $p)['items'] as [$c, $a]) {
+                            $pack[(string) $c] = Q::n($a)->abs();
+                        }
+                    }
+                    $amount = $pack[$base] ?? Q::n(0);
+                }
+                $days = $this->data->rules->workDays($u['from'], $u['to']);
+                $rate = $days > 0 ? Q::div($amount, $days) : Q::n(0);
+            }
+            $amount = Q::round(Q::mul($rate, $u['days']));
+            if (Q::pos($amount)) {
+                $out[] = [(string) $r['item_code'], $amount];
+            }
+        }
+
+        return $out;
     }
 
     /** December, the resign month and the last month before a move to another company: the tax of the year minus what was already paid. */

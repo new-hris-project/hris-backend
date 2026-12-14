@@ -47,6 +47,23 @@ class IncomeMaster
     }
 
     /**
+     * The KPP of each month with an amount (the user, 14-12-2026): the KPP of the month ('kpps', month 01..12 => code), else the
+     * KPP of the record (a record saved before 14-12-2026 has only that one).
+     *
+     * @return array<string, string> month (YYYY-MM) => KPP code
+     */
+    public static function kpps(array $f, string $year): array
+    {
+        $own = (array) ($f['kpps'] ?? []);
+        $out = [];
+        foreach (array_keys(self::byMonth($f, $year)) as $p) {
+            $out[$p] = trim((string) ($own[substr($p, 5, 2)] ?? '')) ?: (string) ($f['kpp'] ?? '');
+        }
+
+        return $out;
+    }
+
+    /**
      * The tax of one month as a payroll result: bruto (with the Tunjangan PPh), the pension of the employee (tkE), the TER
      * PPh 21 and, with Gross Up, the allowance as the payroll keeps it (gu).
      *

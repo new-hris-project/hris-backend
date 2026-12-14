@@ -202,6 +202,9 @@ Route::middleware('hris.session')->group(function () {
         Route::get('time/daily-setup', [\App\Http\Controllers\Hris\TimeManagementController::class, 'setup']);
         Route::post('time/daily-setup/item', [\App\Http\Controllers\Hris\TimeManagementController::class, 'saveItem']);
         Route::post('time/daily-setup/cutoff', [\App\Http\Controllers\Hris\TimeManagementController::class, 'saveCutoff']);
+        // Time Management › Attendance Penalty (the user, 14-12-2026)
+        Route::get('time/penalty-setup', [\App\Http\Controllers\Hris\AttendancePenaltyController::class, 'index']);
+        Route::post('time/penalty-setup', [\App\Http\Controllers\Hris\AttendancePenaltyController::class, 'save']);
         Route::get('time/daily-wages/employees', [\App\Http\Controllers\Hris\TimeManagementController::class, 'calcEmployees']);
         Route::post('time/daily-wages/calculate', [\App\Http\Controllers\Hris\TimeManagementController::class, 'calculate']);
         Route::get('time/daily-wages', [\App\Http\Controllers\Hris\TimeManagementController::class, 'wagesReport']);

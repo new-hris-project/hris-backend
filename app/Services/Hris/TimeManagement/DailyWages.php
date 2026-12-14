@@ -35,8 +35,17 @@ class DailyWages
     public function items(): array
     {
         $out = [];
+        // an item set to Monthly in the salary item master does not read the attendance (the user, 14-12-2026)
+        $monthly = [];
+        foreach ($this->db()->table('master_records')->where('collection', '/komponen_gaji')->where('status', 'Active')->get(['record_key', 'data']) as $m) {
+            if ((json_decode((string) $m->data, true)['value_type'] ?? '') === 'Monthly') {
+                $monthly[(string) $m->record_key] = true;
+            }
+        }
         foreach ($this->db()->table('daily_items')->where('is_active', true)->orderBy('item_code')->pluck('item_code') as $c) {
-            $out[(string) $c] = [];
+            if (! isset($monthly[(string) $c])) {
+                $out[(string) $c] = [];
+            }
         }
         foreach ($this->db()->table('daily_item_statuses')->where('is_active', true)->whereIn('item_code', array_keys($out))->orderBy('status_code')->get(['item_code', 'status_code']) as $s) {
             $out[(string) $s->item_code][] = (string) $s->status_code;

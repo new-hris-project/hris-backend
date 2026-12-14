@@ -6,6 +6,7 @@ use App\Services\Hris\AccessService;
 use App\Services\Hris\AuditService;
 use App\Services\Hris\EmployeeScope;
 use App\Services\Hris\HrisTime;
+use App\Services\Hris\Payroll\PayrollData;
 use App\Services\Hris\SchemaService;
 use App\Services\Hris\SessionService;
 use App\Services\Hris\TimeManagement\AttendanceStatus;
@@ -118,7 +119,8 @@ class TimeManagementController extends HrisController
         $items = [];
         foreach ($this->db()->table('master_records')->where('collection', '/komponen_gaji')->where('status', 'Active')->orderBy('record_key')->get(['record_key', 'name', 'data']) as $m) {
             $d = json_decode((string) $m->data, true) ?: [];
-            if (($d['sistem'] ?? '') === '' && (string) $m->record_key !== self::BASIC) {
+            // an item of no other module, or calculated by Attendance Payment; never one set to Monthly (the user, 14-12-2026)
+            if (in_array($d['sistem'] ?? '', ['', PayrollData::ATTENDANCE_PAYMENT], true) && ($d['value_type'] ?? '') !== 'Monthly' && (string) $m->record_key !== self::BASIC) {
                 $items[] = ['code' => (string) $m->record_key, 'name' => (string) ($m->name ?: ($d['nama'] ?? '')), 'iod' => (string) ($d['iod'] ?? ''), 'method' => (string) ($d['metode'] ?? '')];
             }
         }
@@ -149,8 +151,12 @@ class TimeManagementController extends HrisController
         if (! $item) {
             throw ValidationException::withMessages(['item_code' => ['This salary item is not found or not active.']]);
         }
-        if ((json_decode((string) $item->data, true)['sistem'] ?? '') !== '' || $v['item_code'] === self::BASIC) {
+        $data = json_decode((string) $item->data, true) ?: [];
+        if (! in_array($data['sistem'] ?? '', ['', PayrollData::ATTENDANCE_PAYMENT], true) || $v['item_code'] === self::BASIC) {
             throw ValidationException::withMessages(['item_code' => ['The basic salary or a system item (loan, BPJS, tax ...) cannot be paid per day.']]);
+        }
+        if (($data['value_type'] ?? '') === 'Monthly') {
+            throw ValidationException::withMessages(['item_code' => ['This salary item is Monthly: it does not read the attendance. Set it to Daily in Salary Items first.']]);
         }
         $codes = $this->status->codes();
         $bad = array_values(array_diff($v['statuses'], array_keys($codes)));
