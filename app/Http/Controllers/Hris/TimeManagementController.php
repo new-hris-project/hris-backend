@@ -58,8 +58,11 @@ class TimeManagementController extends HrisController
     public function attendance(Request $request)
     {
         $v = $request->validate(['from' => ['required', 'date_format:Y-m-d'], 'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
-            'search' => ['nullable', 'string', 'max:100'], 'status' => ['nullable', 'string', 'max:50'], 'page' => ['nullable', 'integer', 'between:1,100000']]);
+            'search' => ['nullable', 'string', 'max:100'], 'status' => ['nullable', 'string', 'max:50'], 'page' => ['nullable', 'integer', 'between:1,100000'],
+            // Save to Excel (UAT B6, 14-12-2026) reads every page in larger pages; the screen keeps 100 rows a page
+            'limit' => ['nullable', 'integer', 'between:1,1000']]);
         $this->may($request, self::REPORT);
+        $size = (int) ($v['limit'] ?? self::PER);
         if ((strtotime($v['to']) - strtotime($v['from'])) / 86400 > 61) {
             throw ValidationException::withMessages(['to' => ['Use a period of at most 62 days.']]);
         }
@@ -70,13 +73,13 @@ class TimeManagementController extends HrisController
         if (($v['status'] ?? '') !== '') {
             $rows = [];
             $total = 0;
-            $skip = ($page - 1) * self::PER;
+            $skip = ($page - 1) * $size;
             foreach ($q->orderBy('employees.employee_no')->get(self::COLS)->chunk(300) as $part) {
                 $days = $this->status->days($part->all(), $v['from'], $v['to']);
                 foreach ($part as $e) {
                     foreach ($days[(int) $e->id] ?? [] as $d) {
                         if ($d['status'] === $v['status']) {
-                            if ($total >= $skip && count($rows) < self::PER) {
+                            if ($total >= $skip && count($rows) < $size) {
                                 $rows[] = $this->dayRow($e, $d);
                             }
                             $total++;
@@ -85,10 +88,10 @@ class TimeManagementController extends HrisController
                 }
             }
 
-            return $this->ok(['total' => $total, 'pages' => max(1, (int) ceil($total / self::PER)), 'rows' => $rows, 'codes' => array_values($codes), 'ess_error' => $this->status->essError]);
+            return $this->ok(['total' => $total, 'pages' => max(1, (int) ceil($total / $size)), 'rows' => $rows, 'codes' => array_values($codes), 'ess_error' => $this->status->essError]);
         }
         $n = (int) ((strtotime($v['to']) - strtotime($v['from'])) / 86400) + 1;
-        $per = max(1, intdiv(self::PER, $n));
+        $per = max(1, intdiv($size, $n));
         $count = (clone $q)->count();
         $list = $q->orderBy('employees.employee_no')->offset(($page - 1) * $per)->limit($per)->get(self::COLS)->all();
         $days = $this->status->days($list, $v['from'], $v['to']);

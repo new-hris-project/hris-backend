@@ -66,7 +66,7 @@ class PphDetail
     /**
      * The Approved months of the PPh-21 Income Master (the user, 11-12-2026): shown as Income Master, not as payroll, with
      * the tax the payroll gives them (TER or Gross Up, the final tax in December or the termination month). A month with a
-     * salary result of the payroll keeps the payroll.
+     * salary result of the payroll keeps the payroll, unless Link to Payroll is No in that month (B4, 14-12-2026).
      */
     private function incomeMaster(array $ids, string $from, string $to, array &$out): void
     {
@@ -87,10 +87,13 @@ class PphDetail
                 $id = (int) $r->employee_id;
                 $by = IncomeMaster::byMonth($store->fields($r), (string) $year);
                 foreach ($engine->incomeTax($id, (string) $year) as $p => $t) {
-                    if ($p < $from || $p > $to || (($out[$id][$p]['status'] ?? '') !== '')) {
+                    $payroll = ($out[$id][$p]['status'] ?? '') !== '';
+                    if ($p < $from || $p > $to || ($payroll && ! $data->incomeReplacesPayroll($id, $p))) {
                         continue;
                     }
-                    $m = $out[$id][$p] ?? $this->blank((object) ['period' => $p, 'company_code' => $r->company_code]);
+                    // Link to Payroll = No: the Income Master replaces the payroll of the month (the user, B4 14-12-2026)
+                    $m = $payroll ? $this->blank((object) ['period' => $p, 'company_code' => ($out[$id][$p]['company'] ?? '') ?: $r->company_code])
+                        : ($out[$id][$p] ?? $this->blank((object) ['period' => $p, 'company_code' => $r->company_code]));
                     $m['status'] = 'Income Master';
                     $m['source'] = 'Income Master';
                     $status = $data->taxStatus($id, $p);

@@ -191,12 +191,19 @@ class PayrollData
     }
 
     /**
-     * Link to Payroll of PPh-21 Employee Define is Yes in month $p: the month of the PPh-21 Income Master counts from it, also when
-     * the payroll paid it (UAT 09-12-2026 of the user's colleague, the user 13-12-2026).
+     * Link to Payroll of PPh-21 Employee Define in month $p (the user, B4 14-12-2026): Yes = the month uses the Monthly Salary
+     * Process (payroll); No = the month uses the PPh-21 Income Master, which replaces the payroll of that month. No record = Yes
+     * (the old HRIS had Yes for every employee). A month without payroll uses the Income Master either way.
      */
     public function incomeLinked(int $id, string $p): bool
     {
-        return $this->assigned($id, 'LINK_PAYROLL', $p) === 'Yes';
+        return $this->assigned($id, 'LINK_PAYROLL', $p) !== 'No';
+    }
+
+    /** Link to Payroll is No in month $p: the PPh-21 Income Master of the month replaces a processed or posted payroll */
+    public function incomeReplacesPayroll(int $id, string $p): bool
+    {
+        return ! $this->incomeLinked($id, $p);
     }
 
     /** @return int|null the first month of the year with PPh-21 Income Master */

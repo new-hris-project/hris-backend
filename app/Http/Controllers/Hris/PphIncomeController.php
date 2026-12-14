@@ -109,6 +109,8 @@ class PphIncomeController extends HrisController
             'open_months' => array_values(array_diff($this->workMonths($e, $v['year']), $this->paid((int) $e->id, $v['year']))),
             'kpp_default' => $this->kppOf($e, $v['year']),
             'items' => $this->items(), 'calculated' => self::CALCULATED, 'methods' => self::METHODS, 'paid' => $this->paid((int) $e->id, $v['year']),
+            // the months of the record that use the payroll (paid, Link to Payroll = Yes): the Income Master month is not used (B4)
+            'payroll_used' => $r ? $this->payrollUsed((int) $e->id, $v['year'], $f['months'] ?? []) : [],
             'tax' => $r ? $this->tax((int) $e->id, $v['year'], $f) : (object) [],
             'record' => $r ? ['id' => (int) $r->id, 'status' => $r->status, 'version' => (int) $r->version, 'reason' => (string) ($f['reason'] ?? ''), 'kpp' => (string) ($f['kpp'] ?? ''),
                 'netto' => $f['netto'] ?? (object) [], 'gross' => $f['gross'] ?? (object) []] : null]);
@@ -123,6 +125,7 @@ class PphIncomeController extends HrisController
 
         return $this->ok($this->atomic(function () use ($request, $v, $me) {
             $e = $this->employee($me, $v['employee'], true);
+            $this->activeOnly($e);
             $r = $this->current((int) $e->id, $v['year'], true);
             $this->allow($request, self::MENU, $this->menus(), $r ? 'Edit' : 'Add');
             if ($r && $r->status !== 'Open') {
@@ -137,8 +140,9 @@ class PphIncomeController extends HrisController
                 throw new HrisStop(422, 'EMPTY', 'Fill in at least one amount.');
             }
             $this->worked($e, $v['year'], $months);
-            $this->notPaid((int) $e->id, $v['year'], $months);
-            $this->taxClosed((int) $e->id, $v['year'], array_merge($months, $r ? ($this->store->fields($r)['months'] ?? []) : []), 'save this record');
+            // a month of Link to Payroll = Yes that the payroll paid uses the payroll: the record is kept, the month is not used (B4)
+            $used = $this->payrollUsed((int) $e->id, $v['year'], array_merge($months, $r ? ($this->store->fields($r)['months'] ?? []) : []));
+            $this->taxClosed((int) $e->id, $v['year'], array_diff(array_merge($months, $r ? ($this->store->fields($r)['months'] ?? []) : []), $used), 'save this record');
             // the KPP of these months, from the KPP master; empty = the KPP of the employee in that year (USER DECISION B, 13-12-2026)
             $kpp = trim((string) ($v['kpp'] ?? '')) ?: $this->kppOf($e, $v['year']);
             if ($kpp !== '' && ! $this->db()->table('master_records')->where('collection', '/kpp')->where('record_key', $kpp)->whereNotIn('status', ['Deleted', 'Inactive'])->exists()) {
@@ -159,7 +163,7 @@ class PphIncomeController extends HrisController
             $this->audit->add(['action' => $r ? 'Edit' : 'Add', 'route' => self::MENU, 'record' => '#'.$id.' '.$e->employee_no.' '.$v['year'],
                 'detail' => 'months '.implode(',', $months)], $me);
 
-            return ['id' => $id];
+            return ['id' => $id] + $this->warning($v['year'], array_values(array_intersect($months, $used)));
         }));
     }
 
@@ -184,11 +188,13 @@ class PphIncomeController extends HrisController
                 throw new HrisStop(409, 'STATUS', "Only an $need record can be ".['Approve' => 'approved', 'Unapprove' => 'unapproved', 'Cancel' => 'canceled'][$step].'.');
             }
             $f = $this->store->fields($r);
-            $this->taxClosed((int) $r->employee_id, (string) $f['year'], $f['months'] ?? [], strtolower($step).' this record');
+            // the payroll may have paid one of these months since it was saved: with Link to Payroll = Yes the payroll is used (B4)
+            $used = $this->payrollUsed((int) $r->employee_id, (string) $f['year'], $f['months'] ?? []);
+            $this->taxClosed((int) $r->employee_id, (string) $f['year'], array_diff($f['months'] ?? [], $used), strtolower($step).' this record');
             if ($step === 'Approve') {
-                // the payroll may have paid one of these months since it was saved
-                $this->notPaid((int) $r->employee_id, (string) $f['year'], $f['months'] ?? []);
-                $this->worked($this->db()->table('employees')->where('id', $r->employee_id)->first(), (string) $f['year'], $f['months'] ?? []);
+                $e = $this->db()->table('employees')->where('id', $r->employee_id)->first();
+                $this->activeOnly($e);
+                $this->worked($e, (string) $f['year'], $f['months'] ?? []);
             }
             $reason = trim((string) ($v['reason'] ?? ''));
             if ($step === 'Cancel' && $reason === '') {
@@ -205,7 +211,7 @@ class PphIncomeController extends HrisController
             $no = $this->db()->table('employees')->where('id', $r->employee_id)->value('employee_no');
             $this->audit->add(['action' => $step, 'route' => self::MENU, 'record' => '#'.$r->id.' '.$no.' '.($f['year'] ?? ''), 'detail' => $reason ?: null], $me);
 
-            return ['id' => (int) $r->id, 'status' => $set['status']];
+            return ['id' => (int) $r->id, 'status' => $set['status']] + ($step === 'Approve' ? $this->warning((string) $f['year'], $used) : []);
         }));
     }
 
@@ -347,7 +353,10 @@ class PphIncomeController extends HrisController
         return (string) (PayrollData::pick($rows, $date)['code'] ?? '');
     }
 
-    /** Link to Payroll of PPh-21 Employee Define is Yes on the last day of month $m (1-12 or YYYY-MM) */
+    /**
+     * Link to Payroll of PPh-21 Employee Define on the last day of month $m (1-12 or YYYY-MM), the user B4 14-12-2026:
+     * Yes = the month uses the Monthly Salary Process; No = the month uses the PPh-21 Income Master. No record = Yes.
+     */
     private function linked(int $employeeId, string $year, int|string $m): bool
     {
         $p = is_int($m) || strlen((string) $m) <= 2 ? sprintf('%s-%02d', $year, (int) $m) : (string) $m;
@@ -355,15 +364,34 @@ class PphIncomeController extends HrisController
         $r = $this->db()->table('employee_assignments')->where('employee_id', $employeeId)->where('type', 'LINK_PAYROLL')->where('is_active', true)
             ->where('effective_from', '<=', $last)->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $last))->orderByDesc('effective_from')->orderByDesc('id')->value('code');
 
-        return $r === 'Yes';
+        return $r !== 'No';
     }
 
-    private function notPaid(int $employeeId, string $year, array $months): void
+    /** @return array<int, string> the months (01..12) of $months paid by the payroll with Link to Payroll = Yes: the payroll is used */
+    private function payrollUsed(int $employeeId, string $year, array $months): array
     {
-        // a month with Link to Payroll = Yes (PPh-21 Employee Define) counts from this record, so the payroll may have paid it
-        $both = array_values(array_filter(array_intersect($months, $this->paid($employeeId, $year)), fn ($m) => ! $this->linked($employeeId, $year, $m)));
-        if ($both) {
-            throw new HrisStop(422, 'PAID', 'The payroll already paid month '.implode(', ', $both).' of '.$year.' for this employee. Enter only months that the payroll did not pay.');
+        $m = array_map(fn ($x) => sprintf('%02d', (int) $x), $months);
+
+        return array_values(array_unique(array_filter(array_intersect($m, $this->paid($employeeId, $year)), fn ($x) => $this->linked($employeeId, $year, $x))));
+    }
+
+    /** @return array{warning?: string, payroll_months?: array<int, string>} */
+    private function warning(string $year, array $months): array
+    {
+        if (! $months) {
+            return [];
+        }
+        sort($months);
+
+        return ['payroll_months' => array_values($months), 'warning' => 'Link to Payroll is Yes: month '.implode(', ', $months).' of '.$year
+            .' uses the Monthly Salary Process (payroll), so the PPh-21 Income Master of that month is not used.'];
+    }
+
+    /** B5, the user 14-12-2026: only an Active employee can have a PPh-21 Income Master record. */
+    private function activeOnly(?object $e): void
+    {
+        if ($e === null || (string) ($e->employment_status ?? '') !== 'Active') {
+            throw new HrisStop(422, 'EMPLOYEE', 'Only active employees can have a PPh-21 Income Master record.');
         }
     }
 

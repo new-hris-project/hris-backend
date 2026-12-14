@@ -117,7 +117,10 @@ final class PcnSchedule
             }
             [$first, $every] = [$nums[0], $nums[count($nums) - 1]];
             $out['add'][] = [$code, Q::text($new), 1, $date, $date];
-            $out['add'][] = [$code, Q::text($new), $every, self::add($date, $first), self::OPEN_END];
+            // UAT 14-12-2026 (the user): a Non Upah item is paid on the 1st of the next month, so its repeating row starts one
+            // month earlier (never in the month of the first row)
+            $nonUpah = (string) ($pd->master('/komponen_gaji', $code)['type'] ?? '') === 'Non Upah';
+            $out['add'][] = [$code, Q::text($new), $every, self::add($date, $nonUpah ? max(1, $first - 1) : $first), self::OPEN_END];
         }
 
         return $out;

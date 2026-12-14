@@ -208,8 +208,11 @@ class EmployeeRecordController extends HrisController
             $code = (string) ((json_decode((string) $loc, true) ?: [])['kode_bpjs_tk'] ?? '') ?: null;
         }
         $code ??= $first($kind === 'BPJS_HEALTH' ? '/bpjs_kesehatan' : '/bpjs_tk');
+        // ?record=<id>: why its provider, template and start date cannot change any more (null = they can)
+        $record = (int) $request->query('record', 0);
+        $locked = $record > 0 ? $this->bpjsLocked($e, $kind, $this->records($e->id, $kind)->where('id', $record)->first() ?? throw new HrisStop(404, 'NOT_FOUND', 'This record is not found.')) : null;
 
-        return $this->ok(['registration_code' => $reg, 'code' => $code, 'message' => $message]);
+        return $this->ok(['registration_code' => $reg, 'code' => $code, 'message' => $message, 'locked' => $locked]);
     }
 
     /**
@@ -316,6 +319,7 @@ class EmployeeRecordController extends HrisController
         $close = null;
         if ($op === 'add' || $op === 'edit') {
             $cols = $this->columns($e, $kind, $data, $old, $close, false);
+            $this->refuseBpjsKey($e, $kind, $old, $cols);
             app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, $old ? (array) $old : null, $cols, $op === 'add' ? 'add this record' : 'change this record');
         } else {
             app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, (array) $old, ['is_active' => false], $op.' this record');
@@ -327,6 +331,43 @@ class EmployeeRecordController extends HrisController
         return ['field' => '__row', 'source' => 'record', 'kind' => $kind, 'op' => $op, 'row_id' => $record, 'version' => $old?->version, 'data' => $data,
             'menu' => $this->menuName($kind), 'label' => $this->menuName($kind).' ('.['add' => 'new', 'edit' => 'change', 'remove' => 'removed', 'delete' => 'deleted'][$op].')',
             'from' => $old ? $this->summary($kind, (array) $old) : '', 'to' => in_array($op, ['add', 'edit'], true) ? $this->summary($kind, $cols ?? []) : ''];
+    }
+
+    /** The fields of a BPJS membership that a processed payroll fixes: Provider (BU / NPP), Template, Start Membership. */
+    private const BPJS_KEY = ['registration_code', 'code', 'effective_from'];
+
+    /**
+     * UAT 14-12-2026 (the user): once the salary payroll of a month in which a BPJS membership is in force is processed or
+     * posted for the employee, its provider, template and start date stay as they are; the change is a PCN or a new
+     * membership from the next month. The message, or null when the membership is free.
+     */
+    private function bpjsLocked(object $e, string $kind, object $old): ?string
+    {
+        if (! in_array($kind, ['BPJS_HEALTH', 'BPJS_EMPLOYMENT'], true) || ! $old->effective_from) {
+            return null;
+        }
+        $months = array_keys(app(\App\Services\Hris\PayrollMonthLock::class)->employee((int) $e->id, (string) $old->effective_from,
+            $old->effective_to ? (string) $old->effective_to : null));
+        if (! $months) {
+            return null;
+        }
+        $list = count($months) > 4 ? reset($months).' to '.end($months).' ('.count($months).' months)' : implode(', ', $months);
+
+        return "The BPJS of $list is already processed with this membership: the provider, template and start date cannot change."
+            .' Change it with a PCN or a new membership from the next month.';
+    }
+
+    /** Refuses a change of the provider, template or start of a BPJS membership that a processed payroll used. */
+    private function refuseBpjsKey(object $e, string $kind, ?object $old, array $new): void
+    {
+        if ($old === null) {
+            return;
+        }
+        $v = fn ($x, string $k) => $k === 'effective_from' ? substr((string) ($x ?? ''), 0, 10) : (string) ($x ?? '');
+        $changed = array_filter(self::BPJS_KEY, fn ($k) => array_key_exists($k, $new) && $v($new[$k], $k) !== $v($old->{$k} ?? null, $k));
+        if ($changed && ($why = $this->bpjsLocked($e, $kind, $old)) !== null) {
+            throw new HrisStop(409, 'PAYROLL_PROCESSED', $why);
+        }
     }
 
     /** Posts or takes back one item. Data that was changed in another way since is not overwritten. */
@@ -357,6 +398,9 @@ class EmployeeRecordController extends HrisController
             };
             if ($c['op'] === 'delete') {
                 $this->notPrepared($e, $old);
+            }
+            if ($c['op'] === 'edit') {
+                $this->refuseBpjsKey($e, $kind, $old, $save);
             }
             $lock->refuseRecord((int) $e->id, (array) $old, $c['op'] === 'edit' ? $save : ['is_active' => false], $c['op'].' this record');
             $before = array_intersect_key((array) $old, $save);

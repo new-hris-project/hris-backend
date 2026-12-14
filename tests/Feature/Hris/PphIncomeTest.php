@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
- * PPh-21 Income Master and Last SPT (UAT 13-12-2026): a resigned employee is refused unless the months are months worked,
+ * PPh-21 Income Master and Last SPT (UAT 13-12-2026): only Active employees (B5, 14-12-2026), only months worked,
  * a later month has nothing to enter, the record has a KPP (USER DECISION B), a draft can be deleted (canceled).
  * All people, numbers and amounts in these tests are fictional.
  */
@@ -52,7 +52,11 @@ class PphIncomeTest extends HrisTestCase
         $one = $this->api('GET', 'pph/income/one?employee=E2&year=2026')->assertOk();
         $this->assertSame(['01', '02', '03'], $one->json('data.open_months'));
         $this->assertSame(['K1', '2026-03-15'], [$one->json('data.kpp_default'), $one->json('data.employee.resign')]);
-        // resigned in March: April is refused, January to March are months worked
+        // B5 (the user, 14-12-2026): only Active employees can have a record
+        $this->save('E2', '2026', [1, 2, 3])->assertStatus(422)->assertJsonPath('code', 'EMPLOYEE')
+            ->assertJsonPath('message', 'Only active employees can have a PPh-21 Income Master record.');
+        // still Active with a resign date in March: April is refused, January to March are months worked
+        DB::connection('hris')->table('employees')->where('id', $this->left)->update(['employment_status' => 'Active']);
         $this->save('E2', '2026', [3, 4])->assertStatus(422)->assertJsonPath('code', 'NOT_ACTIVE');
         $this->save('E2', '2026', [1, 2, 3])->assertOk();
         // a year after this one has nothing to enter
@@ -61,23 +65,38 @@ class PphIncomeTest extends HrisTestCase
         $this->assertSame([], $this->api('GET', "pph/income/one?employee=E1&year=$next")->assertOk()->json('data.open_months'));
     }
 
-    public function test_link_to_payroll_takes_the_months_of_the_income_master_also_when_the_payroll_paid_them(): void
+    public function test_link_to_payroll_yes_uses_the_payroll_no_uses_the_income_master_and_no_record_is_yes(): void
     {
-        // UAT 09-12-2026 of the user's colleague, the user 13-12-2026: Link to Payroll of PPh-21 Employee Define ticked = the bruto
-        // and the rest of a month come from the PPh-21 Income Master, not from the salary process
-        $run = DB::connection('hris')->table('payroll_runs')->insertGetId(['type' => 'Salary', 'period' => '2025-01', 'status' => 'Posted', 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
-        DB::connection('hris')->table('payroll_results')->insert(['run_id' => $run, 'employee_id' => $this->active, 'status' => 'Posted', 'totals_encrypted' => 'x', 'created_at' => HrisTime::now()]);
-        $this->save('E1', '2025', [1])->assertStatus(422)->assertJsonPath('code', 'PAID');
-        DB::connection('hris')->table('employee_assignments')->insert(['employee_id' => $this->active, 'type' => 'LINK_PAYROLL', 'code' => 'Yes', 'is_active' => true, 'effective_from' => '2025-01-01', 'created_at' => HrisTime::now()]);
-        // a month already processed stays locked (stable data, the user 13-12-2026): enter the Income Master before the payroll
-        $this->save('E1', '2025', [1])->assertStatus(409)->assertJsonPath('code', 'PAYROLL_PROCESSED');
-        DB::connection('hris')->table('payroll_results')->where('run_id', $run)->delete();
-        $this->save('E1', '2025', [1])->assertOk();
-        $data = app(\App\Services\Hris\Payroll\PayrollData::class)->load([$this->active, $this->left], '2025');
-        $this->assertTrue($data->incomeLinked($this->active, '2025-01'));
-        $this->assertFalse($data->incomeLinked($this->left, '2025-01'));
+        // B4 (the user, 14-12-2026): Link to Payroll of PPh-21 Employee Define Yes = the month uses the Monthly Salary Process,
+        // No = the month uses the PPh-21 Income Master (it replaces the payroll); no record = Yes (the old HRIS had Yes for all)
+        $db = DB::connection('hris');
+        $vault = app(\App\Services\Hris\SalaryVault::class);
+        $this->person('E3');
+        $yes = (int) $db->table('employees')->where('employee_no', 'E3')->value('id');
+        $link = fn (int $id, string $code) => $db->table('employee_assignments')->insert(['employee_id' => $id, 'type' => 'LINK_PAYROLL', 'code' => $code, 'is_active' => true, 'effective_from' => '2025-01-01', 'created_at' => HrisTime::now()]);
+        $run = $db->table('payroll_runs')->insertGetId(['type' => 'Salary', 'period' => '2025-01', 'status' => 'Posted', 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
+        foreach ([$this->active, $yes] as $id) {
+            $db->table('payroll_results')->insert(['run_id' => $run, 'employee_id' => $id, 'status' => 'Posted', 'created_at' => HrisTime::now(),
+                'totals_encrypted' => $vault->seal(\App\Services\Hris\SalaryVault::purpose('payroll_results.totals', $id), json_encode(['bruto' => '6000000', 'tkE' => '0', 'pph' => '0']))]);
+        }
+        // no record (= Yes): the record is kept with a warning that the payroll is used for the paid month
+        $r = $this->save('E1', '2025', [1, 2])->assertOk();
+        $this->assertSame(['01'], $r->json('data.payroll_months'));
+        $this->assertStringContainsString('uses the Monthly Salary Process', (string) $r->json('data.warning'));
+        $this->assertSame(['01'], $this->api('GET', 'pph/income/one?employee=E1&year=2025')->assertOk()->json('data.payroll_used'));
+        // Yes: the same
+        $link($yes, 'Yes');
+        $this->assertSame(['01'], $this->save('E3', '2025', [1])->assertOk()->json('data.payroll_months'));
+        // No: the Income Master replaces the payroll, so a month already processed stays locked (stable data, the user 13-12-2026)
+        $link($this->active, 'No');
+        $this->save('E1', '2025', [1, 2], ['version' => 1])->assertStatus(409)->assertJsonPath('code', 'PAYROLL_PROCESSED');
+        $data = app(\App\Services\Hris\Payroll\PayrollData::class)->load([$this->active, $this->left, $yes], '2025');
+        $this->assertSame([false, true, true], [$data->incomeLinked($this->active, '2025-01'), $data->incomeLinked($yes, '2025-01'), $data->incomeLinked($this->left, '2025-01')]);
+        $this->assertSame([true, false, false], [$data->incomeReplacesPayroll($this->active, '2025-01'), $data->incomeReplacesPayroll($yes, '2025-01'), $data->incomeReplacesPayroll($this->left, '2025-01')]);
+        $db->table('payroll_results')->where('run_id', $run)->where('employee_id', $this->active)->delete();
+        $r = $this->save('E1', '2025', [1, 2], ['version' => 1])->assertOk();
+        $this->assertNull($r->json('data.warning'));
     }
-
     public function test_the_kpp_of_the_record_and_delete_of_a_draft(): void
     {
         $this->save('E1', '2025', [1], ['kpp' => 'K9'])->assertStatus(422)->assertJsonPath('code', 'KPP');
