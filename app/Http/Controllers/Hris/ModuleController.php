@@ -18,6 +18,7 @@ use App\Services\Hris\SessionService;
 use App\Services\Hris\UsageService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 /**
  * The other modules: recruitment, development, medical, business trips and some payroll settings. Their fields are in
@@ -29,12 +30,32 @@ class ModuleController extends HrisController
     /** list modules that payroll reads: a record is used once a payroll was posted after it was added */
     private const PAYROLL_LISTS = ['/employee_npp_bpjs_kesehatan', '/employee_npp_bpjs_tk', '/employee_last_spt'];
 
+    /**
+     * The same record twice (the user, 14-12-2026): the fields that must be equal ("same", compared without case and spaces)
+     * and the date range that must not overlap ("overlap"), per list without a code of its own. An employee list compares the
+     * records of the same employee. Records Canceled, Rejected, Inactive or Deleted do not count; a record never conflicts with itself.
+     */
+    private const SAME = [
+        '/cnb_exception' => ['same' => ['code', 'type'], 'overlap' => ['from', 'to'], 'field' => 'from', 'label' => 'item code, type and overlapping dates'],
+        '/tp_ik_rate' => ['same' => ['period'], 'label' => 'period'],
+        '/employee_npp_bpjs_kesehatan' => ['same' => ['bu'], 'overlap' => ['start_date', 'end_date'], 'label' => 'BU and overlapping dates'],
+        '/employee_npp_bpjs_tk' => ['same' => ['mapped_npp'], 'overlap' => ['start_date', 'end_date'], 'label' => 'NPP and overlapping dates'],
+        '/pdr_result' => ['same' => ['year'], 'label' => 'year'],
+        '/training_record' => ['same' => ['training_name', 'training_date'], 'label' => 'training and date'],
+        '/exit_interview' => ['same' => ['termination_no'], 'label' => 'termination number'],
+        '/training_plan' => ['same' => ['title', 'start_date'], 'label' => 'title and start date'],
+        '/reminder_setup' => ['same' => ['jenis', 'hari'], 'label' => 'kind and days'],
+    ];
+
     /** status => next status => button */
     private const PROCESS = [
         'Open' => ['Approved' => 'Approve', 'Rejected' => 'Approve', 'Canceled' => 'Edit'],
         'Approved' => ['Open' => 'Approve', 'Closed' => 'Post'],
         'Closed' => ['Approved' => 'Unpost'],
     ];
+
+    /** statuses that are not counted as the same record */
+    private const NOT_COUNTED = ['Canceled', 'Rejected', 'Inactive', 'Deleted'];
 
     private const LIST = ['Active' => ['Inactive' => 'Delete'], 'Inactive' => ['Active' => 'Edit']];
 
@@ -158,6 +179,7 @@ class ModuleController extends HrisController
 
                 return [$this->view($this->row($request, $old->id)), 200];
             }
+            $this->twin($v['collection'], $data, $e === null ? null : (int) $e->id, null);
             // a processed or posted payroll keeps the data it used (findings 11-12-2026)
             if (! ($m['process'] || $this->approval($m) || ($m['draft'] ?? false))) {
                 app(\App\Services\Hris\PayrollMonthLock::class)->refuseModule($v['collection'], $e === null ? null : (int) $e->id, null, $data, 'add this record');
@@ -198,6 +220,9 @@ class ModuleController extends HrisController
             if (array_key_exists('kode', $data) && $data['kode'] !== ($old['kode'] ?? '')) {
                 throw new HrisStop(422, 'CODE', 'The code cannot be changed.');
             }
+            if (! in_array($row->status, self::NOT_COUNTED, true)) {
+                $this->twin($name, $data + $old, $row->employee_id === null ? null : (int) $row->employee_id, (int) $row->id);
+            }
             if ($row->status === 'Active') {
                 app(\App\Services\Hris\PayrollMonthLock::class)->refuseModule($name, $row->employee_id === null ? null : (int) $row->employee_id, $old, $data + $old, 'change this record');
             }
@@ -228,6 +253,10 @@ class ModuleController extends HrisController
             }
             // Last SPT: also Approve, Unapprove and Cancel wait while its months are processed (the user, 11-12-2026)
             \App\Services\Hris\Payroll\LastSptCheck::check($name, $row->employee_id === null ? null : (int) $row->employee_id, $this->store->fields($row));
+            // a record that counts again (Inactive → Active) may not be the same as another
+            if (in_array($row->status, self::NOT_COUNTED, true) && ! in_array($v['status'], self::NOT_COUNTED, true)) {
+                $this->twin($name, $this->store->fields($row), $row->employee_id === null ? null : (int) $row->employee_id, (int) $row->id);
+            }
             if ($row->status === 'Active' || $v['status'] === 'Active') {
                 $f = $this->store->fields($row);
                 app(\App\Services\Hris\PayrollMonthLock::class)->refuseModule($name, $row->employee_id === null ? null : (int) $row->employee_id, $f + ['__status' => $row->status], $f + ['__status' => $v['status']], 'change its status');
@@ -391,6 +420,35 @@ class ModuleController extends HrisController
             return;
         }
         ThrSetup::check($data, fn (string $code) => isset($items[$code]));
+    }
+
+    /** Another counted record of the list with the same natural key (SAME): refused on the field. */
+    private function twin(string $name, array $data, ?int $employeeId, ?int $self): void
+    {
+        $u = self::SAME[$name] ?? null;
+        if ($u === null) {
+            return;
+        }
+        $v = fn (array $d, string $k) => mb_strtolower(preg_replace('/\s+/u', ' ', trim((string) ($d[$k] ?? ''))) ?? '');
+        $day = fn (array $d, string $k) => substr(trim((string) ($d[$k] ?? '')), 0, 10);
+        $others = $this->store->query($name)->whereNotIn('status', self::NOT_COUNTED)
+            ->when($this->schema->modules()[$name]['employee'], fn ($q) => $q->where('employee_id', $employeeId))
+            ->when($self, fn ($q) => $q->where('id', '<>', $self))->orderBy('id')->lockForUpdate()->get();
+        foreach ($others as $o) {
+            $d = $this->store->fields($o);
+            $same = true;
+            foreach ($u['same'] as $k) {
+                $same = $same && $v($d, $k) === $v($data, $k);
+            }
+            if ($same && isset($u['overlap'])) {
+                [$a, $b] = $u['overlap'];
+                $same = $day($data, $a) <= ($day($d, $b) ?: '9999-12-31') && $day($d, $a) <= ($day($data, $b) ?: '9999-12-31');
+            }
+            if ($same) {
+                throw ValidationException::withMessages([$u['field'] ?? ($u['same'][0]) => ['The same record already exists (same '.$u['label'].': #'.$o->id.', '
+                    .($o->status === 'Open' ? 'In Progress' : $o->status).'). Change or cancel that record first.']]);
+            }
+        }
     }
 
     /** Another active appraisal result of the employee for the year. */

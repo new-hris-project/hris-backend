@@ -13,6 +13,66 @@ class EmployeeDetails
     }
 
     /**
+     * The same row twice (the user, 14-12-2026): the fields that make a row the same (compared without case and spaces),
+     * with the label of the message. A card compares its type and number.
+     */
+    public const SAME = [
+        'family' => [['nama', 'tgl'], 'Name and Date of Birth'],
+        'education' => [['jenjang', 'inst'], 'Level and Institution'],
+        'job_experience' => [['pers', 'mulai'], 'Company and Start Date'],
+        'emergency' => [['nama', 'telp'], 'Name and Phone'],
+        'id_card' => [['tipe', 'no'], 'Card Type and Number'],
+    ];
+
+    /**
+     * The key of a row for SAME, or null when the list has none or a key field is empty. $hash: the number of a saved card
+     * (number_hash) when the data has no number.
+     */
+    public function sameKey(string $section, array $data, ?string $hash = null): ?string
+    {
+        $keys = self::SAME[$section][0] ?? null;
+        if ($keys === null) {
+            return null;
+        }
+        $out = [];
+        foreach ($keys as $k) {
+            if ($section === 'id_card' && $k === 'no') {
+                $no = trim((string) ($data['no'] ?? ''));
+                $out[] = $no !== '' ? $this->sensitive->hash('employee:id_card', $no) : (string) $hash;
+            } else {
+                $out[] = mb_strtolower(preg_replace('/\s+/u', ' ', trim((string) ($data[$k] ?? ''))) ?? '');
+            }
+            if (end($out) === '') {
+                return null;
+            }
+        }
+
+        return $section.'|'.implode('|', $out);
+    }
+
+    /** The message of a row that is the same as another, on the first field of its key. */
+    public static function sameError(string $section, string $where): ValidationException
+    {
+        return ValidationException::withMessages([self::SAME[$section][0][0] => ['The same row already exists ('.self::SAME[$section][1].$where.'). Change that row instead.']]);
+    }
+
+    /** Refuses a row that is the same as another active row of the employee (the row itself does not count). */
+    public function twin(int $employee, ?int $rowId, string $section, array $data, ?string $hash = null): void
+    {
+        $key = $employee > 0 ? $this->sameKey($section, $data, $hash) : null;
+        if ($key === null) {
+            return;
+        }
+        $rows = DB::connection('hris')->table('employee_details')->where('employee_id', $employee)->where('section', $section)->where('is_active', true)
+            ->when($rowId, fn ($q) => $q->where('id', '<>', $rowId))->lockForUpdate()->get(['data', 'number_hash']);
+        foreach ($rows as $x) {
+            if ($this->sameKey($section, json_decode((string) $x->data, true) ?: [], $x->number_hash) === $key) {
+                throw self::sameError($section, '');
+            }
+        }
+    }
+
+    /**
      * The columns of employee_details for checked data. Employee 0 is a candidate who is not an employee yet.
      *
      * @param  ?array{number_encrypted:?string, number_hash:?string, number_last4:?string}  $keep  the number that stays when no new number was sent

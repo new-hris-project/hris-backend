@@ -38,6 +38,23 @@ class PdcChange
             throw ValidationException::withMessages(['changes' => ['Change at least one field.']]);
         }
         $wait = $db->table('personal_data_changes')->where('employee_id', $e->id)->whereIn('status', ['Open', 'Approved'])->lockForUpdate()->first();
+        // a new row that is the same as a row of the waiting request or of this save (the user, 14-12-2026)
+        $seen = [];
+        if ($wait !== null) {
+            foreach (json_decode((string) $this->sensitive->open('personal_data_change:'.$e->id, $wait->changes_encrypted), true) ?: [] as $c) {
+                if (($k = $this->rowKey($c)) !== null) {
+                    $seen[$k] = ': Personal Data Change '.$wait->number;
+                }
+            }
+        }
+        foreach ($items as $c) {
+            if (($k = $this->rowKey($c)) !== null) {
+                if (isset($seen[$k])) {
+                    throw EmployeeDetails::sameError($c['section'], $seen[$k]);
+                }
+                $seen[$k] = ' in this change';
+            }
+        }
         if ($wait !== null && $wait->status === 'Approved') {
             throw new HrisStop(409, 'PENDING', "Personal Data Change {$wait->number} is approved and waits to be posted. A new change is possible after it is posted or canceled.");
         }
@@ -61,6 +78,17 @@ class PdcChange
         $db->table('personal_data_changes')->where('id', $id)->update(['number' => $number]);
 
         return (object) ['id' => $id, 'number' => $number];
+    }
+
+    /** The key of the row an item adds or changes (EmployeeDetails::SAME), null for other items. */
+    private function rowKey(array $c): ?string
+    {
+        if (($c['field'] ?? '') !== '__detail' || $c['op'] === 'remove' || ! isset(EmployeeDetails::SAME[$c['section']])) {
+            return null;
+        }
+        $d = $c['detail_id'] ? DB::connection('hris')->table('employee_details')->where('id', $c['detail_id'])->first(['data', 'number_hash']) : null;
+
+        return $this->details->sameKey($c['section'], array_merge($d ? (json_decode((string) $d->data, true) ?: []) : [], $c['data'] ?? []), $d?->number_hash);
     }
 
     /** What an item changes, to find the same change twice; null = always new (a new row). */
@@ -124,6 +152,7 @@ class PdcChange
             $known = $d && isset($s['number']) ? [$s['number'] => $d->number_encrypted] + $old : $old;
             $data = $this->rules->check($s['fields'], $in, $known);
             $this->details->columns($e->id, $d?->id, $section, $data, $old, $d ? $this->numberOf($d) : null);
+            $this->details->twin((int) $e->id, $d?->id, $section, array_merge($old, $data), $d?->number_hash);
         }
 
         return ['field' => '__detail', 'op' => $op, 'section' => $section, 'detail_id' => $d?->id, 'version' => $d?->version, 'data' => $data,
@@ -148,6 +177,7 @@ class PdcChange
                 $known = $d && isset($s['number']) ? [$s['number'] => $d->number_encrypted] + $old : $old;
                 $data = $this->rules->check($s['fields'], $in, $known);
                 $this->details->columns($e->id, $d?->id, $c['section'], $data, $old, $d ? $this->numberOf($d) : null);
+                $this->details->twin((int) $e->id, $d?->id, $c['section'], array_merge($old, $c['data']), $d?->number_hash);
             }
         }
     }
@@ -221,6 +251,7 @@ class PdcChange
         $db = DB::connection('hris');
         $s = config('hris_employee.sections')[$c['section']];
         if ($c['op'] === 'add') {
+            $this->details->twin((int) $e->id, null, $c['section'], $c['data']);
             $cols = $this->details->columns($e->id, null, $c['section'], $c['data']);
             $last = $db->table('employee_details')->where('employee_id', $e->id)->where('section', $c['section'])->lockForUpdate()->max('sequence');
             $id = $db->table('employee_details')->insertGetId($cols + ['employee_id' => $e->id, 'section' => $c['section'], 'sequence' => (int) $last + 1, 'is_active' => true,
@@ -237,6 +268,7 @@ class PdcChange
             $save = ['is_active' => false];
         } else {
             $old = json_decode($d->data ?? '{}', true) ?: [];
+            $this->details->twin((int) $e->id, (int) $d->id, $c['section'], array_merge($old, $c['data']), $d->number_hash);
             $save = $this->details->columns($e->id, $d->id, $c['section'], $c['data'], $old, isset($s['number']) ? $this->numberOf($d) : null) + ['is_active' => true];
         }
         $db->table('employee_details')->where('id', $d->id)->update($save + ['version' => $d->version + 1, 'updated_at' => $now, 'updated_by' => $me->id]);

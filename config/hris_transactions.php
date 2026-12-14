@@ -96,6 +96,8 @@ return [
     '/loan_sparepart' => [
         // SPH Returned or Extend of the spare part of a posted loan (the user, 10-12-2026); loan_id = the loan transaction
         'module' => Transactions\LoanSparepartModule::class, 'payroll' => ['tanggal'],
+        // the same loan, action and date twice is refused (the user, 14-12-2026)
+        'unique' => ['same' => ['loan_id', 'action', 'tanggal'], 'label' => ['loan', 'action', 'date']],
         'date' => 'tanggal', 'effective' => 'tanggal', 'reason' => 'loan_id', 'description' => 'keterangan',
         'posting' => ['loan', 'post_loan'],
     ],

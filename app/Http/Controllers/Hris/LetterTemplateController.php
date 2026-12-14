@@ -133,6 +133,7 @@ class LetterTemplateController extends HrisController
         $disk->put($key, $this->sensitive->seal('letter:'.$key, base64_encode($content))['encrypted']);
         try {
             return $this->ok($this->atomic(function () use ($v, $me, $key, $content, $fields) {
+                $this->sameName(trim($v['name']), $v['process'], $this->kind($v), null);
                 $id = $this->db()->table('letter_templates')->insertGetId(['name' => trim($v['name']), 'process' => $v['process'], 'kind_code' => $this->kind($v), 'file_name' => $this->fileName($v['file_name']),
                     'size' => strlen($content), 'storage_key' => $key, 'content_hash' => $this->hash($content), 'note' => $v['note'] ?? null, 'status' => 'Draft',
                     'created_at' => HrisTime::now(), 'created_by' => $me->id]);
@@ -170,6 +171,7 @@ class LetterTemplateController extends HrisController
         }
         try {
             return $this->ok($this->atomic(function () use ($old, $v, $values, $me, $fields) {
+                $this->sameName($values['name'], $values['process'], $values['kind_code'], (int) $old->id);
                 $this->saveVersion('letter_templates', $old->id, $v['version'], $values, $me);
                 $this->audit->add(['action' => 'Edit', 'route' => self::MENU, 'record' => $values['name'],
                     'before' => ['name' => $old->name, 'process' => $old->process, 'kind' => $old->kind_code, 'file_name' => $old->file_name], 'after' => ['process' => $values['process'], 'kind' => $values['kind_code'], 'fields' => $fields] + (isset($values['file_name']) ? ['file_name' => $values['file_name']] : [])], $me);
@@ -196,6 +198,9 @@ class LetterTemplateController extends HrisController
         }
 
         return $this->ok($this->atomic(function () use ($t, $v, $me) {
+            if ($v['status'] === 'Active') {
+                $this->sameName((string) $t->name, (string) $t->process, $t->kind_code, (int) $t->id);
+            }
             $this->saveVersion('letter_templates', $t->id, $v['version'], ['status' => $v['status']], $me);
             $this->audit->add(['action' => 'Edit', 'route' => self::MENU, 'record' => $t->name, 'before' => ['status' => $t->status], 'after' => ['status' => $v['status']]], $me);
 
@@ -527,6 +532,22 @@ class LetterTemplateController extends HrisController
     }
 
     /** the kind chosen for a format: a code of the master of its process, or null for every kind */
+    /**
+     * The same format twice (the user, 14-12-2026): one Draft or Active format per name, process and kind (the name without
+     * case and spaces). Inactive and deleted formats do not count; a format never conflicts with itself.
+     */
+    private function sameName(string $name, string $process, ?string $kind, ?int $self): void
+    {
+        $norm = fn (?string $x) => mb_strtolower(preg_replace('/\s+/u', ' ', trim((string) $x)) ?? '');
+        $other = $this->db()->table('letter_templates')->whereIn('status', ['Draft', 'Active'])->where('process', $process)
+            ->when($kind === null || $kind === '', fn ($q) => $q->where(fn ($w) => $w->whereNull('kind_code')->orWhere('kind_code', '')), fn ($q) => $q->where('kind_code', $kind))
+            ->when($self, fn ($q) => $q->where('id', '<>', $self))->lockForUpdate()->get(['id', 'name', 'status'])
+            ->first(fn ($t) => $norm($t->name) === $norm($name));
+        if ($other) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['name' => ['The same record already exists (name, process and kind: format #'.$other->id.', '.$other->status.'). Change that format instead.']]);
+        }
+    }
+
     private function kind(array $v): ?string
     {
         $k = trim((string) ($v['kind_code'] ?? ''));
