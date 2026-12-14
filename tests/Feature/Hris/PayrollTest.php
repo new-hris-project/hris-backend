@@ -152,7 +152,16 @@ class PayrollTest extends HrisTestCase
         $this->api('POST', 'transactions', ['type' => '/ScreenSalaryAdjustment', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
             'data' => ['periode' => '2026-11', 'kode_komponen_gaji' => 'I12', 'upah' => '100000', 'deskripsi' => 'Monthly Salary Editor']])->assertStatus(422);
         $this->act($run, 'recalculate', ['employees' => [$a]])->assertStatus(422);
+        // ungenerate cancels the changes of the editor: a new Generate starts from the data again (the user, 14-12-2026)
+        $this->act($run, 'unpost', ['employees' => [$a]])->assertOk();
+        $this->act($run, 'ungenerate', ['employees' => [$a]])->assertOk();
+        // only the records of the editor: the uploaded record (still Approved, refused at Post above) is not touched
+        $this->assertSame(['Approved'], $db->table('transactions')->where('type', '/ScreenSalaryAdjustment')->where('employee_id', $a)->whereIn('status', ['Open', 'Approved', 'Posted'])->pluck('status')->all());
+        $this->generate('2026-11', ['employees' => ['E1']])->assertOk();
+        $slip = $this->api('GET', "payroll/runs/$run/results/".$db->table('payroll_results')->where('employee_id', $a)->where('status', 'Processed')->value('id'))->json('data.slip');
+        $this->assertNull(collect($slip)->firstWhere('item', 'I12'));
     }
+
 
     public function test_an_employee_without_salary_data_is_not_processed(): void
     {

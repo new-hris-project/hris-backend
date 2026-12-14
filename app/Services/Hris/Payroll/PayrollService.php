@@ -262,9 +262,32 @@ class PayrollService
         foreach ($rows as $r) {
             $this->replace($r, $user);
         }
+        // the changes of the Monthly Salary Editor belong to the generated salary: ungenerate cancels them, so a new Generate
+        // starts again from the data (the user, 14-12-2026)
+        if ($run->type === 'Salary') {
+            $this->cancelEditorChanges($run, $rows->pluck('employee_id')->map(fn ($x) => (int) $x)->all(), $user);
+        }
         $this->touch($run, $user);
 
         return count($rows);
+    }
+
+    /** Cancels the Other Income & Deduction records that the Monthly Salary Editor wrote for these employees and this month. */
+    private function cancelEditorChanges(object $run, array $employees, object $user): void
+    {
+        $now = HrisTime::now();
+        foreach (array_chunk($employees, 500) as $part) {
+            $rows = $this->db()->table('transactions')->where('type', '/ScreenSalaryAdjustment')->where('period', $run->period)->whereIn('employee_id', $part)
+                ->whereIn('status', ['Open', 'Approved', 'Posted'])->lockForUpdate()->get(['id', 'employee_id', 'data', 'version']);
+            foreach ($rows as $t) {
+                $d = $this->vault->openJson(json_decode((string) $t->data, true) ?: [], SalaryVault::purpose('transactions.data', $t->employee_id));
+                if (trim((string) ($d['deskripsi'] ?? '')) !== \App\Services\Hris\Transactions\OtherIncomeModule::EDITOR) {
+                    continue;
+                }
+                $this->db()->table('transactions')->where('id', $t->id)->update(['status' => 'Canceled', 'canceled_at' => $now, 'canceled_by' => $user->id,
+                    'cancel_reason' => 'Ungenerate of the salary '.$run->period, 'version' => (int) $t->version + 1, 'updated_at' => $now, 'updated_by' => $user->id]);
+            }
+        }
     }
 
     /**
