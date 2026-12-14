@@ -136,8 +136,14 @@ final class Membership
      * The PPh 21 template of a company: the active template that has the company in its members (the user, 11-12-2026; one
      * template may serve several companies). Refused when no template or more than one has the company.
      */
-    public static function pphTemplate(string $company): string
+    public static function pphTemplate(string $company, string $location = '', string $type = ''): string
     {
+        // PPh 21 Template › Members by company, work location and employment type (old HRIS mst_template_pph_detail_kriteria; the
+        // user, 14-12-2026: migrasi 100%); without rows the companies of the templates count, as before
+        $by = self::byMembers('pphTplMem', ['company' => $company, 'location' => $location, 'type' => $type], 'PPh 21 template', 'PPh 21 Template › Members');
+        if ($by !== null) {
+            return $by;
+        }
         $hit = [];
         foreach (DB::connection('hris')->table('master_records')->where('collection', '/pph_template')->where('status', 'Active')->orderBy('record_key')->get(['record_key', 'data']) as $r) {
             $v = (json_decode((string) $r->data, true) ?: [])['companies'] ?? '';
@@ -152,6 +158,53 @@ final class Membership
         throw new HrisStop(409, 'NO_MAPPING', $hit
             ? "Company $company is a member of more than one PPh 21 template (".implode(', ', $hit).'). Keep it in one template in PPh 21 Template › Members.'
             : "No PPh 21 template has company $company as a member. Add the company in PPh 21 Template › Members first.");
+    }
+
+    /** The BPJS TK template from BPJS TK Template › Members (old HRIS mst_bpjs_tk_detail; the user, 14-12-2026); null without rows. */
+    public static function bpjsTkTemplate(string $company, string $location, string $type): ?string
+    {
+        return self::byMembers('bpjsTkTplMem', ['company' => $company, 'location' => $location, 'type' => $type], 'BPJS TK template', 'BPJS TK Template › Members');
+    }
+
+    /**
+     * A template from member rows {tpl, co, loc, typ} (company, work location, employment type; an empty list means any): the
+     * row that matches the most filled lists wins. Null when the setting has no rows; refused when rows exist and none matches.
+     *
+     * @param array{company:string, location:string, type:string} $e
+     */
+    private static function byMembers(string $key, array $e, string $what, string $where): ?string
+    {
+        $rows = self::setting($key);
+        if (! $rows) {
+            return null;
+        }
+        $best = null;
+        $score = -1;
+        foreach ($rows as $m) {
+            $code = (string) ($m['tpl'] ?? '');
+            if ($code === '') {
+                continue;
+            }
+            $n = 0;
+            foreach (['company' => 'co', 'location' => 'loc', 'type' => 'typ'] as $k => $col) {
+                $list = array_map('strval', (array) ($m[$col] ?? []));
+                if (! $list) {
+                    continue;
+                }
+                if (! in_array((string) ($e[$k] ?? ''), $list, true)) {
+                    continue 2;
+                }
+                $n++;
+            }
+            if ($n > $score) {
+                [$best, $score] = [$code, $n];
+            }
+        }
+        if ($best === null) {
+            throw new HrisStop(409, 'NO_MAPPING', "No $what matches company {$e['company']}, work location {$e['location']} and employment type {$e['type']}. Set it in $where first.");
+        }
+
+        return $best;
     }
 
     /**

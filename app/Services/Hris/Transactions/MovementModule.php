@@ -174,7 +174,7 @@ class MovementModule extends EmployeeModule
         // the PPh 21 template follows the new company (members of PPh 21 Template, the user, 11-12-2026)
         if ($data['after_company'] !== '' && ! isset($out['after_company'])) {
             try {
-                Membership::pphTemplate((string) $data['after_company']);
+                Membership::pphTemplate((string) $data['after_company'], (string) (($data['after_location'] ?? '') !== '' ? $data['after_location'] : $employee->physical_location_code), (string) (($data['after_type'] ?? '') !== '' ? $data['after_type'] : $employee->employee_type_code));
             } catch (\App\Http\Controllers\Hris\HrisStop $x) {
                 $out['after_company'] = $x->getMessage();
             }
@@ -427,7 +427,7 @@ class MovementModule extends EmployeeModule
         $pph = null;
         if (($data['after_company'] ?? '') !== '') {
             try {
-                $pph = Membership::pphTemplate((string) $data['after_company']);
+                $pph = Membership::pphTemplate((string) $data['after_company'], (string) (($data['after_location'] ?? '') !== '' ? $data['after_location'] : $employee->physical_location_code), (string) (($data['after_type'] ?? '') !== '' ? $data['after_type'] : $employee->employee_type_code));
             } catch (\App\Http\Controllers\Hris\HrisStop $e) {
                 $out['warnings'][] = $e->getMessage();
             }
@@ -544,7 +544,7 @@ class MovementModule extends EmployeeModule
         // the PPh 21 template of the new company (members of PPh 21 Template, the user, 11-12-2026); none: the posting is refused
         if ($data['after_company'] !== '') {
             $undo['records'] ??= [];
-            array_push($undo['records'], ...Membership::apply($employee->id, ['PPH_TEMPLATE' => Membership::pphTemplate((string) $data['after_company'])], $data['tanggal_efektif'], $row->id, $user));
+            array_push($undo['records'], ...Membership::apply($employee->id, ['PPH_TEMPLATE' => Membership::pphTemplate((string) $data['after_company'], (string) (($data['after_location'] ?? '') !== '' ? $data['after_location'] : $employee->physical_location_code), (string) (($data['after_type'] ?? '') !== '' ? $data['after_type'] : $employee->employee_type_code))], $data['tanggal_efektif'], $row->id, $user));
         }
         // Salary by Criteria paid by Salary by Schedule follows the new job and place (STT, communication allowance; UAT 09-12-2026)
         $moved = array_intersect_key($values, array_flip(array_column(self::FIELDS, 0)));
