@@ -367,6 +367,7 @@ class EmployeeController extends HrisController
     {
         $r = array_intersect_key((array) $row, array_flip(array_merge(self::LIST, self::MORE)));
         $r['is_foreign_worker'] = $row->is_foreign_worker ? 'Yes' : 'No';
+        $r['ktp_as_npwp'] = ($row->ktp_as_npwp ?? false) ? 'Yes' : 'No';
         // numbers are encrypted in the database only; the screen shows them whole (decision of the user, 03-12-2026)
         // only when the screen reads; what a change writes in the audit stays masked
         $r['tax_number'] = request()->isMethod('GET') ? $this->sensitive->open('employee:tax_number', $row->tax_number_encrypted) : SensitiveData::mask($row->tax_number_last4, $row->tax_number_encrypted !== null);

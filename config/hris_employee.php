@@ -27,6 +27,7 @@ return [
         'nationality_code' => ['type' => 'ref', 'ref' => '/negara'],
         'blood_type' => ['type' => 'sel', 'options_from' => '/golongan_darah'],
         'is_foreign_worker' => $yesNo + ['required' => true],
+        'ktp_as_npwp' => $yesNo,
         'previous_employee_no' => ['type' => 'text', 'max' => 30],
         'work_email' => ['type' => 'email'],
         'personal_email' => ['type' => 'email'],

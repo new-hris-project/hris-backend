@@ -232,12 +232,12 @@ class EmployeeTest extends HrisTestCase
         }
         $this->assertSame(1, (int) DB::connection('hris')->table('employees')->value('version'));
         $this->assertSame(0, DB::connection('hris')->table('personal_data_changes')->count(), 'a refused save makes no request');
-        $saved = $put(['full_name' => ' New Name ', 'marital_status_code' => 'm2', 'is_foreign_worker' => 'Yes', 'phone_1' => '+62 811-1111-111', 'birth_place' => 'Kota']);
+        $saved = $put(['full_name' => ' New Name ', 'marital_status_code' => 'm2', 'is_foreign_worker' => 'Yes', 'ktp_as_npwp' => 'Yes', 'phone_1' => '+62 811-1111-111', 'birth_place' => 'Kota']);
         // nothing of the employee changes until the request is approved and posted
         $this->assertSame(['Person E1', 1], [DB::connection('hris')->table('employees')->value('full_name'), (int) DB::connection('hris')->table('employees')->value('version')]);
         $this->posted($saved);
         $e = $this->fresh($id)['employee'];
-        $this->assertSame(['New Name', 'M2', 'Yes', 2, 'O01'], [$e['full_name'], $e['marital_status_code'], $e['is_foreign_worker'], $e['version'], $e['company_code']]);
+        $this->assertSame(['New Name', 'M2', 'Yes', 'Yes', 2, 'O01'], [$e['full_name'], $e['marital_status_code'], $e['is_foreign_worker'], $e['ktp_as_npwp'], $e['version'], $e['company_code']]);
         $put(['birth_place' => 'Other'])->assertStatus(409)->assertJson(['code' => 'CHANGED']);
         // a value that became inactive is kept when it does not change
         DB::connection('hris')->table('master_records')->where('record_key', 'M2')->update(['status' => 'Inactive']);

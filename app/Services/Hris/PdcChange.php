@@ -170,7 +170,7 @@ class PdcChange
                 if ($c['column'] === 'tax_number') {
                     $set += $this->details->sealed('tax_number', 'employee:tax_number', $new === '' ? null : $new);
                 } else {
-                    $set[$c['column']] = $c['column'] === 'is_foreign_worker' ? ($new === 'Yes') : ($new === '' ? null : $new);
+                    $set[$c['column']] = in_array($c['column'], ['is_foreign_worker', 'ktp_as_npwp'], true) ? ($new === 'Yes') : ($new === '' ? null : $new);
                 }
 
                 continue;
@@ -204,7 +204,7 @@ class PdcChange
 
             $names = ['full_name' => 'Full Name', 'birth_place' => 'Place of Birth', 'birth_date' => 'Date of Birth', 'marital_status_code' => 'Marital Status', 'religion_code' => 'Religion',
                 'ethnicity_code' => 'Ethnicity', 'nationality_code' => 'Nationality', 'is_foreign_worker' => 'Foreign Labour', 'phone_1' => 'Self Phone Number', 'phone_2' => 'Work Phone Number',
-                'home_phone' => 'Home Phone', 'id_card_address' => 'KTP Address', 'domicile_address' => 'Domicile Address', 'tax_number' => 'NPWP', 'previous_employee_no' => 'Previous Employee ID'];
+                'home_phone' => 'Home Phone', 'id_card_address' => 'KTP Address', 'domicile_address' => 'Domicile Address', 'tax_number' => 'NPWP', 'ktp_as_npwp' => 'KTP as NPWP', 'previous_employee_no' => 'Previous Employee ID'];
 
             return ['field' => $c['column'], 'menu' => $c['menu'] ?? 'Personal Data Center', 'label' => $names[$c['column']] ?? ucfirst(str_replace('_', ' ', $c['column'])), 'from' => $mask($c['from']), 'to' => $mask($c['to'])];
         }
@@ -264,6 +264,7 @@ class PdcChange
     {
         $old = array_map(fn ($v) => $v === null ? '' : (string) $v, array_intersect_key((array) $e, config('hris_employee.fields')));
         $old['is_foreign_worker'] = $e->is_foreign_worker ? 'Yes' : 'No';
+        $old['ktp_as_npwp'] = ($e->ktp_as_npwp ?? false) ? 'Yes' : 'No';
         unset($old['tax_number']);
 
         return $old;
