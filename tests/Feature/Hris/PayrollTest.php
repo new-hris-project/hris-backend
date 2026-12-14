@@ -846,6 +846,33 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertNull(app(AuditService::class)->verify()['problem']);
     }
 
+    public function test_a_final_tax_in_any_salary_month_from_the_termination_month_on_is_final_in_payroll(): void
+    {
+        $db = DB::connection('hris');
+        $a = $this->employee('E1', '10000000', ['join_date' => '2026-10-26', 'resign_date' => '2026-10-28', 'employment_status' => 'Inactive']);
+        $term = $db->table('transactions')->insertGetId(['type' => '/employee_termination', 'employee_id' => $a, 'transaction_date' => '2026-10-28', 'effective_date' => '2026-10-28',
+            'reason_code' => 'RSG', 'status' => 'Posted', 'data' => '{}', 'created_at' => HrisTime::now()]);
+        $run = fn (string $p) => $db->table('payroll_runs')->insertGetId(['type' => 'Salary', 'code' => '', 'period' => $p, 'status' => 'Posted', 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
+        $result = fn (int $run, array $totals) => $db->table('payroll_results')->insertGetId(['run_id' => $run, 'employee_id' => $a, 'revision' => 1, 'status' => 'Posted', 'company_code' => 'O01',
+            'totals_encrypted' => app(PayrollService::class)->sealTotals($a, $totals), 'created_at' => HrisTime::now()]);
+        $why = fn () => $this->api('GET', 'payroll/final/cases')->assertOk()->json('data.0.why');
+        // joined after the cut-off: the only salary is November, a TER month: PPh21 Final is needed
+        $oct = $run('2026-10');
+        $nov = $run('2026-11');
+        $last = $result($nov, ['ptkp' => 'TK/0', 'pph' => '0']);
+        $this->assertNull($why());
+        // the November salary has the final tax: final in payroll, not Processable
+        $db->table('payroll_results')->where('id', $last)->update(['totals_encrypted' => app(PayrollService::class)->sealTotals($a, ['ptkp' => 'TK/0', 'pph' => '0', 'final' => ['reason' => 'Resign']])]);
+        $this->assertSame('Already calculated as final in payroll 2026-11.', $why());
+        // October paid too (two months from the termination month on), the final in the later month: still final in payroll
+        $result($oct, ['ptkp' => 'TK/0', 'pph' => '0']);
+        $this->api('GET', 'payroll/final/cases')->assertOk()->assertJsonPath('data.0.id', $term)->assertJsonPath('data.0.period', '2026-11')
+            ->assertJsonPath('data.0.why', 'Already calculated as final in payroll 2026-11.');
+        // without a final in any of them: two paid months must be checked first
+        $db->table('payroll_results')->where('id', $last)->update(['totals_encrypted' => app(PayrollService::class)->sealTotals($a, ['ptkp' => 'TK/0', 'pph' => '0'])]);
+        $this->assertStringContainsString('Paid in more than one month', $why());
+    }
+
     public function test_the_thr_tax_is_what_it_adds_to_the_ter_of_the_month_and_december_takes_it_off(): void
     {
         $a = $this->employee('E1', '10000000');

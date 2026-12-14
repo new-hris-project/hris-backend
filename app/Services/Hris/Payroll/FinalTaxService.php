@@ -50,10 +50,14 @@ class FinalTaxService
             } else {
                 $last = end($paid);
                 $case['period'] = $last->period;
-                if (count($paid) > 1) {
+                // any posted salary month of the year from the termination month on that has the final tax (UAT 14-12-2026):
+                // a final in a later month (for example the last salary month after the resign month) is final in payroll too
+                $final = array_values(array_filter($paid, fn ($r) => isset($this->payroll->totals($r)['final'])));
+                if ($final) {
+                    $case['period'] = end($final)->period;
+                    $case['why'] = 'Already calculated as final in payroll '.end($final)->period.'.';
+                } elseif (count($paid) > 1) {
                     $case['why'] = 'Paid in more than one month from the termination month on ('.implode(', ', array_column($paid, 'period')).'). Check the salary first.';
-                } elseif (isset($this->payroll->totals($last)['final'])) {
-                    $case['why'] = "Already calculated as final in payroll {$last->period}.";
                 }
             }
             $out[] = $case;
