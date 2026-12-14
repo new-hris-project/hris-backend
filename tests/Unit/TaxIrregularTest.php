@@ -2,6 +2,7 @@
 
 namespace Tests\Unit;
 
+use App\Services\Hris\Payroll\Q;
 use App\Services\Hris\Payroll\Tax;
 use PHPUnit\Framework\TestCase;
 
@@ -25,6 +26,20 @@ class TaxIrregularTest extends TestCase
         $this->assertSame('14502700', (string) $y['X']);   // 02 Tunjangan PPh = 15,512,850 - 1,010,150
         $this->assertSame('1010150', (string) $y['tC']);   // the netto column
         $this->assertSame('16299300', (string) $y['tax']); // the Mix column
+    }
+
+    public function test_mix_items_take_the_allowance_from_the_gross_up_income_alone(): void
+    {
+        // sheet "PPh - Pajak Mix - Untuk karyawan dengan salary component mix" (Revise THR): June to December, K/1, gross-up income
+        // 248,416,130 without the allowance (AM24 272,786,780 less AM17), pension 3,815,574 (AM26), job cost 3,500,000 (AM25)
+        $y = $this->tax('K/1', 63000000)->grossUpYear('248416130', '0', '3815574', '0', 7, 'K/1', 'December', 0, 0, 0, true);
+        $this->assertSame('24370650', (string) $y['X']);         // AM17 = AM41
+        $this->assertSame('202471000', (string) $y['F']['pkp']); // AM34
+        $this->assertSame('24370650', (string) $y['tax']);       // AN41 = AN44
+        // with a netto part next to it the allowance stays the PPh of the gross-up part alone; the Mix column taxes all income
+        $z = $this->tax('K/1', 63000000)->grossUpYear('300000000', '51583870', '3815574', '0', 7, 'K/1', 'December', 0, 0, 0, true);
+        $this->assertSame('24370650', (string) $z['X']);
+        $this->assertSame(1, Q::cmp($z['tax'], $z['X']));
     }
 
     public function test_a_death_makes_all_neto_a_year(): void

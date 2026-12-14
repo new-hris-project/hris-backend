@@ -181,7 +181,7 @@ final class Tax
      * "PPh - Check (Metode 1-6 Grossup, 7-12 Netto)" (12-12-2026): the allowance is the tax of the gross-up side minus the tax of the
      * netto side, both without that THR and bonus; the tax of the year takes all income and the allowance.
      */
-    public function grossUpYear(mixed $gross, mixed $own, mixed $pension, mixed $ownPension, int $count, string $status, string $reason, mixed $previousNet = 0, mixed $previousTax = 0, mixed $ownIrregular = 0): array
+    public function grossUpYear(mixed $gross, mixed $own, mixed $pension, mixed $ownPension, int $count, string $status, string $reason, mixed $previousNet = 0, mixed $previousTax = 0, mixed $ownIrregular = 0, bool $mixItems = false): array
     {
         $year = function (mixed $g, mixed $pension) use ($count, $status, $reason, $previousNet): array {
             $cost = $this->jobCost($g, $count);
@@ -194,6 +194,17 @@ final class Tax
             return ['bj' => $cost, 'neto' => $net, 'net' => $forTax, 'pkp' => $taxable, 'layers' => $p['layers'],
                 'tax' => $this->deathProrated($reason) ? Q::mul(Q::div($p['tax'], 12), $count) : $p['tax']];
         };
+        if ($mixItems) {
+            // sheet "PPh - Pajak Mix - Untuk karyawan dengan salary component mix" (Revise THR), column Gross Up: the allowance of the
+            // year is the PPh of the gross-up income alone, with its own job cost, PTKP and all the pension, grossed up (AM17 = AM41);
+            // column Mix: the PPh of all income with it, less what was withheld (the user, 14-12-2026; Proint December 2026 agrees)
+            $base = Q::max(0, Q::sub($gross, $own));
+            $x = Q::max(0, $this->settle(fn (BigRational $x) => $year(Q::add($base, $x), $pension)['tax']));
+            $final = $year(Q::add($gross, $x), $pension);
+
+            return ['X' => Q::round($x), 'tC' => Q::round(Q::max(0, Q::sub($final['tax'], $x))), 'F' => $final, 'tax' => Q::round(Q::sub($final['tax'], $previousTax))];
+        }
+        // sheet "PPh - Check (Metode 1-6 Grossup, 7-12 Netto) - untuk yg ubah metode ditgh tahun": all income less the netto column
         $own = Q::sub($own, $ownIrregular);
         $ownTax = Q::pos($own) ? $year($own, $ownPension)['tax'] : Q::n(0);
         $side = Q::sub($gross, $ownIrregular);

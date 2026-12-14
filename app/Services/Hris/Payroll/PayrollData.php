@@ -780,6 +780,18 @@ class PayrollData
         return ($best ?? $first)['code'] ?? 'TK/0';
     }
 
+    /** A month from $first to $last of the year uses a "PPh Mix" template: the yearly gross-up follows the Pajak Mix sheet (Tax::grossUpYear). */
+    public function mixYear(int $id, string $year, int $first, int $last): bool
+    {
+        for ($k = max(1, $first); $k <= min(12, $last); $k++) {
+            if ($this->taxMethod($id, sprintf('%s-%02d', $year, $k)) === 'Mix') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function taxMethod(int $id, string $p): string
     {
         $code = $this->taxTemplate($id, $p);

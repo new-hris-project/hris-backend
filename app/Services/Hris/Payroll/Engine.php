@@ -102,7 +102,7 @@ class Engine
         $count = $this->data->taxMonths($e, (int) $year, $first, $m, array_map(fn ($r) => Q::add($r['b'], $r['X']), $rows));
         $paid = $sum('w');
         if (array_filter($rows, fn ($r) => Q::pos($r['X'])) || $gu) {
-            $y = $this->data->tax->grossUpYear($sum('b'), $sum('C'), $sum('iur'), $sum('own'), $count, $status, $reason, $spt['net'], $spt['tax'], $sum('irr'));
+            $y = $this->data->tax->grossUpYear($sum('b'), $sum('C'), $sum('iur'), $sum('own'), $count, $status, $reason, $spt['net'], $spt['tax'], $sum('irr'), $this->data->mixYear($e['id'], $year, $first, $m));
             $allow = Q::sub($y['X'], $sum('X'));
 
             return ['bruto' => Q::add($rows[count($rows) - 1]['b'], $allow), 'allow' => $allow, 'pph' => Q::sub($y['tax'], $paid), 'final' => true, 'reason' => $reason,
@@ -978,7 +978,7 @@ class Engine
             'iur' => $x['tkE'], 'own' => $up($method) ? Q::n(0) : $x['tkE'], 'w' => $thr['tax'], 'irr' => $up($method) ? Q::n(0) : Q::n($thr['amount'])];
         $sum = fn (string $k) => Q::add(0, ...array_column($rows, $k));
         $spt = $this->data->lastSpt($e['id']);
-        $y = $this->data->tax->grossUpYear($sum('b'), $sum('C'), $sum('iur'), $sum('own'), $this->data->taxMonths($e, (int) $year, $first, $m, array_map(fn ($r) => Q::add($r['b'], $r['X']), $rows)), $x['ptkp'], $x['final']['reason'], $spt['net'], $spt['tax'], $sum('irr'));
+        $y = $this->data->tax->grossUpYear($sum('b'), $sum('C'), $sum('iur'), $sum('own'), $this->data->taxMonths($e, (int) $year, $first, $m, array_map(fn ($r) => Q::add($r['b'], $r['X']), $rows)), $x['ptkp'], $x['final']['reason'], $spt['net'], $spt['tax'], $sum('irr'), $this->data->mixYear($e['id'], $year, $first, $m));
         $paid = $sum('w');
         $this->addAllowance($x, Q::sub($y['X'], $sum('X')));
         $x['pph'] = Q::sub($y['tax'], $paid);

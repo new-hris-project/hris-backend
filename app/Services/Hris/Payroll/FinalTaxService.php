@@ -222,7 +222,7 @@ class FinalTaxService
         $method = $this->data->taxMethod($c['employee_id'], $c['period']);
         $before = ['bruto' => Q::add($last['b'], $last['X']), 'pph' => $last['w'], 'tunj' => $last['X']];
         if (in_array($method, ['Gross Up', 'Mix'], true) || in_array(true, array_column($months, 'gu'), true)) {
-            $y = $this->data->tax->grossUpYear($sum('b', $months), $sum('C', $months), $sum('iur', $months), $sum('iurC', $months), $count, $status, $reason, 0, 0, $sum('irr', $months));
+            $y = $this->data->tax->grossUpYear($sum('b', $months), $sum('C', $months), $sum('iur', $months), $sum('iurC', $months), $count, $status, $reason, 0, 0, $sum('irr', $months), $this->data->mixYear($c['employee_id'], (string) $year, $from, $to));
             $x = Q::sub($y['X'], $sum('X', $earlier));
             $paid = $sum('w', $earlier);
             $after = ['bruto' => Q::add($last['b'], $x), 'pph' => Q::sub($y['tax'], $paid), 'tunj' => $x];
