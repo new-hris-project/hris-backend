@@ -916,7 +916,9 @@ class LegacyFullImport
                 $loan = self::add($g('D01'), $g('D02'));
                 $thp = self::sub(self::sub(self::sub(self::sub(self::sub($gross, $g('D06')), $tkE), $g('D04')), $loan), $ded);
                 $bruto = self::add(self::add($gross, $g('I59')), $g('I56'));
-                if (($tx = $taxed[$n] ?? null) && (float) $tx->x == 0.0) {
+                // the bruto of the old 1721-A1 monthly rows, also in a gross-up month: the slip total has non-taxable items in it
+                // (I95, I61, I14, I13, I11; the user, 14-12-2026)
+                if ($tx = $taxed[$n] ?? null) {
                     $bruto = Q::text((string) round((float) $tx->b));
                 }
                 $tax = collect($ptkp[$n] ?? [])->filter(fn ($r) => $this->d($r->tanggal_awal) <= $p.'-28')->last();
