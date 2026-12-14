@@ -169,6 +169,16 @@ class UatPcnTest extends HrisTestCase
         $this->assertSame('LS01', $this->act($id, 'approve')->assertOk()->json('data.data.after_payroll_location'));
     }
 
+    public function test_the_company_rule_decides_the_company_and_a_stale_must_not_change_tick_is_ignored(): void
+    {
+        // Company Rule Free, Job Level Rule Free, but an old r_nochange still holds after_company and after_level
+        $this->master('/pcn_type', 'P-Stale', 'Stale', ['r_nochange' => 'after_company,after_level,after_department']);
+        $this->pcn('Stale', ['after_company' => 'J26', 'after_location' => 'LS01', 'after_level' => 'D1'])->assertStatus(201);
+        // the other ticks still hold
+        $this->employee('E6');
+        $this->assertSame('Organization may not be changed by Stale.', $this->refused($this->pcn('Stale', ['after_department' => 'D2'], 'E6'), 'after_department'));
+    }
+
     public function test_a_contract_extension_must_make_the_contract_longer(): void
     {
         $this->employee('C1', ['employee_type_code' => 'CON', 'contract_start' => '2026-03-05', 'contract_end' => '2027-03-04']);

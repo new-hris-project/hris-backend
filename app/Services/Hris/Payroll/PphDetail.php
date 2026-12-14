@@ -97,7 +97,7 @@ class PphDetail
                     $m['ptkp'] = $status;
                     $m['cat'] = Tax::category($status);
                     $m['rate'] = $t['final'] ? '0' : Q::text($t['rate']);
-                    $m['kpp'] = $this->code($id, 'KPP', Rules::last($p));
+                    $m['kpp'] = $this->kpp($id, Rules::last($p));
                     $m['template'] = $this->code($id, 'PPH_TEMPLATE', Rules::last($p));
                     $m['method'] = Q::pos($t['allow']) ? 'Gross Up' : 'Netto';
                     foreach (['netto', 'gross'] as $k) {
@@ -134,7 +134,7 @@ class PphDetail
         $out = [];
         foreach (array_chunk($ids, 500) as $part) {
             foreach ($this->db()->table('employees')->whereIn('id', $part)->get(['id', 'company_code', 'tax_number_encrypted', 'tax_number_last4']) as $e) {
-                $kpp = $this->code((int) $e->id, 'KPP', $date);
+                $kpp = $this->kpp((int) $e->id, $date);
                 $tpl = $this->code((int) $e->id, 'PPH_TEMPLATE', $date);
                 $npwp = $this->masters['npwp'][$kpp] ?? null;
                 $out[$e->id] = ['company_code' => $e->company_code, 'kpp' => $kpp, 'kpp_name' => (string) ($this->masters['/kpp'][$kpp]['nama'] ?? ''),
@@ -183,7 +183,8 @@ class PphDetail
         $m['dt'] = (bool) ($t['dt'] ?? false);
         $m['pph'] = Q::add($m['pph'], $t['pph'] ?? 0);
         $m['bruto'] = Q::add($m['bruto'], $t['bruto'] ?? 0);
-        $m['kpp'] = $this->code($id, 'KPP', Rules::last($r->period));
+        // the KPP the payroll result used (saved in its totals), else the KPP in force at the end of the month (UAT A11)
+        $m['kpp'] = trim((string) ($t['kpp'] ?? '')) ?: $this->kpp($id, Rules::last($r->period));
         $m['method'] = $this->method($tpl);
         $m['template'] = $tpl;
         // basic salary: as I01 of the template (or of the item master)
@@ -295,6 +296,20 @@ class PphDetail
             $tpl === null || $tpl === '' => '', stripos($v, 'mix') !== false => 'Mix', stripos($v, 'gross up') !== false => 'Gross Up',
             preg_match('/borne|netto/i', $v) === 1 => 'Netto', default => 'Gross'
         };
+    }
+
+    /**
+     * The KPP in force on a date. Unlike code(), never the first (later) record when none starts on or before the date: a month
+     * before the first KPP record has no KPP (blank) instead of the KPP of a later month (UAT A11, 14-12-2026).
+     */
+    private function kpp(int $id, string $date): string
+    {
+        $out = '';
+        foreach ($this->assign['KPP'][$id] ?? [] as $r) {
+            $out = $r['from'] <= $date ? (string) $r['code'] : $out;
+        }
+
+        return $out;
     }
 
     private function code(int $id, string $type, string $date): string

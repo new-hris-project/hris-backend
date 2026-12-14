@@ -36,8 +36,32 @@ class BpjsFamilyController extends HrisController
         $this->may($request);
         $e = $this->employee($request, (int) $id);
 
-        return $this->ok($this->db()->table(self::TABLE)->where('employee_id', $e->id)->where('is_active', true)
-            ->orderBy('effective_from')->orderBy('id')->get()->map(fn ($r) => $this->view($r))->all());
+        $rows = $this->db()->table(self::TABLE)->where('employee_id', $e->id)->where('is_active', true)
+            ->orderBy('effective_from')->orderBy('id')->get()->map(fn ($r) => $this->view($r))->all();
+
+        // UAT 14-12-2026: a new member waits as a Personal Data Change until it is posted; the list shows it with the request
+        // (pending = true, no id) so that a save does not look lost
+        return $this->ok(array_merge($rows, $this->waiting($e)));
+    }
+
+    /** The members that the requests of the employee that are not posted yet (Open or Approved) add. */
+    private function waiting(object $e): array
+    {
+        $out = [];
+        foreach ($this->db()->table('personal_data_changes')->where('employee_id', $e->id)->whereIn('status', ['Open', 'Approved'])->orderBy('id')->get() as $r) {
+            $items = json_decode((string) app(\App\Services\Hris\SensitiveData::class)->open('personal_data_change:'.$e->id, $r->changes_encrypted), true) ?: [];
+            foreach ($items as $c) {
+                if (($c['field'] ?? '') !== '__row' || ($c['source'] ?? '') !== 'bpjs_family' || ($c['op'] ?? '') !== 'add') {
+                    continue;
+                }
+                $d = $c['data'] ?? [];
+                $out[] = ['id' => null, 'version' => null, 'is_active' => true, 'name' => (string) ($d['name'] ?? ''), 'relation_code' => (string) ($d['relation_code'] ?? ''),
+                    'effective_from' => ($d['effective_from'] ?? '') ?: null, 'effective_to' => ($d['effective_to'] ?? '') ?: null, 'note' => ($d['note'] ?? '') ?: null,
+                    'pending' => true, 'status' => $r->status, 'request_id' => $r->id, 'request_number' => $r->number];
+            }
+        }
+
+        return $out;
     }
 
     /** The number of members in force today per employee the user may see: {employee_no: n}. */
@@ -93,6 +117,7 @@ class BpjsFamilyController extends HrisController
         if ($old && $version !== null && (int) $old->version !== $version) {
             throw new HrisStop(409, 'CHANGED', 'Someone else changed this record. Reload it and try again.');
         }
+        $data = $this->fromFamily($e, $data);
         $save = $op === 'remove' ? ['is_active' => false] : $this->columns($e, $data, $old);
         app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, $old ? (array) $old : null, $save, $op.' this member');
         $text = fn (?array $r) => $r ? implode(' · ', array_filter([$r['name'] ?? '', $r['relation_code'] ?? '', $r['effective_from'] ?? '', $r['effective_to'] ?? ''])) : '';
@@ -137,6 +162,63 @@ class BpjsFamilyController extends HrisController
         unset($c['posted']);
 
         return $c;
+    }
+
+    /**
+     * UAT 14-12-2026: a member chosen from the family data (family_id = the row of the family list of the employee) gets the
+     * name and the relation of that row; a typed name or relation that differs is refused. The request keeps the name and
+     * the relation, not the id.
+     */
+    private function fromFamily(object $e, array $data): array
+    {
+        if (! array_key_exists('family_id', $data)) {
+            return $data;
+        }
+        $fid = $data['family_id'];
+        unset($data['family_id']);
+        if ($fid === null || $fid === '') {
+            return $data;
+        }
+        $f = is_scalar($fid) && ctype_digit((string) $fid) ? $this->db()->table('employee_details')->where('employee_id', $e->id)->where('section', 'family')
+            ->where('is_active', true)->where('id', (int) $fid)->first() : null;
+        if (! $f) {
+            throw ValidationException::withMessages(['family_id' => ['This family member is not found in the family data of the employee.']]);
+        }
+        $fd = json_decode((string) $f->data, true) ?: [];
+        $name = trim((string) (($f->name ?? '') ?: ($fd['nama'] ?? '')));
+        $rel = $this->relation((string) (($f->type_code ?? '') ?: ($fd['rel'] ?? '')));
+        $errors = [];
+        if (trim((string) ($data['name'] ?? '')) !== '' && mb_strtolower(trim((string) $data['name'])) !== mb_strtolower($name)) {
+            $errors['name'] = ['The name comes from the family data. Leave it empty.'];
+        }
+        if (trim((string) ($data['relation_code'] ?? '')) !== '' && (string) $data['relation_code'] !== $rel) {
+            $errors['relation_code'] = ['The relation comes from the family data. Leave it empty.'];
+        }
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        return ['name' => $name, 'relation_code' => $rel] + $data;
+    }
+
+    /** The code in the Family Relation master of a relation of the family data (the code, the name, or an old word). */
+    private function relation(string $v): string
+    {
+        $m = $this->db()->table('master_records')->where('collection', '/family_relation')->where('status', '!=', 'Deleted')->get(['record_key', 'name']);
+        if ($v === '' || $m->contains('record_key', $v)) {
+            return $v;
+        }
+        $syn = ['istri' => 'Spouse', 'suami' => 'Spouse', 'wife' => 'Spouse', 'husband' => 'Spouse', 'pasangan' => 'Spouse', 'anak' => 'Child', 'ayah' => 'Father',
+            'bapak' => 'Father', 'ibu' => 'Mother', 'saudara' => 'Sibling', 'kakak' => 'Sibling', 'adik' => 'Sibling'];
+        $l = mb_strtolower(trim($v));
+        foreach ([$l, mb_strtolower($syn[$l] ?? '')] as $want) {
+            $hit = $want === '' ? null : $m->first(fn ($r) => mb_strtolower(trim((string) $r->name)) === $want);
+            if ($hit) {
+                return (string) $hit->record_key;
+            }
+        }
+
+        return $v;
     }
 
     private function member(object $e, int $id): object

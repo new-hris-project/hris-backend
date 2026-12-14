@@ -33,6 +33,16 @@ class PphController extends HrisController
         $months = $this->pph->months([(int) $e->id], $v['year'].'-01', $v['year'].'-12')[$e->id] ?? [];
         $last = $months ? array_key_last($months) : $v['year'].'-12';
         $info = $this->pph->info([(int) $e->id], \App\Services\Hris\Payroll\Rules::last($last), $this->access->canUse($this->user($request), $menus, 'Export'))[$e->id] ?? [];
+        // the KPPs of the year in month order (UAT A11): more than one = the header KPP is the current one and the screen shows
+        // the KPP of each month
+        $codes = array_values(array_unique(array_filter(array_map(fn ($m) => (string) $m['kpp'], $months), fn ($k) => $k !== '')));
+        $names = $codes ? $this->db()->table('master_records')->where('collection', '/kpp')->where('status', '!=', 'Deleted')->whereIn('record_key', $codes)->get(['record_key', 'data'])
+            ->mapWithKeys(fn ($r) => [$r->record_key => (string) (json_decode((string) $r->data, true)['nama'] ?? '')])->all() : [];
+        $info['kpps'] = array_map(fn ($k) => ['code' => $k, 'name' => $names[$k] ?? ''], $codes);
+        $info['kpp_multi'] = count($codes) > 1;
+        foreach ($months as $p => $m) {
+            $months[$p]['kpp_name'] = $names[$m['kpp']] ?? '';
+        }
 
         return $this->ok(['employee' => ['no' => $e->employee_no, 'name' => $e->full_name, 'company' => $e->company_code, 'join' => $e->join_date, 'resign' => $e->resign_date],
             'info' => $info, 'months' => array_values($months)]);

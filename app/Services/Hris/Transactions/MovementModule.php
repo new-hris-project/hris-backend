@@ -681,6 +681,9 @@ class MovementModule extends EmployeeModule
     private function noChange(array $type): array
     {
         $list = array_values(array_filter(array_map('trim', explode(',', (string) ($type['r_nochange'] ?? ''))), fn ($x) => $x !== ''));
+        // the company and the job level have their own rules (Company Rule, Job Level Rule): a stale tick of the old form is
+        // ignored, so a type with Company Rule = Free may change the company (UAT 14-12-2026, the form has no such ticks)
+        $list = array_values(array_diff($list, ['after_company', 'after_level']));
 
         return ($type['r_to'] ?? '') !== '' ? array_values(array_diff($list, ['after_type'])) : $list;
     }

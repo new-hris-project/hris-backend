@@ -610,7 +610,8 @@ class LegacyFullImport
                     'jab' => $nm('/posisi', $jb['kode_posisi']), 'lvl' => $nm('/tingkat_jabatan', $level), 'org' => $nm('/department', $jb['kode_department']),
                     'lok' => $nm('/lokasi', $where['kode_lokasi']), 'etype' => $nm('/tipe_karyawan', $type), 'pt' => $nm('/perusahaan', $where['kode_perusahaan']),
                     'jab_code' => $jb['kode_posisi'], 'lvl_code' => $level, 'org_code' => $jb['kode_department'], 'lok_code' => $where['kode_lokasi'], 'etype_code' => $type,
-                    'pt_code' => $where['kode_perusahaan'], 'akhir_kontrak' => $this->d(($ps ?? $lv)?->tanggal_akhir_kontrak ?? null) ?? ''];
+                    'pt_code' => $where['kode_perusahaan'], // the end of the employment type period is of the employment-type history (UAT 14-12-2026); the job rows only if it has none
+                    'akhir_kontrak' => $this->d($ty?->tanggal_akhir_kontrak ?? null) ?? $this->d(($ps ?? $lv)?->tanggal_akhir_kontrak ?? null) ?? ''];
                 $first = false;
             }
         }

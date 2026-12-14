@@ -312,6 +312,7 @@ class EmployeeRecordController extends HrisController
         if ($old && ($version !== null && (int) $old->version !== $version || ! $old->is_active)) {
             throw new HrisStop(409, 'CHANGED', 'Someone else changed this record. Reload it and try again.');
         }
+        $this->activeOnly($e, $kind, $op, $old, $data);
         $close = null;
         if ($op === 'add' || $op === 'edit') {
             $cols = $this->columns($e, $kind, $data, $old, $close, false);
@@ -382,6 +383,26 @@ class EmployeeRecordController extends HrisController
         unset($c['posted']);
 
         return $c;
+    }
+
+    /**
+     * UAT 14-12-2026: the tax and BPJS records of an employee who is not Active do not change (PPh-21 Employee Define, BPJS
+     * Kesehatan / TK Membership), also at Approve and Post. Only the End Date of the PPh method may change: a leaver paid a THR
+     * after leaving keeps the tax period to that month (the user, 14-12-2026).
+     */
+    private function activeOnly(object $e, string $kind, string $op, ?object $old, array $data): void
+    {
+        if (! in_array($kind, ['PTKP', 'PPH_TEMPLATE', 'KPP', 'LINK_PAYROLL', 'BPJS_HEALTH', 'BPJS_EMPLOYMENT'], true) || (string) ($e->employment_status ?? '') === 'Active') {
+            return;
+        }
+        if ($kind === 'PPH_TEMPLATE' && $op === 'edit' && $old) {
+            $other = array_filter(array_diff_key($data, ['effective_to' => 1]), fn ($v, $k) => trim((string) $v) !== trim((string) ($old->{$k} ?? '')), ARRAY_FILTER_USE_BOTH);
+            if (! $other) {
+                return;
+            }
+        }
+        throw new HrisStop(409, 'INACTIVE', str_starts_with($kind, 'BPJS_') ? 'This employee is inactive. The BPJS membership cannot be changed.'
+            : 'This employee is inactive. Only the PPh Method End Date can be changed.');
     }
 
     private function notPrepared(object $e, object $old): void
