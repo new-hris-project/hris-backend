@@ -68,7 +68,10 @@ class PtkpChangeModule extends Module
             // a record posted by a PTKP change is found by the rule "unique" of the type, with its number
             ->where(fn ($q) => $q->whereNull('source_transaction_id')->orWhereNotIn('source_transaction_id', fn ($s) => $s->from('transactions')->select('id')->where('type', '/ptkp_change')))->value('effective_from');
 
+        $waiting = $this->waiting($employee, $data['tahun']);
+
         return match (true) {
+            $waiting !== null => ['tahun' => "A PTKP can change only once a year. Personal Data Change $waiting already changes the PTKP for {$data['tahun']}. Post or cancel it first."],
             $taken !== null => ['tahun' => "A PTKP can change only once a year. This employee already has a PTKP from $taken. Change or remove that record first."],
             $now !== null && $now->code === $data['kode_ptkp'] => ['kode_ptkp' => "The employee already has PTKP {$data['kode_ptkp']} in {$data['tahun']}."],
             $this->later($employee->id, $data['tanggal']) !== null => ['tahun' => 'The employee has a PTKP record that starts after 1 January '.$data['tahun'].'. Change that record first.'],
@@ -138,6 +141,22 @@ class PtkpChangeModule extends Module
         return DB::connection('hris')->table('employee_assignments')->where('employee_id', $employee)->where('type', 'PTKP')->where('is_active', true)
             ->where('effective_from', '<=', $date)->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $date))
             ->orderByDesc('effective_from')->when($lock, fn ($q) => $q->lockForUpdate())->first();
+    }
+
+    /** A Personal Data Change that waits (Open or Approved) with a new PTKP for the year, from PPh-21 Employee Define or ESS (the user, 15-12-2026). */
+    private function waiting(object $employee, string $year): ?string
+    {
+        $records = app(\App\Http\Controllers\Hris\EmployeeRecordController::class);
+        foreach (DB::connection('hris')->table('personal_data_changes')->where('employee_id', $employee->id)->whereIn('status', ['Open', 'Approved'])->get(['number', 'changes_encrypted']) as $r) {
+            foreach (json_decode((string) app(\App\Services\Hris\SensitiveData::class)->open('personal_data_change:'.$employee->id, $r->changes_encrypted), true) ?: [] as $c) {
+                if (($c['field'] ?? '') === '__row' && ($c['kind'] ?? '') === 'PTKP' && ($c['op'] ?? '') === 'add'
+                    && substr($records->ptkpStart($employee, substr((string) ($c['data']['effective_from'] ?? ''), 0, 10)), 0, 4) === $year) {
+                    return $r->number;
+                }
+            }
+        }
+
+        return null;
     }
 
     private function later(int $employee, string $date): ?string

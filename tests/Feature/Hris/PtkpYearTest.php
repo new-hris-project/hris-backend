@@ -110,4 +110,38 @@ class PtkpYearTest extends HrisTestCase
         $this->assertSame('TK/0', $data->taxStatus(4, '2026-12'));
         $this->assertSame(['K/2', 'K/2', 'TK/1'], [$data->taxStatus(2, '2026-07'), $data->taxStatus(2, '2026-12'), $data->taxStatus(3, '2026-12')]);
     }
+
+    /** The user, 15-12-2026: a PTKP that waits as a Personal Data Change blocks PTKP Changes of that year. */
+    public function test_a_ptkp_waiting_as_a_personal_data_change_blocks_ptkp_changes_of_the_year(): void
+    {
+        $emp = $this->employee('P4');
+        $this->record($emp, 'TK/0');
+        DB::connection('hris')->table('payroll_runs')->insert(['type' => 'Salary', 'period' => '2026-11', 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
+        $no = $this->api('POST', "employees/$emp/records/PTKP", ['data' => ['code' => 'K/0', 'effective_from' => '2026-07-15']])->assertStatus(201)->json('data.number');
+        $add = fn () => $this->api('POST', 'transactions', ['type' => '/ptkp_change', 'employee_no' => 'P4', 'request_id' => (string) Str::uuid(), 'data' => ['kode_ptkp' => 'K/1']]);
+        $add()->assertStatus(422)->assertJsonPath('errors.tahun.0', "A PTKP can change only once a year. Personal Data Change $no already changes the PTKP for 2027. Post or cancel it first.");
+        // canceled: free again
+        $id = (int) DB::connection('hris')->table('personal_data_changes')->where('number', $no)->value('id');
+        $v = (int) DB::connection('hris')->table('personal_data_changes')->where('id', $id)->value('version');
+        $this->api('POST', "data-changes/$id/cancel", ['version' => $v, 'reason' => 'x'])->assertOk();
+        $add()->assertStatus(201);
+    }
+
+    /** The user, 15-12-2026: joined 16 January 2026, first salary February; once February is posted the PTKP of 2026 cannot be corrected. */
+    public function test_a_ptkp_code_is_corrected_only_until_a_salary_of_its_year_is_posted(): void
+    {
+        $db = DB::connection('hris');
+        $put = fn (int $emp, int $rec) => $this->api('PUT', "employees/$emp/records/PTKP/$rec", ['version' => 1, 'is_active' => true, 'data' => ['code' => 'K/1']]);
+        // not posted yet: the correction is allowed
+        $a = $this->employee('P5', '2026-01-16');
+        $put($a, $this->record($a, 'K/0', '2026-01-16'))->assertStatus(201);
+        // the salary of February 2026 is posted, also a migrated month
+        foreach ([['P6', 0, 'Posted'], ['P7', 1, 'Paid']] as [$no, $old, $status]) {
+            $e = $this->employee($no, '2026-01-16');
+            $rec = $this->record($e, 'K/0', '2026-01-16');
+            $run = $db->table('payroll_runs')->insertGetId(['type' => 'Salary', 'code' => $no, 'period' => '2026-02', 'status' => $status, 'is_historical' => $old, 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
+            $db->table('payroll_results')->insert(['run_id' => $run, 'employee_id' => $e, 'status' => 'Posted', 'totals_encrypted' => 'x', 'created_at' => HrisTime::now()]);
+            $put($e, $rec)->assertStatus(422)->assertJsonPath('errors.code.0', 'The PTKP of 2026 cannot be corrected: the salary of February 2026 is posted for this employee. A new PTKP counts from 1 January of the next year.');
+        }
+    }
 }

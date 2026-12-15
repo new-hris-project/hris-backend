@@ -342,17 +342,21 @@ class EmployeeRecordController extends HrisController
     {
         $from = $data['effective_from'];
         $join = substr((string) ($e->join_date ?? ''), 0, 10);
-        if (substr($from, 5) !== '01-01' && $from !== $join) {
-            if ($old) {
-                if ($from !== substr((string) $old->effective_from, 0, 10)) {
-                    $errors['effective_from'] = 'A PTKP starts on 1 January or on the join date.';
+        if ($old) {
+            if (substr($from, 5) !== '01-01' && $from !== $join && $from !== substr((string) $old->effective_from, 0, 10)) {
+                $errors['effective_from'] = 'A PTKP starts on 1 January or on the join date.';
 
-                    return;
-                }
-            } elseif ($this->records($e->id, 'PTKP')->where('is_active', true)->where('effective_from', '<', $from)->when($join !== '', fn ($q) => $q->where('effective_from', '>=', $join))->exists()) {
-                $from = ((int) substr($from, 0, 4) + 1).'-01-01';
-                $data['effective_from'] = $from;
+                return;
             }
+            // a correction of the code: refused once a salary of a year of the record is posted, migrated months too (the user, 15-12-2026)
+            if ((string) ($data['code'] ?? $old->code) !== (string) $old->code && ($month = $this->postedSalary($e->id, (string) $old->effective_from, $old->effective_to)) !== null) {
+                $errors['code'] = 'The PTKP of '.substr($month, 0, 4).' cannot be corrected: the salary of '.date('F Y', strtotime($month.'-01')).' is posted for this employee. A new PTKP counts from 1 January of the next year.';
+
+                return;
+            }
+        } else {
+            $from = $this->ptkpStart($e, $from);
+            $data['effective_from'] = $from;
         }
         $year = substr($from, 0, 4);
         $change = $this->db()->table('transactions')->where('type', '/ptkp_change')->where('employee_id', $e->id)->whereNotIn('status', ['Canceled', 'Deleted'])
@@ -362,6 +366,29 @@ class EmployeeRecordController extends HrisController
         if ($change !== null || $other !== null) {
             $errors['effective_from'] = 'A PTKP can change only once a year. This employee already has '.($change !== null ? "the PTKP change $change for $year. Cancel that record first." : "a PTKP from $other.");
         }
+    }
+
+    /**
+     * The start of a new PTKP entered with the date $from: 1 January of the next year, unless the date is 1 January or the
+     * join date, or it is the first PTKP of the employment (the user, 15-12-2026). Also used by PTKP Changes.
+     */
+    public function ptkpStart(object $e, string $from): string
+    {
+        $join = substr((string) ($e->join_date ?? ''), 0, 10);
+        if ($from === '' || substr($from, 5) === '01-01' || $from === $join
+            || ! $this->records($e->id, 'PTKP')->where('is_active', true)->where('effective_from', '<', $from)->when($join !== '', fn ($q) => $q->where('effective_from', '>=', $join))->exists()) {
+            return $from;
+        }
+
+        return ((int) substr($from, 0, 4) + 1).'-01-01';
+    }
+
+    /** The first month (YYYY-MM) from $from to $to with a posted salary of the employee (run Posted, Transferred or Paid), or null. */
+    private function postedSalary(int $employee, string $from, ?string $to): ?string
+    {
+        return $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('r.employee_id', $employee)->where('p.type', 'Salary')
+            ->where('r.status', 'Posted')->whereIn('p.status', ['Posted', 'Transferred', 'Paid'])->where('p.period', '>=', substr($from, 0, 7))
+            ->when($to, fn ($q) => $q->where('p.period', '<=', substr((string) $to, 0, 7)))->orderBy('p.period')->value('p.period');
     }
 
     /** The fields of a BPJS membership that a processed payroll fixes: Provider (BU / NPP), Template, Start Membership. */
