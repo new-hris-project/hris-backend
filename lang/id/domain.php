@@ -131,6 +131,7 @@ return [
     'dinas_trip_rejected' => 'Dinas telah ditolak',
     'dinas_trip_not_approved' => 'Dinas belum disetujui oleh atasan',
     'dinas_item_canceled' => ':item ini telah dibatalkan',
+    'dinas_rental_has_no_book_step' => 'Rental car langsung di-issue, tanpa booking',
     'dinas_book_item_first' => 'Pesan :item ini terlebih dahulu',
     'dinas_passenger_removed' => 'Penumpang ini telah dikeluarkan dari dinas',
     'dinas_operator_not_found' => 'Operator tidak ditemukan',

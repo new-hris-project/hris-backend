@@ -74,6 +74,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **violation:** TP Deduction Start month on a violation whose level lowers the performance allowance; Payroll Policy decides the months allowed: the running payroll month or the next (default) or from the running month without a limit; payroll uses the chosen month (the user, 13-12-2026)
 - **termination:** a business trip in ESS after the effective date blocks the termination
 - **pph:** Link to Payroll in PPh-21 Employee Define - Yes: the bruto, BPJS and PPh of the months of the PPh-21 Income Master come from it, not from the salary process (UAT 09-12-2026 point D, the user 13-12-2026); a month already processed stays locked
+- **dinas:** a rental car is issued directly, without Book and requester confirmation
 
 ### Changed
 

@@ -131,6 +131,7 @@ return [
     'dinas_trip_rejected' => 'Dinas has been rejected',
     'dinas_trip_not_approved' => 'Dinas is not approved by the superior yet',
     'dinas_item_canceled' => 'This :item has been canceled',
+    'dinas_rental_has_no_book_step' => 'A rental car is issued directly, without booking',
     'dinas_book_item_first' => 'Book this :item first',
     'dinas_passenger_removed' => 'This passenger has been removed from the dinas',
     'dinas_operator_not_found' => 'Operator not found',

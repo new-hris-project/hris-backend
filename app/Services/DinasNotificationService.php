@@ -288,7 +288,7 @@ class DinasNotificationService
     public function remind_unbooked(int $days): int
     {
         $today = Carbon::today();
-        $trips = (new DinasListQueryService())->queue(TrnDinasNewModel::query(), 'needs_booking')
+        $trips = (new DinasListQueryService())->not_arranged(TrnDinasNewModel::query())
             ->whereBetween('start_date', [$today->toDateString(), $today->copy()->addDays($days)->toDateString()])->get();
         $inbox = new DinasInboxService();
         $sent = 0;

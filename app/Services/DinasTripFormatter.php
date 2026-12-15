@@ -234,7 +234,8 @@ class DinasTripFormatter
     private function row_state(TrnDinasTransportModel|TrnDinasHotelModel $row): string
     {
         if (! $row->booking_at) {
-            return 'not_booked';
+            // a rental car has no Book step
+            return DinasBookingService::direct_issue($row) ? 'accepted_awaiting_issue' : 'not_booked';
         }
         $status = $row->current_round?->confirmation_status ?? 'legacy_exempt';
         if ($status === 'pending') {
@@ -638,9 +639,11 @@ class DinasTripFormatter
         // Book: a plain unbooked row, or a reschedule the OM has accepted and not booked yet (same rules as DinasOMController::book).
         $bookable = $open && ! $frozen && $this->actor_is_om && $trip->approved_final_at !== null
             && ($reschedule ? $reschedule->status === 'booking' : ! $row->booking_at && ! $row->canceled_at);
+        // a rental car skips Book: an unbooked one is issued at once
+        $direct = $bookable && ! $reschedule && DinasBookingService::direct_issue($row);
 
         return [
-            'can_book' => $bookable,
+            'can_book' => $bookable && ! $direct,
             'can_request_reschedule' => $open && $booked && ! $frozen && ! $supplier_pending && ! $reschedule
                 && ! $row->rejected_reschedule && $live_passengers->isNotEmpty() && $live_passengers->every(fn ($p) => $p->issued_at !== null)
                 && $trip->created_by === $this->actor && $trip->approved_final_at !== null && ! $trip->finished_at,
@@ -654,8 +657,8 @@ class DinasTripFormatter
             'can_confirm' => $open && $booked && ! $frozen && ! $supplier_pending && ! $pending_change && (! $reschedule || $reschedule->status === 'waiting_confirmation') && $round->confirmation_status === 'pending'
                 && $live_passengers->isNotEmpty()
                 && (new DinasBookingRoundService())->may_confirm($trip, (string) $this->actor),
-            'can_issue' => $open && $booked && ! $frozen && ! $supplier_pending && ! $pending_change && (! $reschedule || $reschedule->status === 'issuing') && $this->actor_is_om && $trip->approved_final_at !== null
-                && in_array($round->confirmation_status, ['confirmed', 'legacy_exempt'], true),
+            'can_issue' => $direct || ($open && $booked && ! $frozen && ! $supplier_pending && ! $pending_change && (! $reschedule || $reschedule->status === 'issuing') && $this->actor_is_om && $trip->approved_final_at !== null
+                && in_array($round->confirmation_status, ['confirmed', 'legacy_exempt'], true)),
             'can_rebook' => $open && $round && $round->canceled_at !== null && ! $frozen && ! $supplier_pending
                 && $this->actor_is_om && $trip->approved_final_at !== null,
             'denial_reason' => $frozen ? 'Dinas cancellation is pending' : ($supplier_pending ? 'Supplier cancellation is pending'

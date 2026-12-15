@@ -375,6 +375,10 @@ class DinasBookingRoundService
         (new DinasRowChangeRequestService())->refuse_if_pending($row);
         $passenger->refresh();
         $this->refuse_if_booking_pending($row);
+        // a rental car is issued without a Book step: there is no offer yet to compare with (a second OM then finds the round booked)
+        if (! $row->booking_at && ! $row->canceled_at && DinasBookingService::direct_issue($row)) {
+            return;
+        }
         $round = $this->expected($row, $id, $version);
         if (! $round->booking_at || $round->canceled_at || ! in_array($round->confirmation_status, ['confirmed', 'legacy_exempt'], true)) {
             throw DinasRefusal::key('offer_unconfirmed');

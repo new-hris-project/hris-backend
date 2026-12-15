@@ -128,8 +128,8 @@ class DinasDashboardController extends BaseController
         $tripsToday = (clone $onTrip)->pluck('id');
         $people = TrnDinasPassengerModel::query()->whereIn('id_dinas', $tripsToday)->whereNull('canceled_at')->count();
         $soon = Carbon::today()->addDays(7)->toDateString();
-        $notBooked = (new DinasListQueryService())->queue(
-            (clone $base)->where('start_date', '>=', $today)->where('start_date', '<=', $soon), 'needs_booking'
+        $notBooked = (new DinasListQueryService())->not_arranged(
+            (clone $base)->where('start_date', '>=', $today)->where('start_date', '<=', $soon)
         )->count();
         $spendTrips = $issued->pluck('id_dinas')->unique()->count();
         $ticket = (int) $issued->where('kind', 'ticket')->sum('amount');

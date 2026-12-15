@@ -62,11 +62,20 @@ class DinasBookingService
         }
     }
 
-    // Issuing also needs the row booked and the passenger still on the trip.
+    /**
+     * A rental car has no Book step (UAT OM, 15-12-2026): once the trip is approved Office Management issues it at once, the requester
+     * does not answer an offer, and the booking file, ticket file and number are optional.
+     */
+    public static function direct_issue(TrnDinasTransportModel|TrnDinasHotelModel|null $row): bool
+    {
+        return $row instanceof TrnDinasTransportModel && $row->kode_transport_type === 'RENTAL';
+    }
+
+    // Issuing also needs the row booked (a rental car is booked by its first issue) and the passenger still on the trip.
     public function refuse_unless_issuable(TrnDinasNewModel $trip, $row, $row_passenger): void
     {
         $this->refuse_unless_bookable($trip, $row);
-        if (! $row->booking_at) {
+        if (! $row->booking_at && ! self::direct_issue($row)) {
             throw DinasRefusal::key('book_item_first', ['item' => $this->label($row)]);
         }
         if ($row_passenger->passenger->canceled_at) {
@@ -429,19 +438,22 @@ class DinasBookingService
 
     // $number_column: nomor_tiket (transport) or nomor_booking (hotel). $path null keeps the current file.
     // $kode_travel_agent / $travel_agent_text: the travel agent OM chose or typed at Issue (see agent_pair); empty keeps the one saved at Book.
-    public function issue(TrnDinasTransportPassengerModel|TrnDinasHotelPassengerModel $row_passenger, string $number_column, string $number, int $harga, ?string $path, string $by, array $finance = [], ?string $kode_travel_agent = null, ?string $travel_agent_text = null, ?string $operator_text = null): void
+    public function issue(TrnDinasTransportPassengerModel|TrnDinasHotelPassengerModel $row_passenger, string $number_column, string $number, int $harga, ?string $path, string $by, array $finance = [], ?string $kode_travel_agent = null, ?string $travel_agent_text = null, ?string $operator_text = null, ?string $kode_operator = null): void
     {
         $parent = $row_passenger instanceof TrnDinasTransportPassengerModel ? $row_passenger->transport : $row_passenger->hotel;
         if ((new DinasRescheduleService())->active($parent)) {
-            (new DinasRescheduleService())->stage_issue($row_passenger, $number_column, $number, $harga, $path, $by, $finance, $kode_travel_agent, $travel_agent_text, $operator_text);
+            (new DinasRescheduleService())->stage_issue($row_passenger, $number_column, $number, $harga, $path, $by, $finance, $kode_travel_agent, $travel_agent_text, $operator_text, $kode_operator);
 
             return;
+        }
+        if (! $parent->booking_at && self::direct_issue($parent)) {
+            $this->open_direct($parent, $by);
         }
         $now = Carbon::now();
         foreach ($finance as $column => $value) {
             $row_passenger->{$column} = $value;
         }
-        $row_passenger->{$number_column} = $number;
+        $row_passenger->{$number_column} = $number === '' ? null : $number;
         $row_passenger->harga = $harga;
         $this->recompute_harga_refund($row_passenger);
         if ($path !== null) {
@@ -456,19 +468,56 @@ class DinasBookingService
         $rounds = new DinasBookingRoundService();
         $round = $rounds->current_round($row);
         [$agent_code, $agent_text] = $this->agent_pair($row, $kode_travel_agent, $travel_agent_text, false);
-        $provider = $row instanceof TrnDinasTransportModel ? $this->provider_text_for($row, $operator_text) : null;
+        $provider = $row instanceof TrnDinasTransportModel ? $this->provider_for_issue($row, $operator_text, $kode_operator) : null;
         if ($agent_code !== $row->kode_travel_agent || $agent_text !== $row->travel_agent_text || $provider !== null) {
             $round->kode_travel_agent = $agent_code;
             $round->travel_agent_text = $agent_text;
             if ($provider !== null) {
-                $round->operator_text = $provider;
-                $round->kode_operator = null;
+                [$round->kode_operator, $round->operator_text] = $provider;
             }
             $round->updated_by = $by;
             $round->save();
             $rounds->project($row, $round);
         }
         $rounds->event($row, $round, 'issued', $by);
+    }
+
+    // The round of a rental car that is issued without a Book step: booked now by the same OM, with the provider the requester asked for
+    // (the Issue form may replace it) and nothing to accept (legacy_exempt = no confirmation needed). Issue itself logs the event.
+    private function open_direct(TrnDinasTransportModel $row, string $by): void
+    {
+        $rounds = new DinasBookingRoundService();
+        $round = $rounds->ensure_round($row, $by);
+        if ($round->canceled_at) {
+            throw DinasRefusal::key('round_already_booked');
+        }
+        (new DinasProviderService())->final_values($row, []);
+        $round->kode_operator = $row->kode_operator;
+        $round->operator_text = $row->operator_text;
+        $round->booking_at = Carbon::now();
+        $round->booking_by = $by;
+        $round->confirmation_status = 'legacy_exempt';
+        $round->updated_by = $by;
+        $round->save();
+        $rounds->project($row, $round);
+    }
+
+    /**
+     * The provider entered at Issue as [code, typed name], or null to keep the current one. Only a rental car takes a code here: the
+     * other types chose it at Book.
+     *
+     * @return array{0: ?string, 1: ?string}|null
+     */
+    public function provider_for_issue(TrnDinasTransportModel $row, mixed $operator_text, ?string $kode_operator): ?array
+    {
+        if (self::direct_issue($row) && ($kode_operator ?? '') !== '') {
+            $code = $this->operator_for($row, $kode_operator);
+
+            return $code === $row->kode_operator && ! $row->operator_text ? null : [$code, null];
+        }
+        $text = $this->provider_text_for($row, $operator_text);
+
+        return $text === null ? null : [null, $text];
     }
 
     // Money the company gets back = harga - biaya_refund (never below 0); NULL until both are known.
