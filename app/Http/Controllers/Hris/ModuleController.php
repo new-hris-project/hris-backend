@@ -372,6 +372,15 @@ class ModuleController extends HrisController
             // Salary by Schedule, not in the C&B Diary)
             $item = json_decode((string) $this->db()->table('master_records')->where('collection', '/komponen_gaji')->where('record_key', (string) ($data['code'] ?? ''))
                 ->where('status', 'Active')->value('data'), true) ?: [];
+            // BPJS TK JHT (D03), JP (D08) and JKK JKM (I56) may be Not paid for some months, e.g. a member to the end of the
+            // month before (the user, 15-12-2026); the company part follows the employee part in the payroll
+            if (in_array((string) ($data['code'] ?? ''), ['D03', 'D08', 'I56'], true) && $item) {
+                if (($data['type'] ?? '') !== 'Not paid') {
+                    throw new HrisStop(422, 'TYPE', 'Exception: a BPJS TK item can only be Not paid.');
+                }
+
+                return;
+            }
             if (($item['metode'] ?? '') !== 'Items by Criteria') {
                 throw new HrisStop(422, 'CODE', ($item['metode'] ?? '') === 'Items by Schedule'
                     ? 'Code: an item by schedule is entered in Salary by Schedule, not in the C&B Diary.' : 'Code: choose a salary item with method Items by Criteria.');
