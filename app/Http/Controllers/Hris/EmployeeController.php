@@ -142,21 +142,45 @@ class EmployeeController extends HrisController
     public function salaries(Request $request)
     {
         // employee_no: only that employee (the Individual Salary Changes form needs one, not the whole company; the user, 13-12-2026)
-        $v = $request->validate(['date' => ['required', 'date_format:Y-m-d'], 'employee_no' => ['nullable', 'string', 'max:30']]);
+        // Current Employee Salary (the user, 15-12-2026): searched on the server by status and ID or name, one page at a time
+        $v = $request->validate(['date' => ['required', 'date_format:Y-m-d'], 'employee_no' => ['nullable', 'string', 'max:30'],
+            'status' => ['nullable', 'in:Active,Inactive,All'], 'search' => ['nullable', 'string', 'max:100'], 'page' => ['nullable', 'integer', 'between:1,100000'],
+            'limit' => ['nullable', 'integer', 'between:1,250']]);
         $menu = config('hris_employee.salary_menu');
         $open = $this->schema->menus($menu)['open'];
         if (! $this->access->canOpen($this->user($request), [...$open, '/severance'])) {
             $this->allow($request, SalaryService::TYPE, $this->schema->transaction(SalaryService::TYPE)['menus']['open']);
         }
-        $no = $this->scope->employees($this->user($request))->when($v['employee_no'] ?? null, fn ($q, $x) => $q->where('employees.employee_no', $x))
-            ->orderBy('employees.employee_no')->pluck('employees.employee_no', 'employees.id');
+        $q = $this->scope->employees($this->user($request))->when($v['employee_no'] ?? null, fn ($q, $x) => $q->where('employees.employee_no', $x));
+        $paged = isset($v['page']);
+        if ($paged) {
+            $st = $v['status'] ?? 'Active';
+            $q->when($st === 'Active', fn ($q) => $q->where('employees.employment_status', 'Active'))
+                ->when($st === 'Inactive', fn ($q) => $q->where('employees.employment_status', '<>', 'Active'));
+            foreach (array_slice(preg_split('/[\s.,;]+/u', trim((string) ($v['search'] ?? '')), -1, PREG_SPLIT_NO_EMPTY), 0, 6) as $word) {
+                $like = '%'.addcslashes($word, '%_\\').'%';
+                $q->where(fn ($w) => $w->where('employees.employee_no', 'like', $like)->orWhere('employees.full_name', 'like', $like));
+            }
+            $total = (clone $q)->count();
+            $limit = (int) ($v['limit'] ?? 25);
+            $q->offset(((int) $v['page'] - 1) * $limit)->limit($limit);
+        }
+        $people = $q->orderBy('employees.employee_no')->get(['employees.id', 'employees.employee_no', 'employees.full_name', 'employees.department_code', 'employees.job_level_code', 'employees.employment_status']);
+        $no = $people->pluck('employee_no', 'id');
         $all = app(SalaryService::class)->all($no->keys()->all(), $v['date']);
 
         $template = $this->db()->table('employee_assignments')->where('type', 'SALARY_TEMPLATE')->where('is_active', true)->whereIn('employee_id', $no->keys())
             ->where(fn ($q) => $q->whereNull('effective_from')->orWhere('effective_from', '<=', $v['date']))->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $v['date']))
             ->orderBy('effective_from')->orderBy('id')->pluck('code', 'employee_id');
 
-        return $this->ok($no->map(fn ($n, $id) => ['employee_no' => $n, 'basic' => $all[$id]['basic'], 'items' => (object) $all[$id]['items'], 'template' => $template[$id] ?? null])->values());
+        $rows = $no->map(fn ($n, $id) => ['employee_no' => $n, 'basic' => $all[$id]['basic'], 'items' => (object) $all[$id]['items'], 'template' => $template[$id] ?? null])->values();
+        if (! $paged) {
+            return $this->ok($rows);
+        }
+        $who = $people->keyBy('employee_no');
+
+        return $this->ok(['total' => $total, 'rows' => $rows->map(fn ($r) => $r + ['full_name' => $who[$r['employee_no']]->full_name, 'department_code' => $who[$r['employee_no']]->department_code,
+            'job_level_code' => $who[$r['employee_no']]->job_level_code, 'employment_status' => $who[$r['employee_no']]->employment_status])->all()]);
     }
 
     /** The salary package of one employee in a month, as the Salary History shows it (port 3100 calculated it in the browser). */

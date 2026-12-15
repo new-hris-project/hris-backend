@@ -276,5 +276,8 @@ class ModuleTest extends HrisTestCase
         $this->assertSame(['S2', 'S1'], array_column($this->api('GET', 'employees?search=samesearch')->assertOk()->json('data.rows'), 'employee_no'));
         // a chosen sort still decides
         $this->assertSame(['S1', 'S2'], array_column($this->api('GET', 'employees?search=samesearch&sort=full_name')->assertOk()->json('data.rows'), 'employee_no'));
+        // Current Employee Salary: searched on the server by status, one page at a time (the user, 15-12-2026)
+        $this->api('GET', 'salaries?date=2026-12-15&status=Inactive&search=samesearch&page=1&limit=25')->assertOk()->assertJsonPath('data.total', 1)->assertJsonPath('data.rows.0.employee_no', 'S1');
+        $this->api('GET', 'salaries?date=2026-12-15&status=All&search=samesearch&page=1')->assertOk()->assertJsonPath('data.total', 2);
     }
 }
