@@ -119,6 +119,131 @@ class ReportController extends HrisController
     }
 
     /**
+     * Rekap & Detail Upah / Non Upah as one page (the user, 15-12-2026: the screens read every employee of the month and
+     * were slow). The server makes the whole report of the filter (month, category, search) and gives one page of rows,
+     * the total line of the whole filter and the subtotals of the groups on the rows where a group ends. Excel reads the
+     * pages with export=1 (up to 5,000 rows a page). The numbers are those of the screens before (WageReport).
+     */
+    public function wage(Request $request)
+    {
+        app(\App\Services\Hris\Transactions\PcnDue::class)->apply();
+        $v = $request->validate([
+            'menu' => ['required', 'in:/rpt_upah,/rpt_nonupah'],
+            'period' => ['nullable', 'regex:/^(19|20)\d{2}-(0[1-9]|1[0-2])$/'],
+            'cat' => ['nullable', 'string', 'max:100'],
+            'tab' => ['nullable', 'in:rekap,detail'],
+            'q' => ['nullable', 'string', 'max:100'],
+            'sort' => ['nullable', 'in:group,nik,nama,thp'],
+            'dir' => ['nullable', 'in:asc,desc'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'size' => ['nullable', 'integer', 'min:1', 'max:5000'],
+            'export' => ['nullable', 'in:1'],
+            // 1 = only the months and the categories, to show the filters before anything is read
+            'meta' => ['nullable', 'in:1'],
+        ]);
+        $this->allow($request, $v['menu'], $this->schema->menus($v['menu'])['open']);
+        $me = $this->user($request);
+        $kind = $v['menu'] === '/rpt_upah' ? 'Upah' : 'Non Upah';
+        $export = isset($v['export']);
+        $size = (int) ($v['size'] ?? 25);
+        if (! $export && ! in_array($size, [25, 50, 100], true)) {
+            throw new HrisStop(422, 'SIZE', 'Show 25, 50 or 100 rows.');
+        }
+        $tab = $v['tab'] ?? 'rekap';
+        $sort = $v['sort'] ?? 'group';
+        $desc = ($v['dir'] ?? 'asc') === 'desc';
+        $scope = $this->scope->employees($me)->select('employees.id');
+
+        // the posted months of the employees in the scope, the latest first
+        $periods = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('p.type', 'Salary')->where('r.status', 'Posted')
+            ->whereIn('r.employee_id', $scope)->distinct()->orderByDesc('p.period')->pluck('p.period')->all();
+        $period = $v['period'] ?? ($periods[0] ?? substr(\App\Services\Hris\HrisTime::today(), 0, 7));
+        $cats = \App\Services\Hris\WageReport::categories();
+        $cat = null;
+        foreach ($cats as $c) {
+            if ($c['kode'] === ($v['cat'] ?? '')) {
+                $cat = $c;
+            }
+        }
+        if (isset($v['meta'])) {
+            return $this->ok(['periods' => $periods, 'period' => $period, 'cats' => array_map(fn ($c) => ['kode' => $c['kode'], 'nama' => $c['nama']], $cats)]);
+        }
+
+        $report = new \App\Services\Hris\WageReport();
+        $runs = $this->db()->table('payroll_runs')->where('type', 'Salary')->where('period', $period)->get()->keyBy('id');
+        $results = $this->db()->table('payroll_results as r')->join('employees as e', 'e.id', '=', 'r.employee_id')->whereIn('r.run_id', $runs->keys())->where('r.status', 'Posted')
+            ->whereIn('e.id', $scope)->orderBy('r.id')->get(['r.*', 'e.employee_no', 'e.full_name', 'e.company_code as e_company', 'e.payroll_location_code as e_location',
+                'e.job_level_code as e_level', 'e.join_date as e_join', 'e.resign_date as e_resign']);
+        $names = [];
+        foreach (array_unique(self::NAMES) as $collection) {
+            $names[$collection] = $this->db()->table('master_records')->where('collection', $collection)->pluck('name', 'record_key')->all();
+        }
+        $items = $this->db()->table('master_records')->where('collection', '/komponen_gaji')->pluck('name', 'record_key')->all();
+        $rows = $results->map(fn ($r) => $this->salary($runs[$r->run_id], $r, $names, $items) + ['e' => ['company_code' => $r->e_company, 'payroll_location_code' => $r->e_location,
+            'job_level_code' => $r->e_level, 'join_date' => (string) $r->e_join, 'resign_date' => (string) $r->e_resign]])->all();
+        $D = $report->build($rows, $kind, $cat);
+        $employees = count($D['all']);
+
+        // the search, before the groups and the totals
+        $q = mb_strtolower(trim((string) ($v['q'] ?? '')));
+        $A = $D['all'];
+        $G0 = $report->groups($A);
+        $coName = [];
+        foreach ($G0 as $g) {
+            $coName[$g['co']] = $g['coName'];
+        }
+        if ($q !== '') {
+            $A = array_values(array_filter($A, fn ($r) => str_contains(mb_strtolower($tab === 'detail' ? $r['x']['nik'].' '.$r['x']['nama']
+                : $r['co'].' '.($coName[$r['co']] ?? '').' '.$r['loc'].' '.$r['locName']), $q)));
+        }
+        $G = $report->groups($A);
+        $line = fn (array $X) => \App\Services\Hris\WageReport::line($D, $X);
+
+        $list = [];
+        foreach ($G as $ci => $c) {
+            $all = array_merge(...array_map(fn ($l) => $l['emps'], $c['locs']));
+            foreach ($c['locs'] as $li => $l) {
+                if ($tab === 'rekap') {
+                    $list[] = ['co' => $c['co'], 'coName' => $c['coName'], 'ci' => $ci + 1, 'li' => $li + 1, 'loc' => $l['loc'], 'locName' => $l['locName'], 'n' => count($l['emps']),
+                        'line' => $line($l['emps']), 'thp' => array_sum(array_column($l['emps'], 'thp')), 'newC' => $li === 0, 'subC' => $li === count($c['locs']) - 1 ? $line($all) : null];
+
+                    continue;
+                }
+                foreach ($l['emps'] as $i => $r) {
+                    $x = $r['x'];
+                    $endL = $i === count($l['emps']) - 1;
+                    $list[] = ['co' => $c['co'], 'coName' => $c['coName'], 'ci' => $ci + 1, 'li' => $li + 1, 'i' => $i + 1, 'loc' => $l['loc'], 'locName' => $l['locName'],
+                        'nik' => (string) $x['nik'], 'nama' => (string) $x['nama'], 'lvl' => (string) (($x['kode_tingkat_jabatan'] ?? '') !== '' ? $x['kode_tingkat_jabatan'] : $x['e']['job_level_code']),
+                        'join' => (string) (($x['tanggal_bergabung'] ?? '') !== '' ? $x['tanggal_bergabung'] : $x['e']['join_date']),
+                        'end' => (string) (($x['tanggal_resign'] ?? '') !== '' ? $x['tanggal_resign'] : $x['e']['resign_date']),
+                        'line' => $line([$r]), 'thp' => $r['thp'], 'newC' => $li === 0 && $i === 0, 'newL' => $i === 0,
+                        'subL' => $endL ? $line($l['emps']) : null, 'subC' => $endL && $li === count($c['locs']) - 1 ? $line($all) : null];
+                }
+            }
+        }
+        // another order than the groups: a plain list, without the subtotals of the groups
+        if ($sort !== 'group') {
+            $key = $sort === 'nik' && $tab === 'rekap' ? 'loc' : ($sort === 'nama' && $tab === 'rekap' ? 'locName' : $sort);
+            usort($list, fn ($a, $b) => ($key === 'thp' ? $a['thp'] <=> $b['thp'] : \App\Services\Hris\WageReport::text((string) $a[$key], (string) $b[$key])) * ($desc ? -1 : 1));
+            $list = array_map(fn ($r) => array_replace($r, ['newC' => false, 'newL' => false, 'subL' => null, 'subC' => null]), $list);
+        } elseif ($desc) {
+            $list = array_reverse($list);
+            $list = array_map(fn ($r) => array_replace($r, ['newC' => false, 'newL' => false, 'subL' => null, 'subC' => null]), $list);
+        }
+        $total = count($list);
+        $pages = max(1, (int) ceil($total / $size));
+        $page = min((int) ($v['page'] ?? 1), $pages);
+        $out = ['periods' => $periods, 'period' => $period, 'kind' => $kind, 'cats' => array_map(fn ($c) => ['kode' => $c['kode'], 'nama' => $c['nama']], $cats),
+            'cat' => $cat ? ['kode' => $cat['kode'], 'nama' => $cat['nama'], 'grp' => $cat['grp'], 'reg' => $cat['reg']] : null, 'tab' => $tab, 'inc' => $D['inc'], 'ded' => $D['ded'],
+            'employees' => $employees, 'matched' => count($A), 'total' => $total, 'page' => $page, 'size' => $size, 'pages' => $pages,
+            'rows' => array_slice($list, ($page - 1) * $size, $size), 'totals' => $line($A)];
+        $this->atomic(fn () => $this->audit->add(['action' => $export ? 'Export' : 'Report', 'route' => $v['menu'],
+            'record' => $period.($cat ? ' '.$cat['kode'] : '').' '.$tab.' page '.$page.' of '.$pages.($export ? ', '.count($out['rows']).' row(s)' : '')], $me));
+
+        return $this->packed($request, $this->ok($out));
+    }
+
+    /**
      * The months of the report without their rows, in the same form and order as payroll() gives them: a month is in the
      * list when it has a posted result of an employee in the data scope. 'n' is the number of those results.
      */

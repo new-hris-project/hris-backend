@@ -153,6 +153,8 @@ Route::middleware('hris.session')->group(function () {
         // the same read with a long list of employees in the body
         Route::post('reports/payroll', [ReportController::class, 'payroll']);
         Route::get('reports/data', [ReportController::class, 'data']);
+        // Rekap & Detail Upah / Non Upah one page at a time, made on the server (the user, 15-12-2026)
+        Route::get('reports/wage', [ReportController::class, 'wage']);
 
         // the rights are those of the employee or the transaction
         Route::get('attachments', [AttachmentController::class, 'index']);
