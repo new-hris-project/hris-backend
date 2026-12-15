@@ -235,6 +235,7 @@ class PayrollService
             throw new HrisStop(409, 'BLOCKED', 'PPh21 Final is already processed for '.implode(', ', array_slice($final, 0, 10)).'. Cancel it in PPh21 Final first.');
         }
         $this->thrBeforeSalary($run, $rows->pluck('employee_id')->all());
+        $this->laterMonthOpen($run);
         $this->salaryBeforeNext($run, $rows->pluck('employee_id')->all());
         if ($run->type === 'THR') {
             // a THR that paid a loan or is paid with the salary is part of the monthly payroll from its month: unpost that first
@@ -258,6 +259,7 @@ class PayrollService
     {
         [$run, $rows] = $this->open($user, $run, $employees, null);
         $this->thrBeforeSalary($run, $rows->pluck('employee_id')->all());
+        $this->laterMonthOpen($run);
         $this->salaryBeforeNext($run, $rows->pluck('employee_id')->all());
         $posted = $rows->where('status', 'Posted')->count();
         if ($posted) {
@@ -363,6 +365,9 @@ class PayrollService
 
     public function cancelTransfer(object $user, object $run, ?string $part = null, ?array $employees = null): int
     {
+        if ($employees === null) {
+            $this->laterMonthOpen($run);
+        }
         $part = $this->part($run, $part);
         if ($employees !== null) {
             [$run, $ids] = $this->some($user, $run, $employees, ['Transferred', 'Paid']);
@@ -442,6 +447,9 @@ class PayrollService
 
     public function cancelPayment(object $user, object $run, ?string $part = null, ?array $employees = null): int
     {
+        if ($employees === null) {
+            $this->laterMonthOpen($run);
+        }
         $part = $this->part($run, $part);
         if ($employees !== null) {
             [$run, $ids] = $this->some($user, $run, $employees, ['Transferred', 'Paid']);
@@ -697,6 +705,24 @@ class PayrollService
      * The salary of a month cannot be unposted or ungenerated while a later month is processed for the employee: that month
      * took its carry, its loans and its tax from this one (the user, 13-12-2026: November was unposted while December was generated).
      */
+    /**
+     * Monthly salary goes back month by month too (the user, 15-12-2026: "tidak bs unposting tanpa berurutan periodenya, guna
+     * menjaga kestabilan data"): a month is unposted, ungenerated or its transfer or payment canceled only while no later month
+     * has results. Ungenerate the later month first.
+     */
+    private function laterMonthOpen(object $run): void
+    {
+        if ($run->type !== 'Salary' || ! config('hris.payroll_in_order', true)) {
+            return;
+        }
+        $later = $this->db()->table('payroll_runs as p')->join('payroll_results as r', 'r.run_id', '=', 'p.id')->where('p.type', 'Salary')
+            ->where('p.period', '>', $run->period)->where('r.status', '<>', 'Replaced')->sharedLock()->max('p.period');
+        if ($later !== null) {
+            throw new HrisStop(409, 'LATER_MONTH', 'Monthly salary goes back month by month: '.self::month($later).' already has results. Ungenerate '
+                .self::month($later).' first, then change '.self::month($run->period).'. Nothing was changed.');
+        }
+    }
+
     private function salaryBeforeNext(object $run, array $employees): void
     {
         if ($run->type !== 'Salary' || $employees === []) {

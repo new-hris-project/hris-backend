@@ -1559,6 +1559,15 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->act($nov, 'transfer', ['date' => '2026-11-25'])->assertOk()->assertJsonPath('data.status', 'Transferred');
         $this->generate('2026-12')->assertOk();
         $this->generate('2026-10')->assertStatus(409)->assertJsonPath('code', 'ORDER');
+        // and back month by month: November cannot change while December has results
+        // (unpost and ungenerate of a transferred month already wait for its transfer to be canceled)
+        foreach (['cancel-transfer', 'cancel-payment'] as $act) {
+            $this->act($nov, $act)->assertStatus(409)->assertJsonPath('code', 'LATER_MONTH');
+        }
+        $dec = DB::connection('hris')->table('payroll_runs')->where('period', '2026-12')->value('id');
+        $this->act($dec, 'ungenerate')->assertOk();
+        $this->act($nov, 'cancel-transfer')->assertOk();
+        $this->act($nov, 'unpost')->assertOk();
 
 
     }
