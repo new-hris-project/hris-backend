@@ -103,8 +103,11 @@ class EmployeeController extends HrisController
             $q->when($v[$f] ?? null, fn ($q, $x) => $q->whereIn($f, explode(',', $x)));
         }
         if (($v['search'] ?? '') !== '') {
-            $like = '%'.addcslashes($v['search'], '%_\\').'%';
-            $q->where(fn ($w) => $w->where('employee_no', 'like', $like)->orWhere('full_name', 'like', $like));
+            // every word, in any order, in the ID or the name; dots and commas count as spaces (the user, 15-12-2026: not too strict)
+            foreach (array_slice(preg_split('/[\s.,;]+/u', trim((string) $v['search']), -1, PREG_SPLIT_NO_EMPTY), 0, 6) as $word) {
+                $like = '%'.addcslashes($word, '%_\\').'%';
+                $q->where(fn ($w) => $w->where('employee_no', 'like', $like)->orWhere('full_name', 'like', $like));
+            }
         }
         $total = (clone $q)->count();
         self::sorted($q, $v['sort'] ?? null, array_combine(['employee_no', 'full_name', 'join_date', 'resign_date', 'employee_type_code', 'job_level_code', 'job_title_code',
