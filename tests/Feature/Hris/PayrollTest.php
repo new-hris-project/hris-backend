@@ -873,6 +873,25 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertStringContainsString('Paid in more than one month', $why());
     }
 
+    public function test_a_termination_known_when_the_first_salary_after_it_is_processed_makes_that_month_final(): void
+    {
+        // joined after the October cut-off and resigned in October: first paid in November, the termination is known, November is final (the user, 15-12-2026)
+        $db = DB::connection('hris');
+        $a = $this->employee('E1', '10000000', ['join_date' => '2026-10-26', 'resign_date' => '2026-10-28', 'employment_status' => 'Inactive']);
+        $db->table('transactions')->insert(['type' => '/employee_termination', 'employee_id' => $a, 'transaction_date' => '2026-10-28', 'effective_date' => '2026-10-28',
+            'reason_code' => 'RSG', 'status' => 'Posted', 'data' => '{}', 'created_at' => HrisTime::now()]);
+        $totals = fn (int $run) => app(PayrollService::class)->totals($db->table('payroll_results')->where('run_id', $run)->where('employee_id', $a)->where('status', '<>', 'Replaced')->first());
+        $nov = $this->generate('2026-11')->assertOk()->json('data.id');
+        $this->assertSame('Resign', $totals($nov)['final']['reason'] ?? null);
+        $this->act($nov, 'ungenerate')->assertOk();
+        // October was already processed with TER before the termination was known: November stays TER, PPh21 Final does the rest
+        $oct = $db->table('payroll_runs')->insertGetId(['type' => 'Salary', 'code' => '', 'period' => '2026-10', 'status' => 'Posted', 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
+        $db->table('payroll_results')->insert(['run_id' => $oct, 'employee_id' => $a, 'revision' => 1, 'status' => 'Posted', 'company_code' => 'O01',
+            'totals_encrypted' => app(PayrollService::class)->sealTotals($a, ['ptkp' => 'TK/0', 'pph' => '0', 'bruto' => '1000000', 'tkE' => '0']), 'created_at' => HrisTime::now()]);
+        $nov = $this->generate('2026-11')->assertOk()->json('data.id');
+        $this->assertArrayNotHasKey('final', $totals($nov));
+    }
+
     public function test_the_thr_tax_is_what_it_adds_to_the_ter_of_the_month_and_december_takes_it_off(): void
     {
         $a = $this->employee('E1', '10000000');

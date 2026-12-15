@@ -871,6 +871,12 @@ class Engine
             return $this->afterLeaving($e, $p, $x, $resignMonth, (bool) ($leaving['death'] ?? false));
         }
         $resigned = ($e['resign'] ? $resignMonth : substr((string) ($leaving['date'] ?? ''), 0, 7)) === $p;
+        // a termination known when this month is processed, with the resign month before it and no salary from the resign month on (joined
+        // after the cut-off of the resign month, first paid now): this month ends the tax period and is final. A month already processed
+        // with TER before the termination was known goes through PPh21 Final instead (the user, 15-12-2026)
+        if (! $resigned && $resignMonth !== '' && $resignMonth < $p && substr($resignMonth, 0, 4) === $year && $leaving !== null && $this->noSalarySince($e, $resignMonth, $p)) {
+            $resigned = true;
+        }
         // a move to another company in the group ends the tax period at the old one, which gives the final tax (as the old HRIS; the user, 08-12-2026)
         // and a change of KPP at the same company: the month before it is final for the old KPP (USER DECISION B, 13-12-2026)
         $end = $m !== 12 && ! $resigned ? $this->data->periodEnd($e['id'], $p) : null;
@@ -972,6 +978,18 @@ class Engine
      * of the month is posted for others but not for this employee (not paid that month: 2026020193, the user 12-12-2026);
      * otherwise as the last posted month of the year; otherwise calculated now.
      */
+    /** No processed or posted salary of the employee in the months from $from up to the month before $p. */
+    private function noSalarySince(array $e, string $from, string $p): bool
+    {
+        for ($k = $from; $k < $p; $k = (new \DateTimeImmutable($k.'-01'))->modify('+1 month')->format('Y-m')) {
+            if ($this->data->posted((int) $e['id'], $k) !== null) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private function paidMonth(array $e, string $p, ?array $now): array
     {
         // Link to Payroll = No: a month of the Income Master counts from it, not from the payroll (the user, B4 14-12-2026)
