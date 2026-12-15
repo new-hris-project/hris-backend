@@ -72,6 +72,15 @@ class PlacementCheckTest extends HrisTestCase
         $this->assertSame(['kpp', 'bpjs_kes'], $this->codes());
     }
 
+    public function test_a_membership_by_employee_type(): void
+    {
+        $this->master('/npp_bpjs_kes', 'N1', ['kode_perusahaan' => 'ZZ1']);
+        $this->setting('nppKesMem', [['npp' => 'N1', 'co' => ['ZZ1'], 'typ' => ['PBT']], ['npp' => '', 'none' => 'Yes', 'reason' => 'R1', 'typ' => ['MGN']]]);
+        $this->assertSame([], $this->codes());                          // permanent: the probation type fits
+        $this->assertSame([], $this->codes(['types' => ['MGN']]));      // not registered by its type
+        $this->assertSame(['bpjs_kes'], $this->codes(['types' => ['CON']]));
+    }
+
     public function test_the_template_hris_would_use_must_be_the_one_of_the_proposal(): void
     {
         $this->setting('salTplMem', [['tpl' => 'TA', 'co' => ['ZZ1'], 'loc' => [], 'typ' => ['PBT']]]);

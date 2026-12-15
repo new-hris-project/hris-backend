@@ -60,9 +60,7 @@ final class PlacementCheck
         if ($p['location'] !== '') {
             foreach (['KPP' => ['kpp', 'KPP', 'KPP Master › Members'], 'BPJS_EMPLOYMENT' => ['bpjs_tk', 'BPJS Ketenagakerjaan', 'BU BPJS TK Master › Members'],
                 'BPJS_HEALTH' => ['bpjs_kes', 'BPJS Kesehatan', 'BU BPJS Kesehatan Master › Members']] as $kind => [$kode, $bagian, $menu]) {
-                try {
-                    Membership::resolve($e, [$kind]);
-                } catch (HrisStop) {
+                if (! $this->member($e, $kind, $p['types'])) {
                     $add($kode, $bagian, "$bagian belum diatur untuk perusahaan {$p['company']}, lokasi kerja {$p['location']}, lokasi payroll {$p['payroll_location']}, level {$p['level']}.", $menu);
                 }
             }
@@ -74,6 +72,22 @@ final class PlacementCheck
         }
 
         return $out;
+    }
+
+    /** A combination may name employee types too (HRIS team, 15-12-2026, e.g. Magang without BPJS Kesehatan): one type that fits is enough */
+    private function member(array $e, string $kind, array $types): bool
+    {
+        foreach ($types ?: [''] as $type) {
+            try {
+                Membership::resolve($e + ['type' => (string) $type], [$kind]);
+
+                return true;
+            } catch (HrisStop) {
+                continue;
+            }
+        }
+
+        return false;
     }
 
     private function template(array $p, callable $add): void

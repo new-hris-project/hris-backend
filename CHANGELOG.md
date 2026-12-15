@@ -74,6 +74,23 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **violation:** TP Deduction Start month on a violation whose level lowers the performance allowance; Payroll Policy decides the months allowed: the running payroll month or the next (default) or from the running month without a limit; payroll uses the chosen month (the user, 13-12-2026)
 - **termination:** a business trip in ESS after the effective date blocks the termination
 - **pph:** Link to Payroll in PPh-21 Employee Define - Yes: the bruto, BPJS and PPh of the months of the PPh-21 Income Master come from it, not from the salary process (UAT 09-12-2026 point D, the user 13-12-2026); a month already processed stays locked
+- **membership:** PPh 21 Template › Members and BPJS TK Template › Members by company, work location and employment type, as the old HRIS (mst_template_pph_detail_kriteria, mst_bpjs_tk_detail); without rows the template follows the companies / payroll location as before (the user, 14-12-2026: migrasi 100%)
+- **pph:** KTP as NPWP of the employee (employees.ktp_as_npwp), changed through a Personal Data Change as the NPWP; migrated from trn_pph_status.ktp_as_npwp (the user, 14-12-2026)
+- **duplicates:** the same record is refused in module lists (C&B Diary, rate exceptions, BU BPJS, PDR, training, reminders), Personal Data Change rows, Letter Templates and Loan Sparepart
+- **payroll:** recalculate action keeps a Processed salary result Processed; Monthly Salary Editor records may be posted while the month is Processed (posted months stay locked) - edit one employee without ungenerate
+- **payroll:** ungenerate of a salary cancels the Monthly Salary Editor records of those employees and that month; uploaded Other Income & Deduction stays
+- **uat-1214:** B1 BPJS provider/template/start locked once the payroll of the membership is processed; B3 Non Upah scheduled items repeat one month earlier; B4 Link to Payroll Yes = Monthly Salary Process, No = PPh-21 Income Master (no record = Yes), warning for paid months; B5 Income Master for Active employees only; B6 attendance export paging
+- **uat-1214b:** Attendance Penalty (ESS unpaid permission -> deduction), Calculated by another module Attendance Penalty/Payment, salary item THP Yes/No and Monthly/Daily; Income Master KPP per month with the unfinalized-KPP guard; template item split fix
+- **employees:** the list search matches every word of the text in any order (ID or name), dots and commas as spaces
+- **pph21:** a termination known when the first salary after the resign month is processed makes that month final; a month already processed with TER goes through PPh21 Final
+- **payroll:** transfer, payment and their cancel for chosen employees; a transferred or paid month can unpost, ungenerate and generate employees without an active payment; result rows show the payment; bank file of chosen employees
+- **pph-items:** PPh Template · PPh Items is the only door of the salary items of a template (masters/{id}/pph-items add/edit/delete per PPh item and Netto/Gross Up by the method, version, audit, month lock); PPh Template forms cannot change pph_items/gu_comp and a new template starts with NONE; the Salary Item master has no kode_komponen_pph and PphDetail no longer reads it; migration writes a missing PPh item number into the templates; template rows give natura, method, type and source
+- **cnb-diary:** a C&B Diary exception may make BPJS TK JHT (D03), JP (D08) and JKK JKM (I56) Not paid for some months; other types of these items are refused
+- **bpjs-kes:** BU BPJS Kesehatan › Members has Not registered combinations (Employee Type, company, locations, job level, reason); a matching one wins over every BU and New Employee saves the employee as not a member (every Magang, the user 15-12-2026)
+- **insight:** Pre-payroll Check (payroll/pre-check: not generated, no bank account, no NPWP, no BPJS TK / Kesehatan record, basic 0, THP below 0, THP changed by more than X% with X in Payroll Policy check_pct), Payroll this month vs last month per company and salary item with the employees of the biggest difference, new and left (payroll/month-compare, server paging, the month kept sealed until a result changes), Weekly Reminder Summary (reminders/weekly: contracts, probation, retirement age, ID cards, certificates per week)
+- **modules:** a new record is for an active employee (the user, 15-12-2026); employee_scope recent (C&B Diary, Offboarding, Exit Interview: also one who left since the previous month) and all (PPh Income Master)
+- **pph-income:** Save and Approve warn about months with Link to Payroll = Yes and no posted salary; export of the Income Master with its calculated PPh (UAT 14-12-2026)
+- **attendance-penalty:** by ESS attendance code (days of the cut-off with that code), base item divided by a policy divisor (default 25) for every employee; paid attendance by attendance code (UAT 14-12-2026)
 - **dinas:** a rental car is issued directly, without Book and requester confirmation
 - **recruitment:** placement check before an Offering and psychotest report as PDF
 
@@ -83,6 +100,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **hris:** read ESS pulls through the ESS API
 - **payroll:** Generate reads only who can be in the payroll (not left, left in the last 12 months, Terminated Employee of the month, or already in the run) instead of every employee of the years; checked: THR Natal 854, Salary Nov 3,201 and Dec 3,167 all inside
 - **thr:** the processed salary of the THR month is read in one query for the loaded employees
+- **insight:** no second screens - the employee checks are steps of the Payroll Closing Checklist (THP zero or less as there, posted count, time per part), Compare with Last Month is a choice of Compare with Manual or Previous Payroll (right of that menu or Monthly Salary), the weekly summary is the Per week view of Reminders (reminders?week=, counts per kind and week) with Retirement (Termination Policy retire age) as a kind of Reminders and Reminder Setup; reminders/weekly and WeeklyReminders removed
 
 ### Fixed
 
@@ -141,8 +159,17 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **idp:** require at least one development target
 - **pph-income:** the Income Master of months before the payroll is allowed while later TER months are posted; refused only by the months themselves, December, the resign month or a posted final (company move) - December 2026: Jan-Apr income of 33 employees who came in May (the user, 13-12-2026)
 - **letterhead:** the Letterhead logo is a picture field (PNG, JPG or WebP up to 300 KB) instead of text of 255 characters, so a real logo can be saved (team Evan, 14-12-2026)
+- **pph:** a year with a PPh Mix template takes the December Tunjangan PPh from the gross-up income alone (sheet PPh - Pajak Mix); method changes mid-year keep the PPh - Check rule
+- **migration:** a gross-up month takes the bruto of the old 1721-A1 monthly rows too; the slip total kept non-taxable items (I95, I61, I14, I13, I11)
+- **uat-1214:** inactive employees cannot change PPh/BPJS membership (End Date only), additional member from family data and pending requests listed, PCN company/level rule decides over stale Must Not Change ticks, contract end from the employment-type history, PPh KPP per month
+- **migration:** a job history row never gets a contract end earlier than its own date
+- **pph-final:** a final tax in any posted salary month from the termination month on counts as Final in Payroll
+- **new-employee:** New Hire notes 15-12-2026 - a Belum Nikah employee has no spouse; KTP as NPWP takes the 16 digits of the KTP as the NPWP; posting an employee who is not a BPJS Kesehatan member (e.g. Magang) needs no BU BPJS Kesehatan, as at Save
+- **pph-income:** PPh Income Master takes active employees only (UAT 14-12-2026)
+- **loan-type:** a Loan Type master is editable in a processed month; only its subsidy or employee portion is locked while an older loan of the type runs there (UAT 14-12-2026)
 - **medical:** Revise keeps the claim lines that were already there
 - **dinas:** cancel a trip from HRIS without the old employee table
+- **recruitment:** placement check follows the memberships by employee type
 
 ### Other
 
@@ -157,6 +184,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - HRIS backend update 11-12-2026 (3): payroll month lock, PCN acting and KPP rule, termination ends BPJS and tax records, PPh-21 Income Master, Time Management, Mass Salary Changes, New Employee and PDC validation
 - HRIS backend update 11-12-2026 (4): every Personal Data Center save is a Personal Data Change, ESS API for personal data changes
 - wip(migration): full import of every year of the backup (THR/bonus history with totals from the items, PTKP changes, basic stop) and hris:full-merge that adds it to 3388 without changing what is there; a migrated THR keeps the TER of its salary month apart
+- Revert "feat(membership): PPh 21 Template › Members and BPJS TK Template › Members by company, work location and employment type, as the old HRIS (mst_template_pph_detail_kriteria, mst_bpjs_tk_detail); without rows the template follows the companies / payroll location as before (the user, 14-12-2026: migrasi 100%)"
 
 <!-- unreleased:end -->
 
