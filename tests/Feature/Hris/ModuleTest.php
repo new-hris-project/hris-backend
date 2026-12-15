@@ -262,7 +262,7 @@ class ModuleTest extends HrisTestCase
         $post('/cnb_exception', $cnb, 'L1')->assertStatus(201);
         $post('/cnb_exception', $cnb, 'L2')->assertStatus(422)->assertJsonPath('errors.employee_no.0', 'Choose an active employee, or one who left since '.date('d-m-Y', strtotime($from)).'.');
         $modules = collect($this->api('GET', 'modules')->assertOk()->json('data'))->keyBy('collection');
-        $this->assertSame(['recent', 'all', 'active'], [$modules['/cnb_exception']['employee_scope'], $modules['/pph_income_master']['employee_scope'], $modules['/training_record']['employee_scope']]);
+        $this->assertSame(['recent', 'active', 'active'], [$modules['/cnb_exception']['employee_scope'], $modules['/pph_income_master']['employee_scope'], $modules['/training_record']['employee_scope']]);
         $this->assertNull(app(AuditService::class)->verify()['problem']);
     }
 }

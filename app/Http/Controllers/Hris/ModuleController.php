@@ -494,7 +494,7 @@ class ModuleController extends HrisController
     /**
      * A new record is for an active employee (the user, 15-12-2026: the lists show active employees only). A module with
      * employee_scope "recent" also takes one who left since the first day of the previous month (the last pay, offboarding);
-     * "all" takes every employee (e.g. the PPh Income Master of former employees).
+     * "all" takes every employee (no module uses it now: the PPh Income Master is for active employees, UAT 14-12-2026).
      */
     private function activeOnly(array $m, ?object $e): void
     {

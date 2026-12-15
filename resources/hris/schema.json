@@ -6586,7 +6586,6 @@
     ]
    },
    "employee": true,
-   "employee_scope": "all",
    "process": true,
    "fields": {
     "bulan": {
