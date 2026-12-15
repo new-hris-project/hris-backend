@@ -96,7 +96,7 @@ class ModuleController extends HrisController
         $out = [];
         foreach ($this->schema->modules() as $name => $m) {
             if ($this->access->canOpen($u, $m['menus']['open'])) {
-                $out[] = ['collection' => $name, 'title' => $m['title'], 'fields' => $m['fields'], 'employee' => $m['employee'], 'process' => $m['process'], 'auto' => (bool) ($m['auto'] ?? false), 'approval' => $this->approval($m),
+                $out[] = ['collection' => $name, 'title' => $m['title'], 'fields' => $m['fields'], 'employee' => $m['employee'], 'employee_scope' => $m['employee_scope'] ?? 'active', 'process' => $m['process'], 'auto' => (bool) ($m['auto'] ?? false), 'approval' => $this->approval($m),
                     'buttons' => array_values(array_filter(config('hris.buttons'), fn ($b) => $this->access->canUse($u, $m['menus']['edit'], $b)))];
             }
         }
@@ -169,6 +169,7 @@ class ModuleController extends HrisController
             $e = $m['employee'] ? $this->employee($me, (string) ($v['employee_no'] ?? '')) : null;
             DevelopmentRecords::check($v['collection'], $data, fn (string $y) => $this->appraisalTaken($e?->id, $y, null), $this->planStatus(...));
             \App\Services\Hris\Payroll\LastSptCheck::check($v['collection'], $e?->id, $data, true);
+            $this->activeOnly($m, $e);
             // a code of its own, or the number of the request: the same click never adds two records
             $key = ($data['kode'] ?? '') !== '' ? $data['kode'] : Str::lower($v['request_id']);
             $old = $this->store->query($v['collection'])->where('record_key', $key)->lockForUpdate()->first();
@@ -488,6 +489,24 @@ class ModuleController extends HrisController
         $q = $this->query($request, $this->collectionOf($id))->where('module_records.id', $id);
 
         return ($lock ? $q->lockForUpdate() : $q)->first(['module_records.*', 'employees.employee_no', 'employees.full_name']) ?? throw new HrisStop(404, 'NOT_FOUND', 'This record is not found.');
+    }
+
+    /**
+     * A new record is for an active employee (the user, 15-12-2026: the lists show active employees only). A module with
+     * employee_scope "recent" also takes one who left since the first day of the previous month (the last pay, offboarding);
+     * "all" takes every employee (e.g. the PPh Income Master of former employees).
+     */
+    private function activeOnly(array $m, ?object $e): void
+    {
+        $scope = $m['employee_scope'] ?? 'active';
+        if ($e === null || $scope === 'all' || $e->employment_status === 'Active') {
+            return;
+        }
+        $from = date('Y-m-01', strtotime(substr(HrisTime::today(), 0, 7).'-01 -1 month'));
+        if ($scope === 'recent' && (string) $e->resign_date !== '' && substr((string) $e->resign_date, 0, 10) >= $from) {
+            return;
+        }
+        throw ValidationException::withMessages(['employee_no' => $scope === 'recent' ? 'Choose an active employee, or one who left since '.date('d-m-Y', strtotime($from)).'.' : 'Choose an active employee.']);
     }
 
     private function employee(object $me, string $no): object

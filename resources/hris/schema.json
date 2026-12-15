@@ -6586,6 +6586,7 @@
     ]
    },
    "employee": true,
+   "employee_scope": "all",
    "process": true,
    "fields": {
     "bulan": {
@@ -7215,6 +7216,7 @@
     ]
    },
    "employee": true,
+   "employee_scope": "recent",
    "process": false,
    "fields": {
     "code": {
@@ -8123,6 +8125,7 @@
     ]
    },
    "employee": true,
+   "employee_scope": "recent",
    "process": true,
    "fields": {
     "termination_no": {
@@ -8207,6 +8210,7 @@
     ]
    },
    "employee": true,
+   "employee_scope": "recent",
    "process": true,
    "fields": {
     "termination_no": {

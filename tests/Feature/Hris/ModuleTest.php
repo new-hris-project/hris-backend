@@ -247,4 +247,22 @@ class ModuleTest extends HrisTestCase
         $this->api('GET', 'modules/records?collection='.$m['collection'])->assertStatus(403);
         $this->assertNull(app(AuditService::class)->verify()['problem']);
     }
+    public function test_a_new_record_is_for_an_active_employee_unless_the_module_takes_former_employees(): void
+    {
+        // the user, 15-12-2026: employee lists show active employees only; C&B Diary also one who left since the previous month
+        $db = DB::connection('hris');
+        $base = ['employment_status' => 'Inactive', 'company_code' => 'O01', 'department_code' => 'D1', 'job_title_code' => 'J1', 'job_level_code' => 'C1', 'employee_type_code' => 'PMN',
+            'physical_location_code' => 'KP01', 'payroll_location_code' => 'KP01', 'join_date' => '2020-01-15', 'created_at' => HrisTime::now()];
+        $from = date('Y-m-01', strtotime(substr(HrisTime::today(), 0, 7).'-01 -1 month'));
+        $db->table('employees')->insert(['employee_no' => 'L1', 'full_name' => 'Left lately', 'resign_date' => $from] + $base);
+        $db->table('employees')->insert(['employee_no' => 'L2', 'full_name' => 'Left long ago', 'resign_date' => date('Y-m-d', strtotime($from.' -1 day'))] + $base);
+        $post = fn (string $collection, array $data, string $no) => $this->api('POST', 'modules/records', ['collection' => $collection, 'request_id' => (string) Str::uuid(), 'data' => $data, 'employee_no' => $no]);
+        $this->master('/komponen_gaji', 'I12', ['metode' => 'Items by Criteria']);
+        $cnb = ['code' => 'I12', 'type' => 'Not paid', 'from' => substr(HrisTime::today(), 0, 7).'-01', 'reason' => 'Test'];
+        $post('/cnb_exception', $cnb, 'L1')->assertStatus(201);
+        $post('/cnb_exception', $cnb, 'L2')->assertStatus(422)->assertJsonPath('errors.employee_no.0', 'Choose an active employee, or one who left since '.date('d-m-Y', strtotime($from)).'.');
+        $modules = collect($this->api('GET', 'modules')->assertOk()->json('data'))->keyBy('collection');
+        $this->assertSame(['recent', 'all', 'active'], [$modules['/cnb_exception']['employee_scope'], $modules['/pph_income_master']['employee_scope'], $modules['/training_record']['employee_scope']]);
+        $this->assertNull(app(AuditService::class)->verify()['problem']);
+    }
 }
