@@ -114,6 +114,30 @@ class LoanSubsidyTest extends HrisTestCase
         $this->api('GET', 'payroll/loans?state=other&period=2026-10&page=1')->assertStatus(422);
     }
 
+    public function test_a_loan_type_stays_editable_in_a_processed_month_unless_it_changes_the_split_of_a_running_older_loan(): void
+    {
+        $db = DB::connection('hris');
+        $db->table('master_records')->where('collection', '/tipe_pinjaman')->get()->each(fn ($m) => $db->table('master_records')->where('id', $m->id)
+            ->update(['data' => json_encode(['kode' => $m->record_key, 'nama' => 'Type '.$m->record_key, 'kode_grup_tipe_pinjaman' => 'PER'] + (json_decode($m->data, true) ?: []) + ['subsidi_perusahaan' => '0', 'porsi_karyawan' => '100'])]));
+        $this->loan('E1', 'L05', '10000000', '10');
+        // a loan of L01 as saved before USER DECISION C (no employee_share): the payroll splits it by its loan type
+        $t = $this->loan('E2', 'L01', '3000000', '10');
+        $data = json_decode((string) $db->table('transactions')->where('id', $t)->value('data'), true);
+        unset($data['employee_share']);
+        $db->table('transactions')->where('id', $t)->update(['data' => json_encode($data)]);
+        $this->api('POST', 'payroll/generate', ['type' => 'Salary', 'period' => '2026-09', 'companies' => ['O01']])->assertOk();
+        $id = fn (string $k) => (int) $db->table('master_records')->where('collection', '/tipe_pinjaman')->where('record_key', $k)->value('id');
+        $put = fn (string $k, array $d) => $this->api('PUT', 'masters/'.$id($k), ['version' => (int) $db->table('master_records')->where('id', $id($k))->value('version') ?: 1, 'status' => 'Active', 'data' => $d]);
+        // a new loan type: no loan uses it, so it is free
+        $this->api('POST', 'masters', ['collection' => '/tipe_pinjaman', 'data' => ['kode' => 'L99', 'nama' => 'Test', 'kode_grup_tipe_pinjaman' => 'PER', 'subsidi_perusahaan' => '70', 'porsi_karyawan' => '30']])->assertStatus(201);
+        // the split of L05: its loan keeps its own share, so the payroll does not change
+        $put('L05', ['subsidi_perusahaan' => '70', 'porsi_karyawan' => '30'])->assertOk();
+        // the name of L01: the payroll does not read it
+        $put('L01', ['nama' => 'Renamed'])->assertOk();
+        // the split of L01 changes the deduction of the running older loan of September: refused
+        $put('L01', ['subsidi_perusahaan' => '50', 'porsi_karyawan' => '50'])->assertStatus(409)->assertJson(['code' => 'PAYROLL_PROCESSED']);
+    }
+
     public function test_the_deductions_of_the_slip_are_in_the_order_of_their_codes(): void
     {
         $slip = PayrollService::slip('Salary', ['basic' => '10000000', 'comp' => [['D10', '-50000']], 'tk' => ['jhtE' => '200000', 'jpE' => '100000', 'jkk' => '24000', 'jkm' => '30000', 'jpC' => '200000', 'jhtC' => '370000'],

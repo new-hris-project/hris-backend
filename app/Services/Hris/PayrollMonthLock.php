@@ -150,7 +150,31 @@ class PayrollMonthLock
         }
         $from = $this->masterFrom($collection, $old, $new);
         $months = $from === null ? array_filter($this->everyone('0000-01'), fn ($s) => $s === 'Processed') : $this->everyone($from);
+        if ($collection === '/tipe_pinjaman') {
+            $months = $this->loanTypeMonths($months, $old, $new);
+        }
         $this->stop($this->message($months, $what, true));
+    }
+
+    /**
+     * Loan Type (UAT 14-12-2026, re-UAT of Loan Administration): the payroll reads of a loan type only its Subsidi Perusahaan and
+     * Porsi Karyawan, and only for a posted loan saved before USER DECISION C (no employee_share: the payroll splits it). A loan
+     * saved since keeps its own share and installments; the status does not count (a running loan keeps an Inactive type).
+     * So a new loan type, or a change of its name, group, sparepart or allowed lists, is free in a processed month.
+     */
+    private function loanTypeMonths(array $months, ?array $old, ?array $new): array
+    {
+        $pick = fn (?array $r) => $r === null ? null : array_map(fn ($x) => is_numeric($x) ? (string) (0 + $x) : (string) ($x ?? ''),
+            array_intersect_key(($r + ['subsidi_perusahaan' => '', 'porsi_karyawan' => '']), array_flip(['subsidi_perusahaan', 'porsi_karyawan'])));
+        $code = (string) ($new['kode'] ?? $old['kode'] ?? '');
+        if (($old !== null && $pick($old) == $pick($new)) || $code === '') {
+            return [];
+        }
+        // only the months in which such a loan of this type runs (first month .. first month + tenor - 1, not eliminated before)
+        return array_filter($months, fn ($s, $m) => $this->db()->table('employee_loans as l')->join('transactions as t', 't.id', '=', 'l.transaction_id')
+            ->where('l.loan_type_code', $code)->where('t.status', 'Posted')->whereRaw("JSON_EXTRACT(t.data, '$.employee_share') IS NULL")
+            ->where('l.first_installment_period', '<=', $m)->whereRaw('PERIOD_DIFF(?, REPLACE(LEFT(l.first_installment_period, 7), \'-\', \'\')) < l.tenor', [str_replace('-', '', $m)])
+            ->where(fn ($q) => $q->whereNull('l.eliminated_at')->orWhere('l.eliminated_at', '>=', $m.'-01'))->exists(), ARRAY_FILTER_USE_BOTH);
     }
 
     /** The first date a change of a dated master touches; null for a master without dates (or a record without one). */
