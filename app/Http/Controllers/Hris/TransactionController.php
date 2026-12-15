@@ -684,7 +684,10 @@ class TransactionController extends HrisController
             if ($same) {
                 $what = ($u['one'] ?? false) ? 'already has an open or posted record of this kind' : 'already has this record'.(isset($u['overlap']) ? ' in the same dates' : ' with the same '.implode(', ', $u['label'] ?? $u['same']));
                 $field = $u['field'] ?? ($u['same'][0] ?? ($u['overlap'][0] ?? 'employee_no'));
-                throw ValidationException::withMessages([$field => ['This employee '.$what.': '.($o->number ?: '#'.$o->id).' ('.($o->status === 'Open' ? 'In Progress' : $o->status).'). Cancel or change that record first.']]);
+                $record = ($o->number ?: '#'.$o->id).' ('.($o->status === 'Open' ? 'In Progress' : $o->status).')';
+                // a type can give its own message (PTKP Changes: once a year, the user, 15-12-2026)
+                throw ValidationException::withMessages([$field => [isset($u['message']) ? strtr($u['message'], [':record' => $record] + array_combine(array_map(fn ($k) => ':'.$k, $u['same'] ?? []), array_map(fn ($k) => $v($data, $k), $u['same'] ?? [])))
+                    : 'This employee '.$what.': '.$record.'. Cancel or change that record first.']]);
             }
         }
     }

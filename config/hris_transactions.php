@@ -120,9 +120,10 @@ return [
     ],
     '/ptkp_change' => [
         // PTKP Changes as in Blue (PH 003): a Start Year, once a year, posted after the December payroll of the year before (the user, 04-12-2026)
+        // no Reason any more; a PTKP changes only once a tax year (the user, 15-12-2026)
         'module' => Transactions\PtkpChangeModule::class, 'payroll' => ['tanggal'],
-        'unique' => ['same' => ['tahun'], 'label' => ['start year']],
-        'date' => 'tanggal', 'effective' => 'tanggal', 'reason' => 'kode_ptkp', 'description' => 'alasan',
+        'unique' => ['same' => ['tahun'], 'label' => ['start year'], 'message' => 'A PTKP can change only once a year. This employee already has a PTKP change for :tahun: :record. Cancel that record first.'],
+        'date' => 'tanggal', 'effective' => 'tanggal', 'reason' => 'kode_ptkp',
         'number' => ['emp', 'ptkp'], 'posting' => ['emp', 'post_ptkp'],
     ],
 ];

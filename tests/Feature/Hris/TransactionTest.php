@@ -413,12 +413,13 @@ class TransactionTest extends HrisTestCase
         $e = $this->employee('E1', ['join_date' => '2020-01-01']);
         $db->table('employee_assignments')->insert(['employee_id' => $e, 'type' => 'PTKP', 'code' => 'TK/0', 'effective_from' => '2020-01-01', 'is_active' => true, 'created_at' => HrisTime::now()]);
         $this->admin();
-        $this->add('/ptkp_change', 'E1', ['tahun' => '2027', 'tanggal' => '2027-01-01', 'kode_ptkp' => 'TK/0', 'alasan' => 'Married'])->assertStatus(422)
+        $this->add('/ptkp_change', 'E1', ['tahun' => '2027', 'tanggal' => '2027-01-01', 'kode_ptkp' => 'TK/0'])->assertStatus(422)
             ->assertJsonPath('errors.kode_ptkp.0', 'The employee already has PTKP TK/0 in 2027.');
-        $r = $this->add('/ptkp_change', 'E1', ['tahun' => '2027', 'tanggal' => '2027-01-01', 'kode_ptkp' => 'K/0', 'alasan' => 'Married'])->assertStatus(201);
+        $r = $this->add('/ptkp_change', 'E1', ['tahun' => '2027', 'tanggal' => '2027-01-01', 'kode_ptkp' => 'K/0'])->assertStatus(201);
         $this->assertSame(['PTKP/2027/0001', '2027-01-01', 'K/0', 'Open'], [$r->json('data.number'), $r->json('data.transaction_date'), $r->json('data.reason_code'), $r->json('data.status')]);
         // once a year
-        $this->add('/ptkp_change', 'E1', ['tahun' => '2027', 'tanggal' => '2027-01-01', 'kode_ptkp' => 'K/1', 'alasan' => 'Child'])->assertStatus(422);
+        $this->add('/ptkp_change', 'E1', ['tahun' => '2027', 'tanggal' => '2027-01-01', 'kode_ptkp' => 'K/1'])->assertStatus(422)
+            ->assertJsonPath('errors.tahun.0', 'A PTKP can change only once a year. This employee already has a PTKP change for 2027: PTKP/2027/0001 (In Progress). Cancel that record first.');
         $id = $r->json('data.id');
         $v = $this->act($id, 'approve', $r->json('data.version'))->assertOk()->json('data.version');
         // the December payroll of 2026 is not posted yet
@@ -456,8 +457,47 @@ class TransactionTest extends HrisTestCase
         $r = $this->add('/ptkp_change', 'E1', ['tahun' => '2030', 'kode_ptkp' => 'K/0'])->assertStatus(201);
         $this->assertSame(['2027-01-01', 'K/0'], [$r->json('data.transaction_date'), $r->json('data.reason_code')]);
         $saved = $this->api('GET', 'transactions/'.$r->json('data.id'))->json('data.data');
-        $this->assertSame(['2027', 'TK/0', 'Uploaded'], [$saved['tahun'], $saved['ptkp_lama'], $saved['alasan']]);
+        $this->assertSame(['2027', 'TK/0'], [$saved['tahun'], $saved['ptkp_lama']]);
+        $this->assertArrayNotHasKey('alasan', $saved);
         // the same PTKP is refused for this row only
         $this->add('/ptkp_change', 'E2', ['kode_ptkp' => 'K/1'])->assertStatus(422)->assertJsonPath('errors.kode_ptkp.0', 'The employee already has PTKP K/1 in 2027.');
+    }
+
+    /**
+     * The user, 15-12-2026: the Reason is no longer asked, and a PTKP changes only once a tax year — in the form, in an
+     * upload and at Approve/Post; a canceled change does not count, and the next year is allowed again.
+     */
+    public function test_a_ptkp_change_has_no_reason_and_is_once_a_tax_year(): void
+    {
+        $db = DB::connection('hris');
+        $e = $this->employee('E1', ['join_date' => '2020-01-01']);
+        $db->table('employee_assignments')->insert(['employee_id' => $e, 'type' => 'PTKP', 'code' => 'TK/0', 'effective_from' => '2020-01-01', 'is_active' => true, 'created_at' => HrisTime::now()]);
+        $db->table('payroll_runs')->insert(['type' => 'Salary', 'period' => '2026-11', 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
+        $this->admin();
+        $this->assertArrayNotHasKey('alasan', app(\App\Services\Hris\SchemaService::class)->transaction('/ptkp_change')['fields']);
+        $once = 'A PTKP can change only once a year. This employee already has a PTKP change for 2027: ';
+        // the form: no reason
+        $r = $this->add('/ptkp_change', 'E1', ['tahun' => '2027', 'tanggal' => '2027-01-01', 'kode_ptkp' => 'K/0'])->assertStatus(201);
+        $this->assertNull($r->json('data.description'));
+        // a second change in the same year: the form and an upload row (only the employee and the PTKP)
+        $this->add('/ptkp_change', 'E1', ['tahun' => '2027', 'tanggal' => '2027-01-01', 'kode_ptkp' => 'K/1'])->assertStatus(422)
+            ->assertJsonPath('errors.tahun.0', $once.'PTKP/2027/0001 (In Progress). Cancel that record first.');
+        $this->add('/ptkp_change', 'E1', ['kode_ptkp' => 'K/2'])->assertStatus(422)->assertJsonPath('errors.tahun.0', $once.'PTKP/2027/0001 (In Progress). Cancel that record first.');
+        // a canceled change does not count
+        $this->act($r->json('data.id'), 'cancel', $r->json('data.version'), ['reason' => 'x'])->assertOk();
+        $r = $this->add('/ptkp_change', 'E1', ['kode_ptkp' => 'K/1'])->assertStatus(201);
+        // posted: still once in 2027
+        $db->table('payroll_runs')->where('period', '2026-11')->update(['period' => '2026-12']);
+        $run = $db->table('payroll_runs')->where('period', '2026-12')->value('id');
+        $db->table('payroll_results')->insert(['run_id' => $run, 'employee_id' => $e, 'status' => 'Posted', 'totals_encrypted' => 'x', 'created_at' => HrisTime::now()]);
+        $v = $this->act($r->json('data.id'), 'approve', $r->json('data.version'))->assertOk()->json('data.version');
+        $this->act($r->json('data.id'), 'post', $v)->assertOk()->assertJsonPath('data.status', 'Posted');
+        $this->add('/ptkp_change', 'E1', ['kode_ptkp' => 'K/2'])->assertStatus(422)->assertJsonPath('errors.tahun.0', $once.$r->json('data.number').' (Posted). Cancel that record first.');
+        // the next tax year is allowed
+        $db->table('payroll_runs')->insert(['type' => 'Salary', 'period' => '2027-12', 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
+        $n = $this->add('/ptkp_change', 'E1', ['kode_ptkp' => 'K/2', 'alasan' => 'x'])->assertStatus(201);
+        $this->assertSame(['2028-01-01', 'K/2'], [$n->json('data.transaction_date'), $n->json('data.reason_code')]);
+        // a reason sent by an old page is not kept
+        $this->assertArrayNotHasKey('alasan', $this->api('GET', 'transactions/'.$n->json('data.id'))->json('data.data'));
     }
 }

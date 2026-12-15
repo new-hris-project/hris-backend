@@ -6409,10 +6409,6 @@
       "K/3"
      ]
     },
-    "alasan": {
-     "type": "area",
-     "required": true
-    },
     "tanggal": {
      "type": "date",
      "required": true

@@ -31,8 +31,8 @@ class PtkpChangeModule extends Module
     }
 
     /**
-     * An upload gives only the employee and the new PTKP (the user, 04-12-2026): the Start Year, its date and a reason are
-     * filled in here; the existing PTKP is filled in by prepare().
+     * An upload gives only the employee and the new PTKP (the user, 04-12-2026): the Start Year and its date are filled in
+     * here; the existing PTKP is filled in by prepare().
      */
     public function hint(object $employee): array
     {
@@ -42,9 +42,10 @@ class PtkpChangeModule extends Module
     public function onSave(array $in): array
     {
         $year = self::startYear();
-        $reason = trim((string) ($in['alasan'] ?? ''));
+        // the Reason is no longer asked (the user, 15-12-2026); an older record keeps its reason in its data
+        unset($in['alasan']);
 
-        return ['tahun' => $year, 'tanggal' => $year.'-01-01', 'alasan' => $reason === '' ? 'Uploaded' : $reason] + $in;
+        return ['tahun' => $year, 'tanggal' => $year.'-01-01'] + $in;
     }
 
     public function prepare(array $data, ?object $employee = null): array
