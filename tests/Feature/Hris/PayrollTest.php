@@ -1173,7 +1173,8 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->api('POST', 'transactions', ['type' => '/ScreenSalaryAdjustment', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
             'data' => ['periode' => '2026-12', 'kode_komponen_gaji' => 'I12', 'upah' => '2000000']])->assertStatus(422)->assertJsonPath('errors.periode.0', fn ($m) => str_contains($m, 'Monthly Salary Terminated Employee'));
 
-        // Monthly Salary Terminated Employee: the list, then Process puts him in December; the editor then adds his rights
+        // Monthly Salary Terminated Employee: the list (a posted termination), then Process puts him in December; the editor then adds his rights
+        DB::connection('hris')->table('transactions')->insert(['type' => '/employee_termination', 'employee_id' => $a, 'transaction_date' => '2026-11-25', 'effective_date' => '2026-11-25', 'status' => 'Posted', 'data' => '{}', 'created_at' => HrisTime::now()]);
         $list = $this->api('GET', 'payroll/terminated?period=2026-12')->assertOk()->json('data.rows');
         $this->assertSame(['E1'], array_column($list, 'employee_no'));
         $this->assertFalse($list[0]['processed']);
@@ -1186,7 +1187,7 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->api('POST', "transactions/$oi/post", ['version' => 2])->assertStatus(409);
         $this->api('POST', 'payroll/terminated/ungenerate', ['period' => '2026-12', 'employees' => ['E1']])->assertOk()->assertJsonPath('data.employees', 1);
         $this->assertNull($result($dec));
-        $this->assertTrue($this->api('GET', 'payroll/terminated?period=2026-12')->json('data.rows.0.processed'));
+        $this->assertTrue($this->api('GET', 'payroll/terminated?period=2026-12&tab=res')->json('data.rows.0.processed'));
         $this->api('POST', "transactions/$oi/post", ['version' => 2])->assertOk();
         $this->api('POST', 'payroll/terminated/process', ['period' => '2026-12', 'employees' => ['E1']])->assertOk();
         $d = $totals($dec);
@@ -1198,7 +1199,7 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertSame(2, $d['final']['n']);
         $this->assertSame((string) Q::sub($d['final']['taxDue'], $withheld), (string) Q::n($d['pph']));
         $this->assertSame((string) Q::add($n['final']['bruto'], 2000000), (string) Q::n($d['final']['bruto']));
-        $this->assertTrue($this->api('GET', 'payroll/terminated?period=2026-12')->json('data.rows.0.processed'));
+        $this->assertTrue($this->api('GET', 'payroll/terminated?period=2026-12&tab=res')->json('data.rows.0.processed'));
         // a closed year is refused (Mantan Pegawai)
         $this->api('POST', 'payroll/terminated/process', ['period' => '2027-01', 'employees' => ['E1']])->assertOk()->assertJsonPath('data.errors.0.message', fn ($m) => str_contains($m, 'Mantan Pegawai'));
         // Cancel takes him out of the month again
@@ -1232,6 +1233,43 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $pdf = $this->api('GET', "payroll/former/$one/pdf")->assertOk();
         $this->assertStringStartsWith('%PDF', $pdf->getContent());
         $this->assertSame('application/pdf', $pdf->headers->get('Content-Type'));
+    }
+
+    /** Monthly Salary Terminated Employee lists like an editor (the user, 15-12-2026): a posted termination of the year, also with a later
+     * end date (not payable in the month), searched and paged on the server; processed employees are in the Process Result tab. */
+    public function test_the_terminated_employee_list_is_searched_and_paged_on_the_server(): void
+    {
+        $db = DB::connection('hris');
+        $leave = function (string $no, string $date, bool $posted = true) use ($db) {
+            $id = $this->employee($no, '10000000', ['resign_date' => $date, 'termination_code' => 'RSG']);
+            if ($posted) {
+                $db->table('transactions')->insert(['type' => '/employee_termination', 'employee_id' => $id, 'transaction_date' => $date, 'effective_date' => $date, 'status' => 'Posted', 'data' => '{}', 'created_at' => HrisTime::now()]);
+            }
+
+            return $id;
+        };
+        $a = $leave('E1', '2026-11-25');
+        $leave('E2', '2027-01-15');
+        $leave('E3', '2026-11-10', false);
+        $leave('E4', '2025-06-01');
+        $this->employee('E5');
+        $get = fn (string $q = '') => $this->api('GET', 'payroll/terminated?period=2026-12'.$q)->assertOk()->json('data');
+        $d = $get();
+        $this->assertSame(['open' => 2, 'res' => 0], $d['counts']);
+        $this->assertSame(['E1', 'E2'], array_column($d['rows'], 'employee_no'));
+        $this->assertSame([true, false], array_column($d['rows'], 'payable'));
+        $this->assertSame(['E2'], array_column($get('&search=E2')['rows'], 'employee_no'));
+        $this->assertSame(['E1'], array_column($get('&search=Person%20E1')['rows'], 'employee_no'));
+        $page = $get('&limit=1&page=2');
+        $this->assertSame([2, ['E2']], [$page['total'], array_column($page['rows'], 'employee_no')]);
+        $this->assertSame([], $get('&tab=res')['rows']);
+        $db->table('transactions')->insert(['type' => '/terminated_salary', 'employee_id' => $a, 'transaction_date' => '2026-12-01', 'period' => '2026-12', 'status' => 'Posted', 'data' => '{}', 'created_at' => HrisTime::now()]);
+        $res = $get('&tab=res');
+        $this->assertSame([['open' => 1, 'res' => 1], ['E1'], true], [$res['counts'], array_column($res['rows'], 'employee_no'), $res['rows'][0]['processed']]);
+        $this->assertSame(['E2'], array_column($get()['rows'], 'employee_no'));
+        // the year of the month only: in January 2027 E2 is payable, E1 is a closed year
+        $this->assertSame(['E2'], array_column($this->api('GET', 'payroll/terminated?period=2027-02')->json('data.rows'), 'employee_no'));
+        $this->api('GET', 'payroll/terminated?period=2026-12&tab=all')->assertStatus(422);
     }
 
     /** A move to another company in the group (also without a PCN, as in imported history): the old one gives the final tax, the new one starts again (the user, 08-12-2026). */

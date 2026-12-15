@@ -480,26 +480,43 @@ class PayrollController extends HrisController
     }
 
     /**
-     * Monthly Salary Terminated Employee (the user, 12-12-2026): the employees who left before the month, in the year of the month
-     * (End Date from / to), and whether they are in the payroll of the month. Process puts them in the Monthly Salary of that month;
-     * the payment is taxed by taxing the year again (Engine::afterLeaving) and its items are edited in Monthly Salary Editor.
+     * Monthly Salary Terminated Employee (the user, 12-12-2026): the employees with a posted termination (Regular Termination) in
+     * the year of the month, also when the termination date has not come yet (the user, 15-12-2026), searched and paged on the
+     * server like Monthly Salary Editor: tab open = not processed for the month, res = processed. Only who left before the month
+     * can be processed (payable); a later end date is paid in the Monthly Salary of the month. Process puts them in the Monthly
+     * Salary of that month; the payment is taxed by taxing the year again (Engine::afterLeaving) and edited in Monthly Salary Editor.
      */
     public function terminatedList(Request $request)
     {
-        $v = $request->validate(['period' => ['required', 'date_format:Y-m'], 'from' => ['nullable', 'date_format:Y-m-d'], 'to' => ['nullable', 'date_format:Y-m-d']]);
+        $v = $request->validate(['period' => ['required', 'date_format:Y-m'], 'search' => ['nullable', 'string', 'max:100'], 'tab' => ['nullable', 'in:open,res'],
+            'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,500']]);
         $this->allow($request, self::TERMINATED, $this->schema->menus(self::TERMINATED)['open']);
         $p = $v['period'];
+        $year = substr($p, 0, 4).'-01-01';
         $run = $this->db()->table('payroll_runs')->where('type', 'Salary')->where('period', $p)->first();
-        $marks = $this->db()->table('transactions')->where('type', self::TERMINATED)->where('status', 'Posted')->where('period', $p)->pluck('employee_id', 'employee_id');
-        $results = $run ? $this->payroll->results($run)->pluck('status', 'employee_id') : collect();
-        $rows = $this->scope->employees($this->user($request))->whereNotNull('employees.resign_date')->where('employees.resign_date', '<', $p.'-01')
-            ->where('employees.resign_date', '>=', $v['from'] ?? substr($p, 0, 4).'-01-01')->when($v['to'] ?? null, fn ($q, $to) => $q->where('employees.resign_date', '<=', $to))
-            ->orderBy('employees.employee_no')->get(['employees.id', 'employees.employee_no', 'employees.full_name', 'employees.company_code', 'employees.join_date', 'employees.resign_date',
-                'employees.job_title_code', 'employees.department_code']);
+        $marks = $this->db()->table('transactions')->where('type', self::TERMINATED)->where('status', 'Posted')->where('period', $p)->pluck('employee_id')->all();
+        $base = $this->scope->employees($this->user($request))->whereNotNull('employees.resign_date')->where('employees.resign_date', '>=', $year)
+            ->whereColumn('employees.resign_date', '>=', 'employees.join_date')
+            ->whereExists(fn ($q) => $q->from('transactions as tt')->whereColumn('tt.employee_id', 'employees.id')->where('tt.type', '/employee_termination')
+                ->where('tt.status', 'Posted')->where('tt.effective_date', '>=', $year));
+        $res = (clone $base)->whereIn('employees.id', $marks ?: [0])->count('employees.id');
+        $open = (clone $base)->count('employees.id') - $res;
+        $q = (clone $base)->when(($v['tab'] ?? 'open') === 'res', fn ($q) => $q->whereIn('employees.id', $marks ?: [0]), fn ($q) => $q->whereNotIn('employees.id', $marks ?: [0]));
+        if (($v['search'] ?? '') !== '') {
+            $like = '%'.addcslashes($v['search'], '%_\\').'%';
+            $q->where(fn ($w) => $w->where('employees.employee_no', 'like', $like)->orWhere('employees.full_name', 'like', $like));
+        }
+        $limit = (int) ($v['limit'] ?? 25);
+        $total = (clone $q)->count('employees.id');
+        $rows = $q->orderBy('employees.employee_no')->offset(((int) ($v['page'] ?? 1) - 1) * $limit)->limit($limit)->get(['employees.id', 'employees.employee_no', 'employees.full_name',
+            'employees.company_code', 'employees.join_date', 'employees.resign_date', 'employees.job_title_code', 'employees.department_code']);
+        $results = $run && $rows->isNotEmpty() ? $this->payroll->results($run)->whereIn('employee_id', $rows->pluck('id'))->pluck('status', 'employee_id') : collect();
+        $marks = array_flip($marks);
 
-        return $this->ok(['period' => $p, 'run' => $run ? ['id' => $run->id, 'status' => $run->status, 'version' => $run->version] : null, 'rows' => $rows->map(fn ($e) => ['employee_no' => $e->employee_no, 'full_name' => $e->full_name,
-            'company_code' => $e->company_code, 'join_date' => $e->join_date, 'resign_date' => $e->resign_date, 'job_title_code' => $e->job_title_code, 'department_code' => $e->department_code,
-            'processed' => isset($marks[$e->id]), 'status' => $results[$e->id] ?? null])->values()->all()]);
+        return $this->ok(['period' => $p, 'run' => $run ? ['id' => $run->id, 'status' => $run->status, 'version' => $run->version] : null,
+            'counts' => ['open' => $open, 'res' => $res], 'total' => $total, 'rows' => $rows->map(fn ($e) => ['employee_no' => $e->employee_no, 'full_name' => $e->full_name,
+                'company_code' => $e->company_code, 'join_date' => $e->join_date, 'resign_date' => $e->resign_date, 'job_title_code' => $e->job_title_code, 'department_code' => $e->department_code,
+                'payable' => (string) $e->resign_date < $p.'-01', 'processed' => isset($marks[$e->id]), 'status' => $results[$e->id] ?? null])->values()->all()]);
     }
 
     /** Process (put in the payroll of the month) or cancel chosen employees who left; the others are reported as not processed. */
