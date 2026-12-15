@@ -158,6 +158,8 @@ class PphDetail
     /** The PPh template as the old HRIS shows it: per PPh item the salary items, split in Netto and Gross Up (Mix). */
     public function template(string $code): array
     {
+        // read again: PPh Template · PPh Items changes the template and opens it at once
+        $this->masters = [];
         $this->load([]);
         $t = $this->masters['/pph_template'][$code] ?? null;
         if ($t === null) {
@@ -169,7 +171,9 @@ class PphDetail
         $rows = [];
         foreach ($map ?? [] as $item => $nn) {
             $i = $this->masters['/komponen_gaji'][$item] ?? [];
-            $rows[] = ['pph' => $nn ?: (string) ($i['kode_komponen_pph'] ?? ''), 'code' => $item, 'name' => (string) ($i['nama'] ?? ''), 'iod' => (string) ($i['iod'] ?? ''), 'type' => (string) ($i['metode'] ?? ''),
+            // Natura Group: HRIS has no natura groups yet (blank, as most items of the old HRIS)
+            $rows[] = ['pph' => $nn ?: (($i['iod'] ?? '') === 'Deduction' ? '01' : '03'), 'code' => $item, 'name' => (string) ($i['nama'] ?? ''), 'iod' => (string) ($i['iod'] ?? ''),
+                'method' => (string) ($i['value_type'] ?? '') ?: 'Monthly', 'type' => (string) ($i['metode'] ?? ''), 'source' => (string) ($i['sistem'] ?? '') ?: 'Payroll', 'natura_code' => '', 'natura_name' => '', 'known' => $i !== [],
                 'part' => $method === 'Gross Up' || ($method === 'Mix' && (in_array($item, $gu, true) || ($item === 'I01' && in_array('BASIC', $gu, true)))) ? 'Gross Up' : 'Netto'];
         }
 
@@ -195,7 +199,7 @@ class PphDetail
         $m['template'] = $tpl;
         // basic salary: as I01 of the template (or of the item master)
         if ($map === null ? ($this->masters['/komponen_gaji']['I01']['pph21'] ?? 'Taxable') !== 'Not taxable' : isset($map['I01'])) {
-            $nn = ($map['I01'] ?? '') ?: (string) ($this->masters['/komponen_gaji']['I01']['kode_komponen_pph'] ?? '') ?: '01';
+            $nn = ($map['I01'] ?? '') ?: '01';
             $m['it'][$nn] = Q::add($m['it'][$nn] ?? 0, $t['basic'] ?? 0);
         }
         foreach ($t['comp'] ?? [] as [$code, $amount]) {
@@ -215,13 +219,13 @@ class PphDetail
                 if (! isset($map[$code]) || ($neg && ($item['iod'] ?? '') !== 'Deduction')) {
                     continue;
                 }
-                $nn = $map[$code] ?: (string) ($item['kode_komponen_pph'] ?? '') ?: ($neg ? '01' : '03');
+                $nn = $map[$code] ?: ($neg ? '01' : '03');
             } else {
                 $how = (string) ($item['pph21'] ?? 'Taxable');
                 if ($how === 'Not taxable' || ($neg && $how !== 'Reduces taxable income')) {
                     continue;
                 }
-                $nn = (string) ($item['kode_komponen_pph'] ?? '') ?: ($neg ? '01' : '03');
+                $nn = $neg ? '01' : '03';
             }
             // an item of 10 (pension) or another number outside 01-07 is not income: it is in the difference to the bruto
             $k = in_array($nn, self::ITEMS, true) && $nn !== '10' ? $nn : 'x';

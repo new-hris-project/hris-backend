@@ -93,7 +93,11 @@ class PphController extends HrisController
     {
         $this->allow($request, '/pph_template', $this->schema->menus('/pph_template')['open']);
 
-        return $this->ok($this->pph->template($code) ?: throw new HrisStop(404, 'NOT_FOUND', 'This template is not found.'));
+        $t = $this->pph->template($code) ?: throw new HrisStop(404, 'NOT_FOUND', 'This template is not found.');
+        // the record and its version, for a change in PPh Template · PPh Items (masters/{id}/pph-items)
+        $row = $this->db()->table('master_records')->where('collection', '/pph_template')->where('record_key', $code)->where('status', '!=', 'Deleted')->first(['id', 'version', 'status']);
+
+        return $this->ok($t + ['id' => (int) ($row->id ?? 0), 'version' => (int) ($row->version ?? 0), 'status' => (string) ($row->status ?? '')]);
     }
 
     /** Display PPh-21, PPh21 Final or the Monthly Salary may be opened. @return string[] the menus */

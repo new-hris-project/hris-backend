@@ -125,6 +125,7 @@ class MasterController extends HrisController
             $this->inScope($me, $c, $data);
             $key = $this->key($c, $data);
             $this->salaryItem($name, $data, $key);
+            $data = $this->pphTemplateNew($name, $data);
             $cols = $this->columns($name, $c, $data, $key);
             $this->noOverlap($name, $data, 0, $v['status'] ?? 'Active');
             // a processed or posted payroll keeps the data it used (findings 11-12-2026)
@@ -155,6 +156,7 @@ class MasterController extends HrisController
             $data = $this->sparepart($name, app(RecruitmentSetup::class)->check($name, $this->rules->check($c['fields'], $v['data'], $old)));
             $this->inScope($me, $c, $data);
             $this->salaryItem($name, $data, (string) $row->record_key);
+            $this->pphTemplateKept($name, $data, $old);
             foreach ($c['key'] as $k) {
                 if ((string) ($data[$k] ?? '') !== (string) ($old[$k] ?? '')) {
                     throw ValidationException::withMessages([$k => ['The key of a record does not change. Make this record inactive and add a new one.']]);
@@ -210,6 +212,133 @@ class MasterController extends HrisController
 
             return ['id' => $row->id, 'status' => 'Deleted'];
         }));
+    }
+
+    /**
+     * PPh Template · PPh Items (the user, 15-12-2026, as "PPh-21 Components" of the old HRIS): the only place where the salary
+     * items of a PPh Template are added, moved or removed. Per template each salary item is in one PPh item (01-07, 10) and in
+     * Netto or Gross Up. Gross Up and Netto follow the method: a Mix template has both, a Gross Up template only Gross Up,
+     * the other methods only Netto. A template without items taxes nothing (NONE). Saved in the template (pph_items, gu_comp)
+     * with its version, the audit and the payroll month lock like every master change.
+     */
+    public function pphItems(Request $request, string $id)
+    {
+        $v = $request->validate(['version' => ['required', 'integer', 'min:1'], 'op' => ['required', 'in:add,edit,delete'],
+            'items' => ['required', 'array', 'min:1', 'max:200'], 'items.*' => ['required', 'string', 'max:20', 'distinct'],
+            'pph' => ['required_unless:op,delete', 'nullable', 'string', 'in:'.implode(',', \App\Services\Hris\Payroll\PphDetail::ITEMS)],
+            'part' => ['required_unless:op,delete', 'nullable', 'in:Netto,Gross Up']]);
+        $me = $this->user($request);
+        [$name, $c] = $this->openOne($request, (int) $id, 'Edit');
+        if ($name !== '/pph_template') {
+            throw new HrisStop(404, 'NOT_FOUND', 'This PPh Template is not found.');
+        }
+
+        return $this->ok($this->atomic(function () use ($v, $id, $name, $c, $me) {
+            $row = $this->row((int) $id);
+            if ($row->status === 'Deleted') {
+                throw new HrisStop(404, 'NOT_FOUND', 'This PPh Template is not found.');
+            }
+            $old = $this->opened($row);
+            [$map, $gu] = self::pphLists($old);
+            $codes = array_map(fn ($x) => strtoupper(trim($x)), $v['items']);
+            $guOf = fn (string $code) => $code === 'I01' ? 'BASIC' : $code;
+            if ($v['op'] !== 'delete') {
+                $method = (string) ($old['metode'] ?? '');
+                $only = stripos($method, 'mix') !== false ? null : (stripos($method, 'gross up') !== false ? 'Gross Up' : 'Netto');
+                if ($only !== null && $v['part'] !== $only) {
+                    throw ValidationException::withMessages(['part' => ['This template is '.($method ?: 'not Mix').': its items are '.$only.'. Only a PPh Mix template has Netto and Gross Up.']]);
+                }
+                if (! $this->db()->table('master_records')->where('collection', '/komponen_pph')->where('record_key', $v['pph'])->where('status', 'Active')->exists()) {
+                    throw ValidationException::withMessages(['pph' => ['This PPh item is not active in PPh Component.']]);
+                }
+            }
+            if ($v['op'] === 'add') {
+                $known = $this->db()->table('master_records')->where('collection', '/komponen_gaji')->where('status', 'Active')->whereIn('record_key', $codes)->pluck('record_key')->map(fn ($x) => strtoupper($x))->all();
+                foreach ($codes as $code) {
+                    if (! in_array($code, $known, true)) {
+                        throw ValidationException::withMessages(['items' => [$code.' is not an active salary item.']]);
+                    }
+                    if (array_key_exists($code, $map)) {
+                        throw ValidationException::withMessages(['items' => [$code.' is already in PPh item '.($map[$code] ?: '–').' of this template ('.(in_array($guOf($code), $gu, true) ? 'Gross Up' : 'Netto').').']]);
+                    }
+                    $map[$code] = $v['pph'];
+                }
+            } else {
+                if ($v['op'] === 'edit' && count($codes) !== 1) {
+                    throw ValidationException::withMessages(['items' => ['Edit one salary item at a time.']]);
+                }
+                foreach ($codes as $code) {
+                    if (! array_key_exists($code, $map)) {
+                        throw ValidationException::withMessages(['items' => [$code.' is not in this template.']]);
+                    }
+                    if ($v['op'] === 'delete') {
+                        unset($map[$code]);
+                    } else {
+                        $map[$code] = $v['pph'];
+                    }
+                }
+            }
+            foreach ($codes as $code) {
+                $gu = array_values(array_diff($gu, [$guOf($code)]));
+                if ($v['op'] !== 'delete' && $v['part'] === 'Gross Up') {
+                    $gu[] = $guOf($code);
+                }
+            }
+            $data = ['pph_items' => $map === [] ? 'NONE' : implode(',', array_map(fn ($k, $n) => $k.':'.$n, array_keys($map), $map)), 'gu_comp' => implode(',', array_values(array_unique($gu)))];
+            if ((int) $row->version !== (int) $v['version']) {
+                throw new HrisStop(409, 'CHANGED', 'Someone else changed this template. Reload it and try again.');
+            }
+            app(\App\Services\Hris\PayrollMonthLock::class)->refuseMaster($name, ['__status' => $row->status] + $old, ['__status' => $row->status] + array_merge($old, $data), 'change the salary items of this template');
+            $this->saveVersion('master_records', $row->id, (int) $row->version, ['data' => $this->sealed($name, $row->record_key, array_merge($old, $data))], $me);
+            $this->audit->add(['action' => 'Edit', 'route' => '/pph_template_items', 'record' => $row->record_key, 'detail' => ucfirst($v['op']).' '.implode(', ', $codes).($v['op'] === 'delete' ? '' : ' → '.$v['pph'].' '.$v['part']),
+                'before' => ['pph_items' => $old['pph_items'] ?? '', 'gu_comp' => $old['gu_comp'] ?? ''], 'after' => $data], $me);
+
+            return ['id' => (int) $row->id, 'version' => (int) $row->version + 1] + $data;
+        }));
+    }
+
+    /** @return array{0: array<string, string>, 1: string[]} the salary items of a template (code => PPh item) and its Gross Up list */
+    public static function pphLists(array $t): array
+    {
+        $map = [];
+        $v = trim((string) ($t['pph_items'] ?? ''));
+        if ($v !== '' && strtoupper($v) !== 'NONE') {
+            foreach (preg_split('/[,\s]+/', $v) as $x) {
+                [$code, $n] = array_pad(explode(':', $x, 2), 2, '');
+                $code = strtoupper(trim($code));
+                if ($code !== '' && ! array_key_exists($code, $map)) {
+                    $map[$code] = trim($n) === '' ? '' : str_pad(trim($n), 2, '0', STR_PAD_LEFT);
+                }
+            }
+        }
+
+        return [$map, array_values(array_filter(array_map(fn ($x) => strtoupper(trim($x)), explode(',', (string) ($t['gu_comp'] ?? '')))))];
+    }
+
+    /** A new PPh Template has no salary items yet (nothing is taxed): they are added in PPh Template · PPh Items. */
+    private function pphTemplateNew(string $name, array $data): array
+    {
+        if ($name !== '/pph_template') {
+            return $data;
+        }
+        if (trim((string) ($data['pph_items'] ?? '')) !== '' && strtoupper(trim((string) $data['pph_items'])) !== 'NONE' || trim((string) ($data['gu_comp'] ?? '')) !== '') {
+            throw ValidationException::withMessages(['pph_items' => ['Add the salary items of a PPh Template in PPh Template · PPh Items.']]);
+        }
+
+        return ['pph_items' => 'NONE', 'gu_comp' => ''] + $data;
+    }
+
+    /** The salary items of a PPh Template change only in PPh Template · PPh Items. */
+    private function pphTemplateKept(string $name, array $data, array $old): void
+    {
+        if ($name !== '/pph_template') {
+            return;
+        }
+        foreach (['pph_items', 'gu_comp'] as $k) {
+            if (array_key_exists($k, $data) && trim((string) $data[$k]) !== trim((string) ($old[$k] ?? ''))) {
+                throw ValidationException::withMessages([$k => ['Change the salary items of a PPh Template in PPh Template · PPh Items.']]);
+            }
+        }
     }
 
     /** Shows one protected number. It is written in the audit first. */
