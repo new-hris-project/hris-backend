@@ -113,6 +113,10 @@ class EmployeeController extends HrisController
         self::sorted($q, $v['sort'] ?? null, array_combine(['employee_no', 'full_name', 'join_date', 'resign_date', 'employee_type_code', 'job_level_code', 'job_title_code',
             'department_code', 'physical_location_code', 'company_code', 'employment_status'], ['employee_no', 'full_name', 'join_date', 'resign_date', 'employee_type_code', 'job_level_code', 'job_title_code',
             'department_code', 'physical_location_code', 'company_code', 'employment_status']));
+        // with no sort chosen, active employees come first (the user, 15-12-2026: a search showed many leavers first)
+        if (($v['sort'] ?? '') === '') {
+            $q->orderByRaw("case when employment_status = 'Active' then 0 else 1 end");
+        }
         $rows = $q->orderBy('full_name')->orderBy('id')->offset(((int) ($v['page'] ?? 1) - 1) * $limit)->limit($limit)
             ->get(self::LIST)->map(fn ($r) => (array) $r)->all();
 

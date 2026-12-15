@@ -265,4 +265,16 @@ class ModuleTest extends HrisTestCase
         $this->assertSame(['recent', 'active', 'active'], [$modules['/cnb_exception']['employee_scope'], $modules['/pph_income_master']['employee_scope'], $modules['/training_record']['employee_scope']]);
         $this->assertNull(app(AuditService::class)->verify()['problem']);
     }
+    public function test_an_employee_search_lists_active_employees_first(): void
+    {
+        // the user, 15-12-2026: a search showed many leavers before the active employees
+        $db = DB::connection('hris');
+        $base = ['company_code' => 'O01', 'department_code' => 'D1', 'job_title_code' => 'J1', 'job_level_code' => 'C1', 'employee_type_code' => 'PMN',
+            'physical_location_code' => 'KP01', 'payroll_location_code' => 'KP01', 'join_date' => '2020-01-15', 'created_at' => HrisTime::now()];
+        $db->table('employees')->insert(['employee_no' => 'S1', 'full_name' => 'Abe Samesearch', 'employment_status' => 'Inactive', 'resign_date' => '2025-01-31'] + $base);
+        $db->table('employees')->insert(['employee_no' => 'S2', 'full_name' => 'Zed Samesearch', 'employment_status' => 'Active'] + $base);
+        $this->assertSame(['S2', 'S1'], array_column($this->api('GET', 'employees?search=samesearch')->assertOk()->json('data.rows'), 'employee_no'));
+        // a chosen sort still decides
+        $this->assertSame(['S1', 'S2'], array_column($this->api('GET', 'employees?search=samesearch&sort=full_name')->assertOk()->json('data.rows'), 'employee_no'));
+    }
 }
