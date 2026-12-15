@@ -296,51 +296,40 @@ class PayrollData
     /** @var array{0: array<string, int>, 1: int} the cut-off day per company and the default */
     private array $penaltyCut = [[], 16];
 
+    /** @var array<string, array<int, array<string, string>>|string> per cut-off range "from|to": employee id => date => attendance code, or why ESS failed */
+    private array $penaltyDays = [];
+
     /**
-     * Attendance Penalty (the user, 14-12-2026): the rows and the approved unpaid permissions of ESS (posted Schedule Leave &
-     * Absence that came from ESS, ess_links) of the year and of the month before it (a cut-off period starts in the month before).
+     * Attendance Penalty (the user, 14-12-2026; re-UAT 14-12-2026): the rows, by attendance code. The days come later per cut-off
+     * period from Time Management (penaltyDays), only when a row is in force.
      */
     private function loadPenalties(array $ids, string $year): void
     {
-        $db = $this->db();
+        $this->penaltyDays = [];
         // the table comes with migration 2026_12_14_000230; a database without it has no penalties (never stops the payroll)
         try {
-            $this->penalties = $db->table('attendance_penalties')->orderBy('effective_from')->orderBy('id')->get()->map(fn ($r) => (array) $r)->all();
+            $this->penalties = $this->db()->table('attendance_penalties')->orderBy('effective_from')->orderBy('id')->get()->map(fn ($r) => (array) $r)->all();
         } catch (\Illuminate\Database\QueryException) {
             $this->penalties = [];
         }
         if (! $this->penalties) {
             return;
         }
-        $types = array_fill_keys(array_map(fn ($r) => (string) $r['leave_type'], $this->penalties), true);
         $w = app(\App\Services\Hris\TimeManagement\DailyWages::class);
         $this->penaltyCut = [$w->cutoffs(), $w->defaultCutoff()];
-        $from = ((int) $year - 1).'-11-01';
-        $to = $year.'-12-31';
-        foreach (array_chunk($ids, 500) as $part) {
-            foreach ($db->table('transactions as t')->where('t.type', '/leave_schedule')->where('t.status', 'Posted')->whereIn('t.employee_id', $part)
-                ->whereExists(fn ($q) => $q->from('ess_links as l')->whereColumn('l.transaction_id', 't.id')->where('l.state', 'posted'))
-                ->get(['t.employee_id', 't.data']) as $t) {
-                $d = json_decode((string) $t->data, true) ?: [];
-                $a = substr((string) ($d['mulai'] ?? ''), 0, 10);
-                $z = substr((string) ($d['akhir'] ?? $a), 0, 10) ?: $a;
-                if ($a !== '' && isset($types[(string) ($d['jenis'] ?? '')]) && $a <= $to && $z >= $from) {
-                    $this->rows['unpaid'][(int) $t->employee_id][] = ['type' => (string) $d['jenis'], 'from' => $a, 'to' => $z, 'half' => ($d['hari'] ?? 'Full Day') !== 'Full Day'];
-                }
-            }
-        }
     }
 
     /**
-     * The days of the approved unpaid permissions of ESS in the cut-off period of the company, per Attendance Penalty row in force
-     * at the end of that period (the newest row of a leave type and item from its effective date; an inactive one stops it).
-     * Only an item calculated by Attendance Penalty that is not Monthly. A half day counts 0.5.
+     * The days of each attendance code of an Attendance Penalty row in the cut-off period of the company, per row in force at the
+     * end of that period (the newest row of a code and item from its effective date; an inactive one stops it). The code of a day
+     * is the one Time Management shows (ESS attendance code of the day, AttendanceStatus), so WFH and Izin tugas kuliah differ.
+     * Only an item calculated by Attendance Penalty that is not Monthly.
      *
      * @return array<int, array{row: array, days: BigRational, from: string, to: string}>
      */
     public function unpaidDays(array $e, string $p): array
     {
-        if (! $this->penalties || empty($this->rows['unpaid'][$e['id']])) {
+        if (! $this->penalties) {
             return [];
         }
         [$from, $to] = \App\Services\Hris\TimeManagement\DailyWages::range($p, $this->penaltyCut[0][(string) $e['company']] ?? $this->penaltyCut[1]);
@@ -350,27 +339,65 @@ class PayrollData
                 $now[$r['leave_type'].'|'.$r['item_code']] = $r;
             }
         }
+        $now = array_filter($now, fn ($r) => $r['is_active'] && $this->item((string) $r['item_code'], 'sistem') === self::ATTENDANCE_PENALTY
+            && $this->item((string) $r['item_code'], 'value_type') !== 'Monthly');
+        if (! $now) {
+            return [];
+        }
+        $codes = $this->penaltyDays($p, $from, $to)[(int) $e['id']] ?? [];
         $out = [];
         foreach ($now as $r) {
-            $code = (string) $r['item_code'];
-            if (! $r['is_active'] || $this->item($code, 'sistem') !== self::ATTENDANCE_PENALTY || $this->item($code, 'value_type') === 'Monthly') {
-                continue;
-            }
-            $days = Q::n(0);
-            foreach ($this->rows['unpaid'][$e['id']] as $u) {
-                $a = max($u['from'], $from, (string) $e['join']);
-                $z = min($u['to'], $to);
-                if ($u['type'] === $r['leave_type'] && $a <= $z) {
-                    $n = $this->rules->workDays($a, $z);
-                    $days = Q::add($days, $u['half'] ? Q::mul($n, Q::div(1, 2)) : $n);
+            $n = 0;
+            foreach ($codes as $d => $code) {
+                if ($code === (string) $r['leave_type'] && $d >= (string) $e['join']) {
+                    $n++;
                 }
             }
-            if (Q::pos($days)) {
-                $out[] = ['row' => $r, 'days' => $days, 'from' => $from, 'to' => $to];
+            if ($n > 0) {
+                $out[] = ['row' => $r, 'days' => Q::n($n), 'from' => $from, 'to' => $to];
             }
         }
 
         return $out;
+    }
+
+    /** the attendance code of each day of the loaded employees of that cut-off range; ESS that cannot be read stops the employee */
+    private function penaltyDays(string $p, string $from, string $to): array
+    {
+        $key = $from.'|'.$to;
+        if (isset($this->penaltyDays[$key])) {
+            // one failed read of ESS is not repeated for every employee of the run
+            if (is_string($this->penaltyDays[$key])) {
+                throw new \App\Http\Controllers\Hris\HrisStop(503, 'ESS_UNAVAILABLE', $this->penaltyDays[$key]);
+            }
+
+            return $this->penaltyDays[$key];
+        }
+        $list = [];
+        foreach ($this->employees as $e) {
+            if (\App\Services\Hris\TimeManagement\DailyWages::range($p, $this->penaltyCut[0][(string) $e['company']] ?? $this->penaltyCut[1]) === [$from, $to]) {
+                $list[] = (object) ['id' => $e['id'], 'employee_no' => (string) $e['no'], 'physical_location_code' => $e['location'], 'join_date' => $e['join'], 'resign_date' => $e['resign']];
+            }
+        }
+        $out = [];
+        foreach (array_chunk($list, 300) as $part) {
+            $status = app(\App\Services\Hris\TimeManagement\AttendanceStatus::class);
+            foreach ($status->days($part, $from, $to) as $id => $days) {
+                foreach ($days as $d => $day) {
+                    if ($day['status'] !== null) {
+                        $out[(int) $id][$d] = (string) $day['status'];
+                    }
+                }
+            }
+            if ($status->essError !== null) {
+                $this->penaltyDays[$key] = 'Attendance Penalty needs the attendance codes of ESS: '.$status->essError
+                    .' This employee was not calculated. Try again later, or set the rows of Attendance Penalty inactive.';
+
+                throw new \App\Http\Controllers\Hris\HrisStop(503, 'ESS_UNAVAILABLE', $this->penaltyDays[$key]);
+            }
+        }
+
+        return $this->penaltyDays[$key] = $out;
     }
 
     /** The policies and the masters with rates, as they are used now. */

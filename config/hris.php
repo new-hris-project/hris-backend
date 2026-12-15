@@ -59,7 +59,8 @@ return [
     // what HRIS uses when a setting of a policy was never saved
     'policy_default' => [
         'loan' => ['multi' => 'Yes'],
-        'pay' => ['prorate' => 'Calendar days', 'round' => 'None', 'cutoff' => 16, 'defer_leave' => 'Paid next month', 'pr_comp' => 'Basic salary and recurring allowances',
+        // penalty_div: Attendance Penalty divides the base item by this number of days for every employee (UAT 14-12-2026)
+        'pay' => ['prorate' => 'Calendar days', 'round' => 'None', 'cutoff' => 16, 'penalty_div' => 25, 'defer_leave' => 'Paid next month', 'pr_comp' => 'Basic salary and recurring allowances',
             'tp_code' => 'I31', 'ik_code' => 'I30', 'tp_method' => 'Year-balanced', 'tp_rate_base' => 'Amount of the month (prorated)', 'tp_settle' => 'December and termination month',
             'sp_scope' => 'Warning month only', 'sp_start' => 'By the cut-off day', 'sp_tp_start' => 'Running payroll month or the next', 'sp_apply' => 'Both items',
             'bpc_code' => 'I15', 'bpc_month' => 1, 'bpc_min' => 12, 'bpc_reset' => 'Yes', 'bpc_persons' => 'Employee only', 'bpc_resign' => 'No', 'bpc_basis' => 'Province',

@@ -822,7 +822,7 @@ class Engine
 
     /**
      * Attendance Penalty: per row the days x the rate per day: Fixed amount per day, or the amount of the base item for the
-     * employee (the basic salary or an item of the salary package of the month) / the working days of the cut-off period.
+     * employee (the basic salary or an item of the salary package of the month) / the divisor of the Payroll Policy (default 25).
      *
      * @return array<int, array{0:string, 1:BigRational}> positive amounts
      */
@@ -847,8 +847,8 @@ class Engine
                     }
                     $amount = $pack[$base] ?? Q::n(0);
                 }
-                $days = $this->data->rules->workDays($u['from'], $u['to']);
-                $rate = $days > 0 ? Q::div($amount, $days) : Q::n(0);
+                // the same divisor for every employee (Payroll Policy, default 25), not the working days (re-UAT 14-12-2026)
+                $rate = Q::div($amount, \App\Http\Controllers\Hris\AttendancePenaltyController::divisor());
             }
             $amount = Q::round(Q::mul($rate, $u['days']));
             if (Q::pos($amount)) {

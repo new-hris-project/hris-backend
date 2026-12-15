@@ -9,30 +9,34 @@ use App\Services\Hris\Payroll\PayrollData;
 use App\Services\Hris\PayrollMonthLock;
 use App\Services\Hris\SchemaService;
 use App\Services\Hris\SessionService;
+use App\Services\Hris\TimeManagement\AttendanceStatus;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
 /**
  * Time Management › Attendance Penalty (the user, 14-12-2026): the deduction of an approved unpaid permission of ESS
- * ("Izin Potong Upah"). A row: the leave type (Schedule Leave & Absence, where ESS permits and leave arrive), the salary item
- * (a Deduction item calculated by another module = Attendance Penalty), the amount basis per day, active and the effective date.
- * - Base item / working days: the amount of the item for the employee (the basic salary or an item of the salary package of the
- *   month, as Attendance Payment takes its rate) divided by the working days of the cut-off period of the company.
+ * ("Izin Potong Upah"). A row: the attendance code (the ESS attendance code master, re-UAT 14-12-2026: not the leave type, so
+ * WFH and Izin tugas kuliah can differ; kept in the column leave_type), the salary item (a Deduction item calculated by another
+ * module = Attendance Penalty), the amount basis per day, active and the effective date.
+ * - Base item / days per month: the amount of the item for the employee (the basic salary or an item of the salary package of
+ *   the month, as Attendance Payment takes its rate) divided by the days of Payroll Policy > Attendance penalty divisor (default
+ *   25) for every employee, whatever their working days (re-UAT 14-12-2026).
  * - Fixed amount per day.
- * The payroll counts the days of the posted permits of ESS in the cut-off period (PayrollData::unpaidDays, Engine::penalties).
- * One row per leave type, item and effective date. A change from a processed or posted payroll month is refused.
+ * The payroll counts the days with the code in the cut-off period of the company, as Time Management sees them (ESS + HRIS,
+ * AttendanceStatus; PayrollData::unpaidDays, Engine::penalties). One row per code, item and effective date. A change from a
+ * processed or posted payroll month is refused.
  */
 class AttendancePenaltyController extends HrisController
 {
     public const MENU = '/attendance_penalty';
 
-    public const ITEM = 'Base item / working days';
+    public const ITEM = 'Base item / days per month';
 
     public const FIXED = 'Fixed amount per day';
 
     public const BASES = [self::ITEM, self::FIXED];
 
-    public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private SchemaService $schema)
+    public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private SchemaService $schema, private AttendanceStatus $status)
     {
         parent::__construct($sessions, $audit, $access);
     }
@@ -41,25 +45,30 @@ class AttendancePenaltyController extends HrisController
     {
         $this->may($request);
         [$penalty, $base] = $this->items();
+        $codes = $this->status->essCodes();
         $rows = $this->db()->table('attendance_penalties')->orderBy('leave_type')->orderBy('item_code')->orderByDesc('effective_from')->get()
-            ->map(fn ($r) => ['id' => (int) $r->id, 'leave_type' => $r->leave_type, 'item_code' => $r->item_code, 'basis' => $r->basis, 'base_item_code' => $r->base_item_code,
+            ->map(fn ($r) => ['id' => (int) $r->id, 'attendance_code' => $r->leave_type, 'attendance_name' => $codes[$r->leave_type]['name'] ?? '', 'item_code' => $r->item_code, 'basis' => $r->basis, 'base_item_code' => $r->base_item_code,
                 'amount' => $r->amount === null ? null : (string) $r->amount, 'effective_from' => substr((string) $r->effective_from, 0, 10), 'active' => (bool) $r->is_active,
                 'version' => (int) $r->version, 'updated_at' => $r->updated_at])->all();
 
-        return $this->ok(['rows' => $rows, 'leave_types' => $this->leaveTypes(), 'items' => array_values($penalty), 'base_items' => array_values($base), 'bases' => self::BASES]);
+        return $this->ok(['rows' => $rows, 'codes' => array_values(array_map(fn ($c) => ['code' => $c['code'], 'name' => $c['name']], $codes)), 'items' => array_values($penalty),
+            'base_items' => array_values($base), 'bases' => self::BASES, 'divisor' => self::divisor(), 'ess_error' => $this->status->essError]);
     }
 
     public function save(Request $request)
     {
-        $v = $request->validate(['id' => ['nullable', 'integer', 'min:1'], 'version' => ['nullable', 'integer', 'min:1'], 'leave_type' => ['required', 'string', 'max:50'],
+        $v = $request->validate(['id' => ['nullable', 'integer', 'min:1'], 'version' => ['nullable', 'integer', 'min:1'], 'attendance_code' => ['required', 'string', 'max:50'],
             'item_code' => ['required', 'string', 'max:50'], 'basis' => ['required', 'in:'.implode(',', self::BASES)], 'base_item_code' => ['nullable', 'string', 'max:50'],
             'amount' => ['nullable', 'numeric', 'gt:0', 'max:999999999999'], 'active' => ['required', 'boolean'], 'effective_from' => ['required', 'date_format:Y-m-d', 'after_or_equal:2000-01-01']]);
         $this->may($request, 'Edit');
         $me = $this->user($request);
         [$penalty, $base] = $this->items();
         $errors = [];
-        if (! in_array($v['leave_type'], $this->leaveTypes(), true)) {
-            $errors['leave_type'] = ['Choose a leave type of the list.'];
+        $codes = $this->status->essCodes();
+        if (! $codes) {
+            $errors['attendance_code'] = ['The ESS attendance codes cannot be read now, so nothing was saved. Try again later.'];
+        } elseif (! isset($codes[$v['attendance_code']])) {
+            $errors['attendance_code'] = ['Choose an attendance code of the list.'];
         }
         if (! isset($penalty[$v['item_code']])) {
             $errors['item_code'] = ['Choose an active Deduction item with Calculated by another module = Attendance Penalty (not Monthly).'];
@@ -73,7 +82,7 @@ class AttendancePenaltyController extends HrisController
         if ($errors) {
             throw ValidationException::withMessages($errors);
         }
-        $values = ['leave_type' => $v['leave_type'], 'item_code' => $v['item_code'], 'basis' => $v['basis'],
+        $values = ['leave_type' => $v['attendance_code'], 'item_code' => $v['item_code'], 'basis' => $v['basis'],
             'base_item_code' => $v['basis'] === self::ITEM ? $v['base_item_code'] : null, 'amount' => $v['basis'] === self::FIXED ? (string) $v['amount'] : null,
             'effective_from' => $v['effective_from'], 'is_active' => (bool) $v['active']];
 
@@ -92,7 +101,7 @@ class AttendancePenaltyController extends HrisController
             }
             if ($db->table('attendance_penalties')->where('leave_type', $values['leave_type'])->where('item_code', $values['item_code'])
                 ->where('effective_from', $values['effective_from'])->when($old, fn ($q) => $q->where('id', '!=', $old->id))->exists()) {
-                throw ValidationException::withMessages(['effective_from' => ['This leave type and salary item already have a row from this effective date. Edit that row.']]);
+                throw ValidationException::withMessages(['effective_from' => ['This attendance code and salary item already have a row from this effective date. Edit that row.']]);
             }
             // a processed or posted payroll keeps the data it used: the first date the change touches
             $from = $old ? min(substr((string) $old->effective_from, 0, 10), $values['effective_from']) : $values['effective_from'];
@@ -113,10 +122,12 @@ class AttendancePenaltyController extends HrisController
         }));
     }
 
-    /** @return string[] the leave types of Schedule Leave & Absence (ESS permits and leave arrive as one of them) */
-    private function leaveTypes(): array
+    /** Payroll Policy > Attendance penalty divisor: the base item / this number of days, the same for every employee (default 25) */
+    public static function divisor(): int
     {
-        return array_values((array) ($this->schema->transaction('/leave_schedule')['fields']['jenis']['options'] ?? []));
+        $pay = array_merge(config('hris.policy_default.pay'), array_filter(app(\App\Services\Hris\PolicyService::class)->get('pay'), fn ($x) => $x !== null && $x !== ''));
+
+        return min(31, max(1, (int) ($pay['penalty_div'] ?? 25) ?: 25));
     }
 
     /** @return array{0: array<string, array>, 1: array<string, array>} the penalty items and the base items (active) */

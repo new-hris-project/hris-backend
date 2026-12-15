@@ -188,6 +188,9 @@
    "cutoff": {
     "type": "num"
    },
+   "penalty_div": {
+    "type": "num"
+   },
    "pr_comp": {
     "type": "sel",
     "options": [

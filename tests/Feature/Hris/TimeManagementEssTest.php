@@ -41,6 +41,9 @@ class TimeManagementEssTest extends HrisTestCase
         $status = app(AttendanceStatus::class);
         $this->assertSame(['code' => 'S01', 'name' => 'Office', 'days' => ['Monday' => ['08:00', '17:00'], 'Sunday' => [null, null]]], $status->shifts()['S01']);
         $this->assertSame('Hadir', $status->codes()['ACT001']['name']);
+        // the choice of Attendance Payment and Attendance Penalty: the ESS attendance code master (re-UAT 14-12-2026)
+        $this->assertSame(AttendanceStatus::ESS_SOURCE, $status->codes()['ACT004']['source']);
+        $this->assertSame(['ACT001', 'ACT004'], array_keys($status->essCodes()));
         $this->assertNull($status->essError);
         // the NIKs go as text (array keys turn them into numbers), with the service key and no employee
         app(EssTimeData::class)->rows(array_keys(['9900000001' => 1]), '2026-12-01', '2026-12-31');

@@ -2,12 +2,14 @@
 
 namespace Tests\Feature\Hris;
 
+use App\Http\Controllers\Hris\AttendancePenaltyController;
 use App\Services\Hris\HrisTime;
 use App\Services\Hris\Payroll\PayrollService;
 use App\Services\Hris\Payroll\Q;
 use App\Services\Hris\SalaryVault;
 use App\Services\Hris\TimeManagement\DailyWages;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
 /** Attendance Penalty, THP and Monthly / Daily of the salary item (the user, 14-12-2026). All people and amounts are fictional. */
@@ -102,45 +104,87 @@ class AttendancePenaltyTest extends HrisTestCase
         return $id;
     }
 
-    /** an unpaid permit approved in ESS: a posted Schedule Leave & Absence linked to ESS */
-    private function essPermit(int $employee, string $from, string $to, int $source): void
+    private const ESS = 'http://ess.test/api';
+
+    /**
+     * the ESS attendance code master and the days of ESS (re-UAT 14-12-2026): E1 has Izin tugas kuliah (ACT021) on Mon 09-11 and
+     * Tue 10-11 and on 20-11 (next cut-off period), WFH (ACT020) on 11-11; E2 has WFH only
+     */
+    private function fakeEss(bool $down = false): void
     {
-        $t = DB::connection('hris')->table('transactions')->insertGetId(['type' => '/leave_schedule', 'number' => 'LV/2026/'.$source, 'employee_id' => $employee, 'status' => 'Posted',
-            'transaction_date' => $from, 'data' => json_encode(['jenis' => 'Absence (unpaid)', 'hari' => 'Full Day', 'mulai' => $from, 'akhir' => $to, 'ket' => 'ESS permit #'.$source]), 'created_at' => now()]);
-        DB::connection('hris')->table('ess_links')->insert(['source' => 'trn_izin', 'source_id' => $source, 'part' => 1, 'transaction_id' => $t, 'state' => 'posted', 'created_at' => now()]);
+        config(['hris_bridge.ess_api_url' => self::ESS, 'hris_bridge.service_key' => 'k-test-penalty']);
+        if ($down) {
+            Http::fake([self::ESS.'/*' => Http::response('down', 500)]);
+
+            return;
+        }
+        $act = fn (string $nik, string $code, string $date) => ['nik' => $nik, 'kode_activity' => $code, 'date' => $date, 'time_in' => null, 'time_out' => null];
+        Http::fake([
+            self::ESS.'/hris/time_masters' => Http::response(['success' => true, 'data' => [
+                'activities' => [['kode' => 'ACT001', 'nama' => 'Hadir', 'is_present' => true], ['kode' => 'ACT020', 'nama' => 'WFH', 'is_present' => false],
+                    ['kode' => 'ACT021', 'nama' => 'Izin tugas kuliah', 'is_present' => false]],
+                'shifts' => [], 'shift_assignments' => [],
+            ]]),
+            self::ESS.'/hris/time_rows' => Http::response(['success' => true, 'data' => ['shifts' => [], 'activities' => [
+                $act('E1', 'ACT021', '2026-11-09'), $act('E1', 'ACT021', '2026-11-10'), $act('E1', 'ACT021', '2026-11-20'), $act('E1', 'ACT020', '2026-11-11'),
+                $act('E2', 'ACT020', '2026-11-09'),
+            ]]]),
+        ]);
     }
 
     private function save(array $data)
     {
-        return $this->api('POST', 'time/penalty-setup', $data + ['leave_type' => 'Absence (unpaid)', 'item_code' => 'D60', 'basis' => 'Base item / working days', 'base_item_code' => 'I01',
+        return $this->api('POST', 'time/penalty-setup', $data + ['attendance_code' => 'ACT021', 'item_code' => 'D60', 'basis' => AttendancePenaltyController::ITEM, 'base_item_code' => 'I01',
             'active' => true, 'effective_from' => '2026-01-01']);
     }
 
-    public function test_an_approved_unpaid_permission_of_ess_is_deducted_in_its_cut_off_period(): void
+    private function ungenerate(): void
     {
+        $run = DB::connection('hris')->table('payroll_runs')->where('type', 'Salary')->where('period', '2026-11')->first();
+        $this->api('POST', "payroll/runs/{$run->id}/ungenerate", ['version' => (int) $run->version])->assertOk();
+    }
+
+    public function test_the_days_of_an_attendance_code_are_deducted_in_its_cut_off_period_divided_by_25(): void
+    {
+        $this->fakeEss();
         $a = $this->employee('E1');
         $b = $this->employee('E2');
         $this->save([])->assertOk();
-        $this->save(['item_code' => 'D61', 'basis' => 'Fixed amount per day', 'amount' => 50000, 'base_item_code' => null])->assertOk();
-        // cut-off 16: November 2026 = 16-10-2026 to 15-11-2026, 21 working days; Mon 09-11 and Tue 10-11 are in it, 20-11 is next month's
-        $this->essPermit($a, '2026-11-09', '2026-11-10', 7);
-        $this->essPermit($a, '2026-11-20', '2026-11-20', 8);
-        // the same leave entered in HRIS only (not from ESS) is not a penalty
-        $t = DB::connection('hris')->table('transactions')->insertGetId(['type' => '/leave_schedule', 'number' => 'LV/2026/99', 'employee_id' => $b, 'status' => 'Posted', 'transaction_date' => '2026-11-09',
-            'data' => json_encode(['jenis' => 'Absence (unpaid)', 'hari' => 'Full Day', 'mulai' => '2026-11-09', 'akhir' => '2026-11-10', 'ket' => 'HRIS']), 'created_at' => now()]);
+        $this->save(['item_code' => 'D61', 'basis' => AttendancePenaltyController::FIXED, 'amount' => 50000, 'base_item_code' => null])->assertOk();
+        // cut-off 16: November 2026 = 16-10-2026 to 15-11-2026; 09-11 and 10-11 are in it, 20-11 is next month's; WFH is not deducted
         $t = $this->totals([$a, $b]);
-        $this->assertSame('-952381', $this->amount($t[$a], 'D60'));
+        // 10,000,000 / 25 (not the 21 working days of the period) x 2 days
+        $this->assertSame('-800000', $this->amount($t[$a], 'D60'));
         $this->assertSame('-100000', $this->amount($t[$a], 'D61'));
         $this->assertSame('0', $this->amount($t[$b], 'D60'));
-        $this->assertSame((string) Q::n(1052381), (string) Q::n($t[$a]['ded']));
-        $this->assertSame((string) Q::sub($t[$b]['thp'], 1052381), (string) Q::n($t[$a]['thp']));
+        $this->assertSame((string) Q::n(900000), (string) Q::n($t[$a]['ded']));
+        $this->assertSame((string) Q::sub($t[$b]['thp'], 900000), (string) Q::n($t[$a]['thp']));
+        // the divisor is a setting of Payroll Policy (1-31, default 25)
+        $this->ungenerate();
+        $this->api('PUT', 'policies/pay', ['version' => 0, 'data' => ['penalty_div' => 40]])->assertStatus(422)->assertJsonValidationErrors('penalty_div');
+        $this->api('PUT', 'policies/pay', ['version' => 0, 'data' => ['penalty_div' => 20]])->assertOk();
+        $this->assertSame('-1000000', $this->amount($this->totals([$a])[$a], 'D60'));
         // an inactive newer row stops the penalty from its date
-        $run = DB::connection('hris')->table('payroll_runs')->where('type', 'Salary')->where('period', '2026-11')->first();
-        $this->api('POST', "payroll/runs/{$run->id}/ungenerate", ['version' => (int) $run->version])->assertOk();
-        $this->save(['item_code' => 'D61', 'basis' => 'Fixed amount per day', 'amount' => 50000, 'base_item_code' => null, 'active' => false, 'effective_from' => '2026-11-01'])->assertOk();
+        $this->ungenerate();
+        $this->save(['item_code' => 'D61', 'basis' => AttendancePenaltyController::FIXED, 'amount' => 50000, 'base_item_code' => null, 'active' => false, 'effective_from' => '2026-11-01'])->assertOk();
         $this->assertSame('0', $this->amount($this->totals([$a])[$a], 'D61'));
     }
 
+    public function test_ess_that_cannot_be_read_stops_a_payroll_with_a_penalty_and_the_setup(): void
+    {
+        // ESS is down from the start (a second Http::fake would not replace the first)
+        $this->fakeEss(true);
+        $this->employee('E1');
+        DB::connection('hris')->table('attendance_penalties')->insert(['leave_type' => 'ACT021', 'item_code' => 'D60', 'basis' => AttendancePenaltyController::ITEM, 'base_item_code' => 'I01',
+            'effective_from' => '2026-01-01', 'is_active' => true, 'created_at' => now()]);
+        // the employee is not calculated and the screen says why (no payroll without the deduction)
+        $out = $this->api('POST', 'payroll/generate', ['type' => 'Salary', 'period' => '2026-11', 'companies' => ['O01']])->assertOk()->json('data');
+        $this->assertSame(0, $out['employees']);
+        $this->assertSame('E1', $out['errors'][0]['employee_no']);
+        $this->assertStringStartsWith('Attendance Penalty needs the attendance codes of ESS', $out['errors'][0]['message']);
+        $this->save(['effective_from' => '2026-12-01'])->assertStatus(422)->assertJsonValidationErrors('attendance_code');
+        $this->api('GET', 'time/penalty-setup')->assertOk()->assertJsonPath('data.codes', [])->assertJsonPath('data.divisor', 25);
+    }
     public function test_an_item_with_thp_no_is_shown_and_taxed_but_not_in_the_take_home_pay(): void
     {
         $a = $this->employee('E1');
@@ -182,6 +226,7 @@ class AttendancePenaltyTest extends HrisTestCase
 
     public function test_duplicates_and_wrong_items_are_refused(): void
     {
+        $this->fakeEss();
         $this->save([])->assertOk();
         $this->save([])->assertStatus(422)->assertJsonValidationErrors('effective_from');
         // another effective date of the same leave type and item is a new row
@@ -189,14 +234,16 @@ class AttendancePenaltyTest extends HrisTestCase
         $row = DB::connection('hris')->table('attendance_penalties')->where('effective_from', '2026-12-01')->first();
         // editing a row onto the date of another is a duplicate too
         $this->save(['id' => $row->id, 'version' => $row->version, 'effective_from' => '2026-01-01'])->assertStatus(422)->assertJsonValidationErrors('effective_from');
-        // only a Deduction item calculated by Attendance Penalty; a leave type of the list; the base item or the amount
+        // only a Deduction item calculated by Attendance Penalty; an ESS attendance code; the base item or the amount
         $this->save(['item_code' => 'D62'])->assertStatus(422)->assertJsonValidationErrors('item_code');
-        $this->save(['leave_type' => 'Holiday Trip'])->assertStatus(422)->assertJsonValidationErrors('leave_type');
+        $this->save(['attendance_code' => 'Absence (unpaid)'])->assertStatus(422)->assertJsonValidationErrors('attendance_code');
         $this->save(['basis' => 'Fixed amount per day', 'base_item_code' => null, 'effective_from' => '2026-06-01'])->assertStatus(422)->assertJsonValidationErrors('amount');
         $this->assertSame(2, DB::connection('hris')->table('attendance_penalties')->count());
         $list = $this->api('GET', 'time/penalty-setup')->assertOk()->json('data');
         $this->assertSame(['D60', 'D61'], array_column($list['items'], 'code'));
-        $this->assertContains('Absence (unpaid)', $list['leave_types']);
+        $this->assertSame(['ACT001', 'ACT020', 'ACT021'], array_column($list['codes'], 'code'));
+        $this->assertSame('ACT021', $list['rows'][0]['attendance_code']);
+        $this->assertSame('Izin tugas kuliah', $list['rows'][0]['attendance_name']);
         // the salary item master: Attendance Penalty is a Deduction and never Monthly
         $this->master('/group_komponen_gaji', 'G1', ['nama' => 'Group']);
         $this->api('POST', 'masters', ['collection' => '/komponen_gaji', 'data' => ['kode' => 'D70', 'nama' => 'Penalty', 'iod' => 'Income', 'type' => 'Upah', 'sistem' => 'Attendance Penalty',

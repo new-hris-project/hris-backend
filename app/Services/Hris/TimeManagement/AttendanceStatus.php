@@ -25,6 +25,9 @@ class AttendanceStatus
 
     public const HOLIDAY = 'HOLIDAY';
 
+    /** the group of the codes of the ESS attendance code master (Activity: WFH, Izin ...); a day of ESS has its code (UAT 14-12-2026) */
+    public const ESS_SOURCE = 'ESS attendance code';
+
     private const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
     private ?array $codes = null;
@@ -47,7 +50,7 @@ class AttendanceStatus
         $out = [];
         try {
             foreach ($this->ess->masters()['activities'] ?? [] as $a) {
-                $out[(string) $a['kode']] = ['code' => (string) $a['kode'], 'name' => trim((string) $a['nama']), 'source' => 'ESS Activity'];
+                $out[(string) $a['kode']] = ['code' => (string) $a['kode'], 'name' => trim((string) $a['nama']), 'source' => self::ESS_SOURCE];
             }
         } catch (Throwable $e) {
             $this->essError = 'The ESS Activity master could not be read.';
@@ -60,6 +63,12 @@ class AttendanceStatus
         $out[self::HOLIDAY] = ['code' => self::HOLIDAY, 'name' => 'Holiday', 'source' => 'System'];
 
         return $this->codes = $out;
+    }
+
+    /** @return array<string, array{code:string, name:string, source:string}> only the codes of the ESS attendance code master (empty when ESS cannot be read) */
+    public function essCodes(): array
+    {
+        return array_filter($this->codes(), fn ($c) => $c['source'] === self::ESS_SOURCE);
     }
 
     /** @return string[] */
