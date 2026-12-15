@@ -94,6 +94,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **dinas:** a rental car is issued directly, without Book and requester confirmation
 - **recruitment:** placement check before an Offering and psychotest report as PDF
 - **recruitment:** memberships by employee type, and a Magang needs its Not registered rule before VP HR
+- **business-trip:** send guarantee letters to partner hotels
 
 ### Changed
 

@@ -140,10 +140,10 @@ class ESSController extends BaseController
                 $q->where("kode", "LIKE", "%" . $input["text"] . "%")
                     ->orWhere("nama", "LIKE", "%" . $input["text"] . "%")
                     ->orWhere("kode_kota", "LIKE", "%" . $input["text"] . "%")
-                    ->orWhereIn("kode_kota", ProvinsiModel::where('nama', 'LIKE', '%' . $input["text"] . '%')->select('kode'));
+                    ->orWhereIn("kode_kota", ProvinsiModel::where('nama', 'LIKE', '%' . $input["text"] . '%')->pluck('kode'));
 
                 foreach (['kota', 'kota.provinsi', 'from_jabatan', 'to_jabatan', 'stars'] as $relation) {
-                    $q->orWhereHas($relation, fn($r) => $r->where('nama', 'LIKE', '%' . $input["text"] . '%'));
+                    $q->orWhereHrisHas($relation, fn($r) => $r->where('nama', 'LIKE', '%' . $input["text"] . '%'));
                 }
             });
         })->paginate($input["limit"] ?? 10);
@@ -2049,7 +2049,7 @@ class ESSController extends BaseController
                     $q->orWhere($column, 'LIKE', '%' . $input['text'] . '%');
                 }
                 foreach ($text_relations as $relation) {
-                    $q->orWhereHas($relation, fn($r) => $r->where('nama', 'LIKE', '%' . $input['text'] . '%'));
+                    $q->orWhereHrisHas($relation, fn($r) => $r->where('nama', 'LIKE', '%' . $input['text'] . '%'));
                 }
             });
         })->when(isset($input['active']), function ($query) use ($input) {

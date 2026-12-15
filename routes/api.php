@@ -557,6 +557,10 @@ Route::middleware([CorsAuth::class, CaptureUserAgent::class])->group(function ()
         Route::get('/dinas_booking_history', [\App\Http\Controllers\DinasLifecycleController::class, 'history']);
         Route::patch('/book_dinas_hotel', [DinasOMController::class, 'book_dinas_hotel']);
         Route::patch('/assign_dinas_hotel_rooms', [DinasOMController::class, 'assign_dinas_hotel_rooms']);
+        Route::get('/dinas_hotel_gl', [\App\Http\Controllers\DinasGlController::class, 'form']);
+        Route::post('/dinas_hotel_gl_preview', [\App\Http\Controllers\DinasGlController::class, 'preview']);
+        Route::post('/dinas_hotel_gl_send', [\App\Http\Controllers\DinasGlController::class, 'send']);
+        Route::patch('/dinas_hotel_price', [\App\Http\Controllers\DinasGlController::class, 'price']);
         Route::patch('/generate_gl_dinas_hotel', [DinasOMController::class, 'generate_gl_dinas_hotel']);
         Route::patch('/issued_dinas_transport_passenger', [DinasOMController::class, 'issued_dinas_transport_passenger']);
         Route::patch('/issued_dinas_hotel_passenger', [DinasOMController::class, 'issued_dinas_hotel_passenger']);

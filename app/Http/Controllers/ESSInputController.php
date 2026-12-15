@@ -273,6 +273,10 @@ class ESSInputController extends BaseController
             return $this->jsonFalse($res);
         }
 
+        if ($error = $this->hotel_email_error($input)) {
+            return $this->jsonFalse(['message' => $error]);
+        }
+
         // room_types not sent = every active room type.
         $room_types = $input['room_types'] ?? MstDinasRoomTypeModel::where('active', 1)->pluck('kode')->all();
         if ($error = $this->hotel_stars_room_types_error($input['kode_hotel_stars'] ?? '', $room_types)) {
@@ -343,6 +347,10 @@ class ESSInputController extends BaseController
             return $this->jsonFalse($res);
         }
 
+        if ($error = $this->hotel_email_error($input)) {
+            return $this->jsonFalse(['message' => $error]);
+        }
+
         // room_types not sent = the current ones stay.
         $room_types = $input['room_types'] ?? null;
         if ($error = $this->hotel_stars_room_types_error($input['kode_hotel_stars'] ?? '', $room_types ?? [])) {
@@ -391,6 +399,23 @@ class ESSInputController extends BaseController
 
         $res['message'] = 'Hotel updated successfully';
         return $this->jsonTrue($res);
+    }
+
+    /** Email addresses the Guarantee Letter goes to, separated by commas. Optional. */
+    private function hotel_email_error(array &$input): ?string
+    {
+        if (! array_key_exists('email', $input)) {
+            return null;
+        }
+        $list = is_string($input['email']) || $input['email'] === null ? \App\Services\DinasGlService::addresses((string) $input['email']) : [''];
+        foreach ($list as $address) {
+            if (! filter_var($address, FILTER_VALIDATE_EMAIL)) {
+                return 'Email is not valid!';
+            }
+        }
+        $input['email'] = $list === [] ? null : implode(', ', $list);
+
+        return mb_strlen((string) $input['email']) > 255 ? 'Email is too long!' : null;
     }
 
     private function hotel_stars_room_types_error($kode_hotel_stars, $room_types): ?string

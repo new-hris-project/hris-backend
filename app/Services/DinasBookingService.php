@@ -9,6 +9,7 @@ use App\Models\MstDinasRoomTypeModel;
 use App\Models\MstHotelRoomTypeModel;
 use App\Models\MstTransportOperatorModel;
 use App\Models\Compat\PerusahaanModel;
+use App\Models\TrnDinasBookingRoundModel;
 use App\Models\TrnDinasHotelModel;
 use App\Models\TrnDinasHotelRoomModel;
 use App\Models\TrnDinasNewModel;
@@ -69,6 +70,15 @@ class DinasBookingService
     public static function direct_issue(TrnDinasTransportModel|TrnDinasHotelModel|null $row): bool
     {
         return $row instanceof TrnDinasTransportModel && $row->kode_transport_type === 'RENTAL';
+    }
+
+    /**
+     * A partner hotel is one picked from the Hotel master; a typed "other hotel" is not (the user, 15-12-2026). A partner hotel is booked
+     * by the Guarantee Letter Office Management sends to it: no traveller confirmation, and the price follows from its invoice.
+     */
+    public static function partner_hotel(TrnDinasTransportModel|TrnDinasHotelModel|null $row): bool
+    {
+        return $row instanceof TrnDinasHotelModel && ($row->kode_hotel ?? '') !== '';
     }
 
     // Issuing also needs the row booked (a rental car is booked by its first issue) and the passenger still on the trip.
@@ -369,10 +379,13 @@ class DinasBookingService
         return ['no_gl' => $round->no_gl, 'no_gl_urut' => $round->no_gl_urut];
     }
 
-    // The GL number is made as soon as every room has a type. A refusal here (rooms still untyped, company without initials) must not
+    // Only a partner hotel has a Guarantee Letter. The GL number is made as soon as every room has a type. A refusal here (rooms still untyped, company without initials) must not
     // fail the room change that triggered it; generate_gl_dinas_hotel still answers with the reason.
     public function generate_gl_when_ready(TrnDinasHotelModel $row, TrnDinasNewModel $trip, string $by): void
     {
+        if (! self::partner_hotel($row)) {
+            return;
+        }
         try {
             $this->generate_gl($row, $trip, $by);
         } catch (DinasRefusal) {
@@ -434,6 +447,56 @@ class DinasBookingService
         $round->save();
         $service->project($row, $round);
         $service->event($row, $round, 'offer', $by);
+    }
+
+    /**
+     * The Guarantee Letter of a partner hotel was sent: the hotel is booked today, every guest is issued at once and nobody answers an
+     * offer (legacy_exempt = no confirmation needed). The price stays empty until the invoice. A booking of the earlier flow that nobody
+     * issued yet is replaced (a new offer version). $path is the PDF of the letter.
+     */
+    public function book_by_gl(TrnDinasHotelModel $row, string $path, string $by): TrnDinasBookingRoundModel
+    {
+        $rounds = new DinasBookingRoundService();
+        $rounds->refuse_offer_change($row);
+        (new DinasRowChangeRequestService())->refuse_if_pending($row);
+        $guests = $row->passengers()->whereHas('passenger', fn ($q) => $q->whereNull('canceled_at'))->get();
+        if ($guests->isEmpty()) {
+            throw DinasRefusal::key('gl_needs_guest');
+        }
+        $round = $rounds->ensure_round($row, $by);
+        if ($round->canceled_at) {
+            throw DinasRefusal::key('rebook_before_new_gl');
+        }
+        if ($round->booking_at) {
+            $round->offer_version++;
+        }
+        $round->forceFill(['kode_travel_agent' => null, 'travel_agent_text' => null, 'kode_dinas_media' => null,
+            'tanggal_pesan' => Carbon::today()->toDateString(), 'booking_file_path' => $path, 'booking_at' => Carbon::now(), 'booking_by' => $by,
+            'confirmation_status' => 'legacy_exempt', 'confirmed_at' => null, 'confirmed_by' => null, 'confirmation_note' => null, 'updated_by' => $by])->save();
+        $rounds->project($row, $round);
+        foreach ($guests as $guest) {
+            $guest->forceFill(['issued_at' => Carbon::now(), 'issued_by' => $by, 'updated_at' => Carbon::now(), 'updated_by' => $by])->save();
+        }
+
+        return $round;
+    }
+
+    /** The letter of a hotel that is already booked by letter was sent again: the newest PDF is the booking file. A guest added since is issued too. */
+    public function resend_gl(TrnDinasHotelModel $row, string $path, string $by): TrnDinasBookingRoundModel
+    {
+        $rounds = new DinasBookingRoundService();
+        $rounds->refuse_if_booking_pending($row);
+        $round = $rounds->current_round($row);
+        if (! $round || ! $round->booking_at || $round->canceled_at) {
+            throw DinasRefusal::key('rebook_before_new_gl');
+        }
+        $round->forceFill(['booking_file_path' => $path, 'updated_by' => $by])->save();
+        $rounds->project($row, $round);
+        foreach ($row->passengers()->whereNull('issued_at')->whereHas('passenger', fn ($q) => $q->whereNull('canceled_at'))->get() as $guest) {
+            $guest->forceFill(['issued_at' => Carbon::now(), 'issued_by' => $by, 'updated_at' => Carbon::now(), 'updated_by' => $by])->save();
+        }
+
+        return $round;
     }
 
     // $number_column: nomor_tiket (transport) or nomor_booking (hotel). $path null keeps the current file.

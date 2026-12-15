@@ -500,6 +500,8 @@ class DinasOMController extends BaseController
         $this->answer_refusal(fn () => $service->refuse_unless_om($nik));
         $files = $this->upload_list($request);
         if (! $is_transport) {
+            // The order date of a hotel is the day it is booked (the user, 15-12-2026); an older client may still send one.
+            $tanggal_pesan = $tanggal_pesan === '' ? Carbon::today()->toDateString() : $tanggal_pesan;
             $date = DateTime::createFromFormat('!Y-m-d', $tanggal_pesan);
             if (! $date || $date->format('Y-m-d') !== $tanggal_pesan) {
                 $res['message'] = 'Tanggal pesan is required (YYYY-MM-DD)!';
@@ -515,6 +517,11 @@ class DinasOMController extends BaseController
 
         // Guards before the upload (replace_trn_file exits on a bad file), and again on the locked trip inside the transaction.
         [$row, $trip] = $this->answer_refusal(fn () => $this->find_row($class, $id, false));
+        $this->answer_refusal(function () use ($row): void {
+            if (DinasBookingService::partner_hotel($row)) {
+                throw DinasRefusal::key('partner_hotel_uses_gl');
+            }
+        });
         if ((new DinasRescheduleService())->active($row)) {
             // The offer snapshot keeps the first file path; every file is also recorded on the round, like Book.
             $stored = $this->store_upload_list($files, $trip->id, TrnDinasFileModel::OWNER_ROUND, $is_transport ? 'booked_dinas_transport_file' : 'booked_dinas_hotel_file');
@@ -638,6 +645,9 @@ class DinasOMController extends BaseController
 
         [$row_passenger, $trip] = $this->answer_refusal(fn () => $this->find_row_passenger($class, $row_relation, $id, false));
         $this->answer_refusal(function () use ($service, $trip, $row_passenger, $row_relation, $id_round, $offer_version, $harga, $kode_travel_agent, $travel_agent_text, $operator_text, $kode_operator) {
+            if (DinasBookingService::partner_hotel($row_passenger->{$row_relation})) {
+                throw DinasRefusal::key('partner_hotel_uses_gl');
+            }
             $service->refuse_unless_issuable($trip, $row_passenger->{$row_relation}, $row_passenger);
             (new DinasBookingRoundService())->refuse_unless_confirmed($row_passenger->{$row_relation}, $id_round, $offer_version, $row_passenger, (int) $harga);
             $service->agent_pair($row_passenger->{$row_relation}, $kode_travel_agent, $travel_agent_text, false);
