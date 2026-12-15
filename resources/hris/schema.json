@@ -1011,21 +1011,11 @@
     "master_list": {
      "type": "sel",
      "required": false,
-     "options": [
-      "/jenjang_pendidikan",
-      "/jurusan_pendidikan",
-      "/institusi_pendidikan",
-      "/agama",
-      "/status_pernikahan",
-      "/etnis",
-      "/golongan_darah",
-      "/language",
-      "/language_level",
-      "/skill_group",
-      "/skill_grade",
-      "/kota",
-      "/lokasi"
-     ]
+     "options": []
+    },
+    "multiple": {
+     "type": "bool",
+     "required": false
     },
     "unit": {
      "type": "text",

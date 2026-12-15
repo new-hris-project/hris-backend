@@ -75,16 +75,16 @@ class JobProfileTest extends HrisTestCase
         $this->add(JobProfile::CRITERIA, ['kode' => 'DRIVE', 'nama' => 'Driving licence', 'section' => 'Job Specification', 'input_type' => 'Yes/No', 'urutan' => '200'])->assertStatus(201);
         $jt = fn (array $crit) => $this->add('/posisi', ['kode' => 'JT1', 'nama' => 'Analyst', 'kode_tingkat_jabatan' => 'L1', 'criteria' => json_encode($crit)]);
         $jt(['JS_EXP' => 'three'])->assertStatus(422)->assertJson(['errors' => ['criteria.JS_EXP' => ['Use a number with at most 6 decimals.']]]);
-        $jt(['JS_EDU' => 'PHD'])->assertStatus(422)->assertJson(['errors' => ['criteria.JS_EDU' => ['Choose an active value from the master.']]]);
+        $jt(['JS_EDU' => 'PHD'])->assertStatus(422)->assertJson(['errors' => ['criteria.JS_EDU' => ['This code is not found or not active.']]]);
         $jt(['JS_GENDER' => 'Unknown'])->assertStatus(422)->assertJson(['errors' => ['criteria.JS_GENDER' => ['Choose one of the values in the list.']]]);
         $jt(['DRIVE' => 'Maybe'])->assertStatus(422)->assertJson(['errors' => ['criteria.DRIVE' => ['Use Yes or No.']]]);
         $jt(['NOPE' => 'x'])->assertStatus(422)->assertJson(['errors' => ['criteria.NOPE' => ['This criteria is not active.']]]);
         $jt(['JS_CERT' => str_repeat('x', 256)])->assertStatus(422);
         $this->add('/posisi', ['kode' => 'JT1', 'nama' => 'Analyst', 'kode_tingkat_jabatan' => 'L1', 'js_edu' => 'DIPLOMA'])->assertStatus(422)->assertJsonPath('errors.js_edu.0', 'This field is not known.');
-        // a code of the master is saved as its name, like the other choices of a master
+        // a master criteria keeps the code of the master value
         $r = $jt(['JS_EDU' => 'EDU05', 'JS_EXP' => '3', 'JS_GENDER' => 'Any', 'DRIVE' => 'Yes', 'JD_PURPOSE' => "Line 1\nLine 2"])->assertStatus(201)->json('data');
         $v = json_decode($r['data']['criteria'], true);
-        $this->assertSame('BACHELOR', $v['JS_EDU']);
+        $this->assertSame('EDU05', $v['JS_EDU']);
         $this->assertSame('3', $v['JS_EXP']);
         $this->assertSame('Yes', $v['DRIVE']);
         $this->assertSame("Line 1\nLine 2", $v['JD_PURPOSE']);
@@ -100,7 +100,7 @@ class JobProfileTest extends HrisTestCase
         $v = json_decode($r2['data']['criteria'], true);
         $this->assertSame('Yes', $v['DRIVE']);
         $this->assertSame('5', $v['JS_EXP']);
-        $this->assertSame('BACHELOR', $v['JS_EDU']);
+        $this->assertSame('EDU05', $v['JS_EDU']);
         // the master value that is no longer active stays when it is not changed
         DB::connection('hris')->table('master_records')->where('collection', '/jenjang_pendidikan')->where('record_key', 'EDU05')->update(['status' => 'Inactive']);
         $put($v, 2)->assertOk();
@@ -139,5 +139,81 @@ class JobProfileTest extends HrisTestCase
         $this->api('PUT', "masters/$id", ['version' => 2, 'status' => 'Active', 'data' => ['criteria' => json_encode(['JD_PURPOSE' => ''] + $saved)]])->assertOk();
         $this->assertSame('', json_decode($this->criteria('JT1')['criteria'], true)['JD_PURPOSE']);
         $this->assertNull(app(AuditService::class)->verify()['problem']);
+    }
+
+    public function test_a_master_criteria_offers_the_hris_masters_keeps_codes_and_free_text_stays_free(): void
+    {
+        $this->admin();
+        $this->seedJobProfile();
+        // the masters to choose are the HRIS masters of the schema, not a typed list
+        $cols = collect($this->api('GET', 'masters/collections')->assertOk()->json('data'))->keyBy('collection');
+        $masters = $cols[JobProfile::CRITERIA]['fields']['master_list']['options'];
+        foreach (['/jenjang_pendidikan', '/agama', '/tingkat_jabatan', '/skill_group', '/language', '/institusi_pendidikan'] as $m) {
+            $this->assertContains($m, $masters);
+        }
+        foreach ([JobProfile::CRITERIA, '/ess_shift', '/trn_posisi', '/umr', '/template_gaji'] as $m) {
+            $this->assertNotContains($m, $masters);
+        }
+        $this->raw('/skill_group', 'SG1', ['kode' => 'SG1', 'nama' => 'Welding']);
+        $this->raw('/skill_group', 'SG2', ['kode' => 'SG2', 'nama' => 'Driving']);
+        $this->raw('/skill_group', 'SG3', ['kode' => 'SG3', 'nama' => 'Old skill'], 'Inactive');
+        $c = $this->add(JobProfile::CRITERIA, ['kode' => 'SKILLS', 'nama' => 'Skills', 'section' => 'Job Specification', 'input_type' => 'Master list',
+            'master_list' => '/skill_group', 'multiple' => 'Yes', 'urutan' => '200'])->assertStatus(201)->json('data');
+        $this->assertSame('Yes', $c['data']['multiple']);
+        $this->add(JobProfile::CRITERIA, ['kode' => 'NOTE', 'nama' => 'Note', 'section' => 'Job Specification', 'input_type' => 'Text', 'multiple' => 'Yes', 'urutan' => '210'])
+            ->assertStatus(201)->assertJsonPath('data.data.multiple', 'No');
+
+        $jt = fn (array $crit) => $this->add('/posisi', ['kode' => 'JT1', 'nama' => 'Analyst', 'kode_tingkat_jabatan' => 'L1', 'criteria' => json_encode($crit)]);
+        // several values of the master: each must be an active code
+        $jt(['SKILLS' => 'SG1,NOPE'])->assertStatus(422)->assertJson(['errors' => ['criteria.SKILLS' => ['The code NOPE is not found or not active.']]]);
+        $jt(['SKILLS' => 'SG3'])->assertStatus(422);
+        $jt(['JS_EDU' => 'EDU04,EDU05'])->assertStatus(422)->assertJson(['errors' => ['criteria.JS_EDU' => ['This code is not found or not active.']]]);
+        // a free text criteria takes any text (the education institution, a certification)
+        $r = $jt(['SKILLS' => 'SG2, SG1', 'JS_EDU' => 'EDU04', 'JS_CERT' => 'K3 Umum / any text', 'NOTE' => 'Universitas mana saja'])->assertStatus(201)->json('data');
+        $v = json_decode($r['data']['criteria'], true);
+        $this->assertSame('SG2,SG1', $v['SKILLS']);
+        $this->assertSame('EDU04', $v['JS_EDU']);
+        $this->assertSame('K3 Umum / any text', $v['JS_CERT']);
+        $this->assertSame('Universitas mana saja', $v['NOTE']);
+        // the other apps get the names in the old fields
+        $api = app(\App\Services\Hris\Api\ApiMasters::class)->present(DB::connection('hris')->table('master_records')->find($r['id']));
+        $this->assertSame('DIPLOMA', $api['attributes']->js_edu);
+        $this->assertSame('EDU04', $api['attributes']->job_profile->JS_EDU);
+        $this->assertSame('Driving, Welding', app(JobProfile::class)->named($v)['SKILLS']);
+        // a used master criteria keeps its master
+        $row = DB::connection('hris')->table('master_records')->where('collection', JobProfile::CRITERIA)->where('record_key', 'SKILLS')->first();
+        $this->api('PUT', "masters/{$row->id}", ['version' => $row->version, 'status' => 'Active', 'data' => ['master_list' => '/language']])
+            ->assertStatus(422)->assertJsonPath('errors.master_list.0', 'This criteria has values in 1 job title(s): make it inactive and add a new criteria.');
+        $this->assertNull(app(AuditService::class)->verify()['problem']);
+    }
+
+    public function test_the_migration_maps_the_texts_of_a_master_criteria_to_codes_and_keeps_the_rest(): void
+    {
+        $this->admin();
+        $this->seedJobProfile();
+        $this->raw('/jurusan_pendidikan', 'ACC', ['kode' => 'ACC', 'nama' => 'ACCOUNTING']);
+        $a = $this->raw('/posisi', 'JT1', ['kode' => 'JT1', 'nama' => 'A', 'kode_tingkat_jabatan' => 'L1', 'js_edu' => 'diploma ', 'js_major' => 'ACC', 'js_major_name' => 'ACCOUNTING', 'js_gender' => 'Any', 'js_exp' => '2']);
+        $b = $this->raw('/posisi', 'JT2', ['kode' => 'JT2', 'nama' => 'B', 'kode_tingkat_jabatan' => 'L1', 'js_edu' => 'S3 Abroad']);
+        $c = $this->raw('/posisi', 'JT3', ['kode' => 'JT3', 'nama' => 'C', 'kode_tingkat_jabatan' => 'L1', 'criteria' => json_encode(['JS_EDU' => 'BACHELOR', 'JS_AGE' => '20 - 30'])]);
+        $m = require base_path('database/migrations/hris/2026_12_15_000260_job_profile_master_codes.php');
+        ob_start();
+        $m->up();
+        $out = ob_get_clean();
+        $this->assertStringContainsString('JS_EDU: 2 mapped to a code, 0 already a code, 1 not in the master', $out);
+        $this->assertStringContainsString('JS_MAJOR: 1 mapped to a code', $out);
+        $get = fn (int $id) => DB::connection('hris')->table('master_records')->find($id);
+        $va = JobProfile::values(json_decode($get($a)->data, true));
+        $this->assertSame(['EDU04', 'ACC', 'Any', '2'], [$va['JS_EDU'], $va['JS_MAJOR'], $va['JS_GENDER'], $va['JS_EXP']]);
+        $this->assertSame(2, (int) $get($a)->version);
+        // a text in no master value stays as it was; the record is not changed
+        $this->assertSame('S3 Abroad', JobProfile::values(json_decode($get($b)->data, true))['JS_EDU']);
+        $this->assertSame(1, (int) $get($b)->version);
+        $vc = JobProfile::values(json_decode($get($c)->data, true));
+        $this->assertSame(['EDU05', '20 - 30'], [$vc['JS_EDU'], $vc['JS_AGE']]);
+        // a second run changes nothing
+        ob_start();
+        $m->up();
+        $this->assertStringContainsString('JS_EDU: 0 mapped to a code, 2 already a code, 1 not in the master', ob_get_clean());
+        $this->assertSame(2, (int) $get($a)->version);
     }
 }

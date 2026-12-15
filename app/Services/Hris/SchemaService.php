@@ -57,6 +57,15 @@ class SchemaService
 
     private function all(): array
     {
-        return $this->schema ??= json_decode(file_get_contents(resource_path('hris/schema.json')) ?: throw new RuntimeException('The HRIS schema is missing.'), true, 64, JSON_THROW_ON_ERROR);
+        if ($this->schema === null) {
+            $s = json_decode(file_get_contents(resource_path('hris/schema.json')) ?: throw new RuntimeException('The HRIS schema is missing.'), true, 64, JSON_THROW_ON_ERROR);
+            // the masters a Job Profile Criteria can use are the HRIS masters themselves (the user, 15-12-2026), not a list in the file
+            if (isset($s['collections'][JobProfile::CRITERIA]['fields']['master_list'])) {
+                $s['collections'][JobProfile::CRITERIA]['fields']['master_list']['options'] = JobProfile::masters($s['collections']);
+            }
+            $this->schema = $s;
+        }
+
+        return $this->schema;
     }
 }

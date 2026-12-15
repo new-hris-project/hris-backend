@@ -81,6 +81,8 @@ class ApiMasters
 
     private ?JobLevelRange $range = null;
 
+    private ?JobProfile $jobProfile = null;
+
     private function range(): JobLevelRange
     {
         return $this->range ??= new JobLevelRange;
@@ -114,8 +116,10 @@ class ApiMasters
             // the job profile is the list of Job Profile Criteria (15-12-2026); the old fields keep the values of the starting criteria
             $jp = JobProfile::values($data);
             $data['job_profile'] = (object) $jp;
+            // a master criteria keeps a code; the old fields keep giving the name, as before
+            $named = ($this->jobProfile ??= app(JobProfile::class))->named($jp);
             foreach (JobProfile::START as $code => [$old]) {
-                $data[$old] = $jp[$code] ?? '';
+                $data[$old] = $named[$code] ?? '';
             }
             unset($data['criteria'], $data['js_major_name']);
         }

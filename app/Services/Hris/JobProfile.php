@@ -21,13 +21,38 @@ class JobProfile
 
     public const POSITION = '/posisi';
 
+    /** the criteria, read once for named() */
+    private ?array $all = null;
+
     public const SECTIONS = ['Job Description', 'Job Specification'];
 
     public const TYPES = ['Text', 'Long Text', 'Number', 'Yes/No', 'Choice list', 'Master list'];
 
-    /** the masters a "Master list" criteria can offer: those of the job profile and of a person */
-    public const MASTERS = ['/jenjang_pendidikan', '/jurusan_pendidikan', '/institusi_pendidikan', '/agama', '/status_pernikahan', '/etnis',
-        '/golongan_darah', '/language', '/language_level', '/skill_group', '/skill_grade', '/kota', '/lokasi'];
+    /**
+     * The masters a "Master list" criteria can use (the user, 15-12-2026: "jika yang kita sudah ada master, pakai master kita"):
+     * every HRIS master of the schema with a code and a name, not a list typed here. Lists of dates, of a company, of other
+     * apps' setups and the links between masters (/trn_...) are left out. SchemaService gives these as the choices of the
+     * field master_list, so the form and the server offer the same list.
+     *
+     * @param  array<string, array>  $collections
+     * @return string[]
+     */
+    public static function masters(array $collections): array
+    {
+        $out = [];
+        foreach ($collections as $name => $c) {
+            $f = $c['fields'] ?? [];
+            if ($name === self::CRITERIA || ($c['key'] ?? []) !== ['kode'] || ($c['name'] ?? null) !== 'nama' || ! empty($c['company'])
+                || array_intersect(['start_date', 'tanggal_efektif', 'effective_date'], array_keys($f))
+                || preg_match('~^/(ess_|recruitment|cnb_setting|trn_)~', $name)) {
+                continue;
+            }
+            $out[$name] = (string) ($c['title'] ?? $name);
+        }
+        asort($out, SORT_NATURAL | SORT_FLAG_CASE);
+
+        return array_keys($out);
+    }
 
     /** code => [old field, name, section, input type, choices, master, unit]: the job profile fields before 15-12-2026, in their order */
     public const START = [
@@ -49,7 +74,7 @@ class JobProfile
         return array_merge(array_column(self::START, 0), ['js_major_name']);
     }
 
-    /** @return array<int, array{code:string, name:string, section:string, type:string, choices:string[], master:string, unit:string, order:float, active:bool}> */
+    /** @return array<int, array{code:string, name:string, section:string, type:string, choices:string[], master:string, multiple:bool, unit:string, order:float, active:bool}> */
     public function criteria(bool $activeOnly = true): array
     {
         $rows = DB::connection('hris')->table('master_records')->where('collection', self::CRITERIA)
@@ -59,7 +84,7 @@ class JobProfile
             $d = json_decode((string) $r->data, true) ?: [];
             $out[] = ['code' => (string) $r->record_key, 'name' => (string) ($d['nama'] ?? $r->record_key), 'section' => (string) ($d['section'] ?? ''),
                 'type' => (string) ($d['input_type'] ?? 'Text'), 'choices' => self::lines((string) ($d['choices'] ?? '')),
-                'master' => (string) ($d['master_list'] ?? ''), 'unit' => (string) ($d['unit'] ?? ''), 'order' => (float) ($d['urutan'] ?? 0),
+                'master' => (string) ($d['master_list'] ?? ''), 'multiple' => ($d['multiple'] ?? '') === 'Yes', 'unit' => (string) ($d['unit'] ?? ''), 'order' => (float) ($d['urutan'] ?? 0),
                 'active' => $r->status === 'Active'];
         }
         usort($out, fn ($a, $b) => [array_search($a['section'], self::SECTIONS, true), $a['order'], $a['code']] <=> [array_search($b['section'], self::SECTIONS, true), $b['order'], $b['code']]);
@@ -97,11 +122,112 @@ class JobProfile
         return $v === [] ? '' : json_encode((object) $v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
+    /**
+     * The values with the names of the master values in place of their codes (a code that is not found stays as it is), for
+     * the other apps that read the old fields of a job title as text.
+     *
+     * @param  array<string, string>  $values
+     * @return array<string, string>
+     */
+    public function named(array $values): array
+    {
+        foreach ($this->all ??= $this->criteria(false) as $c) {
+            $v = (string) ($values[$c['code']] ?? '');
+            if ($c['type'] !== 'Master list' || $c['master'] === '' || $v === '') {
+                continue;
+            }
+            $codes = $c['multiple'] ? array_map('trim', explode(',', $v)) : [$v];
+            $names = DB::connection('hris')->table('master_records')->where('collection', $c['master'])->whereIn('record_key', $codes)
+                ->where('status', '!=', 'Deleted')->pluck('name', 'record_key');
+            $values[$c['code']] = implode(', ', array_map(fn ($x) => (string) ($names[$x] ?? $x), $codes));
+        }
+
+        return $values;
+    }
+
+    /**
+     * The code of a master value typed as text before (its code or its name, any case); an active value goes first.
+     *
+     * @param  \Illuminate\Support\Collection<int, object{record_key:string, name:?string, status:string}>  $rows  the rows of the master
+     */
+    public static function codeOf(\Illuminate\Support\Collection $rows, string $text): ?string
+    {
+        $t = mb_strtolower(trim($text));
+        if ($t === '') {
+            return null;
+        }
+        $hit = $rows->filter(fn ($r) => mb_strtolower((string) $r->record_key) === $t)->sortBy(fn ($r) => $r->status === 'Active' ? 0 : 1)->first()
+            ?? $rows->filter(fn ($r) => mb_strtolower(trim((string) $r->name)) === $t)->sortBy(fn ($r) => $r->status === 'Active' ? 0 : 1)->first();
+
+        return $hit ? (string) $hit->record_key : null;
+    }
+
+    /**
+     * The values of the master criteria that were kept as text (a name, or a code in other case) become the code of the master
+     * value (migration of 15-12-2026). A text that is in no master value stays as it is and is counted; nothing is deleted.
+     * The old fields stay too: the value in "criteria" is read first, and the next save empties them.
+     *
+     * @return array<string, array{mapped:int, unmatched:int, kept:int}> per criteria code
+     */
+    public static function toCodes(\Illuminate\Database\ConnectionInterface $db, bool $write): array
+    {
+        $crit = [];
+        foreach ($db->table('master_records')->where('collection', self::CRITERIA)->where('status', '!=', 'Deleted')->get(['record_key', 'data']) as $r) {
+            $d = json_decode((string) $r->data, true) ?: [];
+            if (($d['input_type'] ?? '') === 'Master list' && ($d['master_list'] ?? '') !== '') {
+                $crit[(string) $r->record_key] = [(string) $d['master_list'], ($d['multiple'] ?? '') === 'Yes'];
+            }
+        }
+        $rows = [];
+        foreach (array_unique(array_column($crit, 0)) as $m) {
+            $rows[$m] = $db->table('master_records')->where('collection', $m)->where('status', '!=', 'Deleted')->get(['record_key', 'name', 'status']);
+        }
+        $count = array_fill_keys(array_keys($crit), ['mapped' => 0, 'unmatched' => 0, 'kept' => 0]);
+        foreach ($db->table('master_records')->where('collection', self::POSITION)->where('status', '!=', 'Deleted')->orderBy('id')->get(['id', 'data', 'version']) as $p) {
+            $data = json_decode((string) $p->data, true);
+            if (! is_array($data)) {
+                continue;
+            }
+            $values = self::values($data);
+            $saved = is_string($data['criteria'] ?? null) ? json_decode($data['criteria'], true) : null;
+            $saved = is_array($saved) ? $saved : [];
+            $changed = false;
+            foreach ($crit as $code => [$m, $multiple]) {
+                $v = trim((string) ($values[$code] ?? ''));
+                if ($v === '') {
+                    continue;
+                }
+                $parts = $multiple ? array_values(array_filter(array_map('trim', explode(',', $v)), fn ($x) => $x !== '')) : [$v];
+                $codes = array_map(fn ($x) => self::codeOf($rows[$m], $x), $parts);
+                if (in_array(null, $codes, true)) {
+                    $count[$code]['unmatched']++;
+
+                    continue;
+                }
+                $new = implode(',', array_unique($codes));
+                if ($new === $v && array_key_exists($code, $saved)) {
+                    $count[$code]['kept']++;
+
+                    continue;
+                }
+                $saved[$code] = $new;
+                $count[$code]['mapped']++;
+                $changed = true;
+            }
+            if ($changed && $write) {
+                $data['criteria'] = json_encode((object) $saved, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                $db->table('master_records')->where('id', $p->id)->update(['data' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'version' => $p->version + 1]);
+            }
+        }
+
+        return $count;
+    }
+
     /** A job title: the values are checked by the input type of their criteria; the values of inactive criteria are kept. */
     public function check(string $name, array $data, array $old, array $in): array
     {
         if ($name === self::CRITERIA) {
-            return $this->criteriaRecord($data);
+            return $this->criteriaRecord($data, $old);
         }
         if ($name !== self::POSITION || ! array_key_exists('criteria', $in)) {
             return $data;
@@ -188,13 +314,14 @@ class JobProfile
             'Number' => ['type' => 'num'],
             'Yes/No' => ['type' => 'bool'],
             'Choice list' => ['type' => 'sel', 'options' => $c['choices']],
-            'Master list' => ['type' => 'sel', 'options_from' => $c['master']],
+            // the code of a value of the master is kept (several codes comma separated); the name is shown
+            'Master list' => $c['multiple'] ? ['type' => 'refs', 'ref' => $c['master']] : ['type' => 'ref', 'ref' => $c['master']],
             default => ['type' => 'text'],
         };
     }
 
     /** a criteria: a choice list needs its choices, a master list its master; other types keep neither */
-    private function criteriaRecord(array $d): array
+    private function criteriaRecord(array $d, array $old): array
     {
         $errors = [];
         $type = (string) ($d['input_type'] ?? '');
@@ -215,8 +342,15 @@ class JobProfile
             if ((string) ($d['master_list'] ?? '') === '') {
                 $errors['master_list'][] = 'Choose the master of the list.';
             }
+            // the codes kept by the job titles belong to the master: a used criteria keeps it (make it inactive, add a new one)
+            $was = (string) ($old['master_list'] ?? '');
+            if ($was !== '' && $was !== (string) ($d['master_list'] ?? '') && ($n = $this->used((string) ($old['kode'] ?? '')))) {
+                $errors['master_list'][] = "This criteria has values in {$n} job title(s): make it inactive and add a new criteria.";
+            }
+            $d['multiple'] = ($d['multiple'] ?? '') === 'Yes' ? 'Yes' : 'No';
         } else {
             $d['master_list'] = '';
+            $d['multiple'] = 'No';
         }
         if (isset($d['urutan']) && $d['urutan'] !== '' && (float) $d['urutan'] < 0) {
             $errors['urutan'][] = 'Use an order of 0 or more.';
