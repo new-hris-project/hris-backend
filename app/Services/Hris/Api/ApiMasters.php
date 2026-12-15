@@ -3,6 +3,7 @@
 namespace App\Services\Hris\Api;
 
 use App\Services\Hris\JobLevelRange;
+use App\Services\Hris\JobProfile;
 use Illuminate\Support\Facades\DB;
 
 /** The masters of HRIS in the shape of API v1 (docs/KONTRAK-API-FULL-API.md part 3): code, name, active, updated_at, attributes. */
@@ -110,6 +111,13 @@ class ApiMasters
         }
         if (($r->collection ?? null) === '/posisi') {
             $data['level_groups'] = $this->range()->titleGroups($data['level_start'] ?? null, $data['level_end'] ?? null);
+            // the job profile is the list of Job Profile Criteria (15-12-2026); the old fields keep the values of the starting criteria
+            $jp = JobProfile::values($data);
+            $data['job_profile'] = (object) $jp;
+            foreach (JobProfile::START as $code => [$old]) {
+                $data[$old] = $jp[$code] ?? '';
+            }
+            unset($data['criteria'], $data['js_major_name']);
         }
 
         return ['code' => (string) $r->record_key, 'name' => $r->name, 'parent_code' => $r->parent_key, 'active' => $r->status === 'Active',

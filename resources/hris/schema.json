@@ -928,58 +928,116 @@
      "type": "area",
      "required": false
     },
-    "jd_purpose": {
-     "type": "area",
+    "criteria": {
+     "type": "json",
      "required": false
-    },
-    "jd_resp": {
-     "type": "area",
-     "required": false
-    },
-    "jd_auth": {
-     "type": "area",
-     "required": false
-    },
-    "js_edu": {
-     "type": "sel",
-     "required": false,
-     "options_from": "/jenjang_pendidikan"
-    },
-    "js_major": {
-     "type": "ref",
-     "required": false,
-     "ref": "/jurusan_pendidikan"
-    },
-    "js_exp": {
-     "type": "num",
-     "required": false
-    },
-    "js_skill": {
-     "type": "area",
-     "required": false
-    },
-    "js_cert": {
-     "type": "text",
-     "required": false
-    },
-    "js_age": {
-     "type": "text",
-     "required": false
-    },
-    "js_gender": {
-     "type": "sel",
-     "required": false,
-     "options": [
-      "Any",
-      "Male",
-      "Female"
-     ]
     }
    },
    "extra": [
+    "jd_purpose",
+    "jd_resp",
+    "jd_auth",
+    "js_edu",
+    "js_major",
     "js_major_name",
+    "js_exp",
+    "js_skill",
+    "js_cert",
+    "js_age",
+    "js_gender",
     "jp_status"
    ],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/job_profile_criteria": {
+   "title": "Job Profile Criteria",
+   "menus": {
+    "open": [
+     "/job_profile_criteria",
+     "/posisi",
+     "/organization_design"
+    ],
+    "edit": [
+     "/job_profile_criteria",
+     "/posisi",
+     "/organization_design"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true,
+     "max": 20,
+     "pattern": "/^[A-Za-z0-9._-]+$/",
+     "message": "Use letters, numbers, dot, underscore or dash."
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "section": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Job Description",
+      "Job Specification"
+     ]
+    },
+    "input_type": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Text",
+      "Long Text",
+      "Number",
+      "Yes/No",
+      "Choice list",
+      "Master list"
+     ]
+    },
+    "choices": {
+     "type": "area",
+     "required": false,
+     "max": 5000
+    },
+    "master_list": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "/jenjang_pendidikan",
+      "/jurusan_pendidikan",
+      "/institusi_pendidikan",
+      "/agama",
+      "/status_pernikahan",
+      "/etnis",
+      "/golongan_darah",
+      "/language",
+      "/language_level",
+      "/skill_group",
+      "/skill_grade",
+      "/kota",
+      "/lokasi"
+     ]
+    },
+    "unit": {
+     "type": "text",
+     "required": false,
+     "max": 50
+    },
+    "urutan": {
+     "type": "num",
+     "required": true
+    }
+   },
+   "extra": [],
    "name": "nama",
    "parent": null,
    "from": null,

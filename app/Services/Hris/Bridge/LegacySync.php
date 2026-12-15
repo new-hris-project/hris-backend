@@ -3,6 +3,7 @@
 namespace App\Services\Hris\Bridge;
 
 use App\Services\Hris\HrisTime;
+use App\Services\Hris\JobProfile;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -68,7 +69,7 @@ class LegacySync
                 ['check_so', fn ($r) => ($r->data['check_so'] ?? '') === 'Yes' ? 1 : 0]])],
             "$m.mst_posisi" => ['/posisi', $plain('/posisi', [['kode_tingkat_jabatan_awal', fn ($r) => $r->data['level_start'] ?? null],
                 ['kode_tingkat_jabatan_akhir', fn ($r) => $r->data['level_end'] ?? null]])],
-            "$m.mst_posisi_detail" => ['/posisi', fn ($r) => ['id' => $r->id, 'kode_posisi' => $r->record_key, 'main_desc' => $r->data['jd_purpose'] ?? null, 'job_desc' => $r->data['jd_resp'] ?? null]],
+            "$m.mst_posisi_detail" => ['/posisi', fn ($r) => ['id' => $r->id, 'kode_posisi' => $r->record_key, 'main_desc' => JobProfile::values($r->data)['JD_PURPOSE'] ?? null, 'job_desc' => JobProfile::values($r->data)['JD_RESP'] ?? null]],
             "$t.trn_hari_libur" => ['/trn_hari_libur', fn ($r) => ['id' => $r->id, 'date' => $r->data['tanggal'] ?? null, 'deskripsi' => $r->data['deskripsi'] ?? $r->name]],
             // the old ids of the departments, as the org positions point to them
             "$t.trn_department" => ['/trn_department', fn ($r) => ['id' => $r->data['id_trn_department'] ?? $r->id] + $r->data],

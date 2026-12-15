@@ -7,6 +7,7 @@ use App\Services\Hris\AccessService;
 use App\Services\Hris\AuditService;
 use App\Services\Hris\FieldRules;
 use App\Services\Hris\HrisTime;
+use App\Services\Hris\JobProfile;
 use App\Services\Hris\Payroll\Q;
 use App\Services\Hris\RecruitmentSetup;
 use App\Services\Hris\SalaryVault;
@@ -122,6 +123,7 @@ class MasterController extends HrisController
 
         return $this->ok($this->atomic(function () use ($v, $name, $c, $me) {
             $data = $this->sparepart($name, app(RecruitmentSetup::class)->check($name, $this->rules->check($c['fields'], $v['data'])));
+            $data = app(JobProfile::class)->check($name, $data, [], $v['data']);
             $this->inScope($me, $c, $data);
             $key = $this->key($c, $data);
             $this->salaryItem($name, $data, $key);
@@ -154,6 +156,7 @@ class MasterController extends HrisController
             $old = $this->opened($row);
             $this->inScope($me, $c, $old);
             $data = $this->sparepart($name, app(RecruitmentSetup::class)->check($name, $this->rules->check($c['fields'], $v['data'], $old)));
+            $data = app(JobProfile::class)->check($name, $data, $old, $v['data']);
             $this->inScope($me, $c, $data);
             $this->salaryItem($name, $data, (string) $row->record_key);
             $this->pphTemplateKept($name, $data, $old);
@@ -201,6 +204,10 @@ class MasterController extends HrisController
             }
             if ($this->db()->table('master_records')->where('collection', $name)->where('parent_key', $row->record_key)->where('status', '!=', 'Deleted')->exists()) {
                 throw new HrisStop(409, 'USED', 'This record has records under it. Make it Inactive instead.');
+            }
+            // a criteria of the job profile is used when a job title has a value for it (15-12-2026)
+            if ($name === JobProfile::CRITERIA && ($n = app(JobProfile::class)->used((string) $row->record_key))) {
+                throw new HrisStop(409, 'USED', "This criteria has a value in $n job title(s), so it cannot be deleted. Make it Inactive instead.");
             }
             if ($where = $this->usage->master($name, (string) $row->record_key, (int) $row->id)) {
                 throw new HrisStop(409, 'USED', "This record is already used ($where), so it cannot be deleted. Make it Inactive instead.");
@@ -642,6 +649,10 @@ class MasterController extends HrisController
     {
         $r = (array) $row;
         $r['data'] = $this->opened($row);
+        if ($row->collection === JobProfile::POSITION) {
+            // the job profile with the values of the old fields that were not saved again (15-12-2026)
+            $r['data']['criteria'] = JobProfile::shown($r['data']);
+        }
         foreach ($c['fields'] as $k => $f) {
             if (! empty($f['secret'])) {
                 $x = $r['data'][$k] ?? null;
