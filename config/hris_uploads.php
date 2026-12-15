@@ -75,6 +75,18 @@ return [
         ]]],
     ],
 
+    // Performance Allowance Rate (Exceptions): one rate per employee and month, Open until approved (the user, 15-12-2026)
+    'tp-ik-rate' => [
+        'menu' => '/tp_ik_rate', 'title' => 'Performance Allowance Rate (Exceptions)', 'handler' => 'module', 'collection' => '/tp_ik_rate',
+        'notes' => ['One row per employee and month. It is saved as Open and needs the approval of the menu, like the form.'],
+        'sheets' => ['Upload' => ['columns' => [
+            'employee_no' => $emp,
+            'period' => ['Period (yyyy-mm)', 'period', true],
+            'tp_rate' => ['TP Rate (%)', 'num', true],
+            'ik_rate' => ['IK Rate (%)', 'num', true],
+        ]]],
+    ],
+
     'pph-income' => [
         'menu' => '/pph_income_master', 'title' => 'PPh-21 Income Master', 'handler' => 'pph_income',
         'notes' => ['One row per amount: employee, year, month, method and PPh item. The rows of one employee and year are one record, Open, waiting for approval, like the form.',

@@ -12,8 +12,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 
 /**
- * Server uploads of Personal Data Center, BPJS TK and BPJS Kesehatan Membership, Employee Bank Account, C&B Diary and
- * PPh-21 Income Master (the user, 15-12-2026). The Upload button of the menu decides who may download the template and
+ * Server uploads of Personal Data Center, BPJS TK and BPJS Kesehatan Membership, Employee Bank Account, C&B Diary,
+ * Performance Allowance Rate (Exceptions) and PPh-21 Income Master (the user, 15-12-2026). The Upload button of the menu decides who may download the template and
  * upload. The screen reads the Excel file and sends its rows; here every row is turned into the request of the form and
  * sent through the form's own action, so the rules, the status flow (Personal Data Change, Open and approval) and the audit
  * rows are those of the form. All rows are checked; one problem and nothing is saved (one transaction), and every problem
@@ -170,6 +170,13 @@ class UploadController extends HrisController
                         $this->problem($r, $key, $c[0].' "'.$v.'" is not a date dd-mm-yyyy.');
                     }
                     $v = $d ?? $v;
+                    break;
+                case 'period':
+                    // a month: yyyy-mm, mm-yyyy (also with / or .) or a date of that month
+                    if (preg_match('/^(\d{4})[-\/.](\d{1,2})(?:[-\/.]\d{1,2})?$/', $v, $x) || preg_match('/^(?:\d{1,2}[-\/.])?(\d{1,2})[-\/.](\d{4})$/', $v, $x)) {
+                        [$y, $m] = strlen($x[1]) === 4 ? [(int) $x[1], (int) $x[2]] : [(int) $x[2], (int) $x[1]];
+                        $v = $m >= 1 && $m <= 12 ? sprintf('%04d-%02d', $y, $m) : $v;
+                    }
                     break;
                 case 'yesno':
                     $y = ['yes' => 'Yes', 'y' => 'Yes', 'ya' => 'Yes', 'true' => 'Yes', '1' => 'Yes', 'no' => 'No', 'n' => 'No', 'tidak' => 'No', 'false' => 'No', '0' => 'No'][mb_strtolower($v)] ?? null;

@@ -191,5 +191,20 @@ class UploadImportTest extends HrisTestCase
         $this->api('GET', 'uploads/pdc/template')->assertOk();
         $this->api('GET', 'uploads/nothing/template')->assertStatus(404);
         $this->assertSame(0, $this->changes());
+        $this->upload('tp-ik-rate', ['Upload' => [2 => ['employee_no' => 'E1', 'period' => '2026-11', 'tp_rate' => '1', 'ik_rate' => '1']]])->assertStatus(403);
+    }
+
+    public function test_performance_allowance_rate_exceptions_upload_runs_the_rules_of_the_form(): void
+    {
+        $this->assertSame(['employee_no', 'period', 'tp_rate', 'ik_rate'], array_column($this->api('GET', 'uploads/tp-ik-rate/template')->assertOk()->json('data.sheets.0.columns'), 'key'));
+        $rows = [2 => ['employee_no' => 'E1', 'period' => '11-2026', 'tp_rate' => '2.5', 'ik_rate' => '1'], 3 => ['employee_no' => 'E2', 'period' => '2026-12', 'tp_rate' => '3', 'ik_rate' => '0']];
+        // the same employee and month twice (rule of the form), and a rate that is not a number: nothing is saved
+        $p = collect($this->upload('tp-ik-rate', ['Upload' => $rows + [4 => ['period' => '2026-11'] + $rows[2], 5 => ['ik_rate' => 'abc'] + $rows[3]]])->assertStatus(422)->json('problems'));
+        $this->assertSame([[4, 'Period (yyyy-mm)'], [5, 'IK Rate (%)']], $p->map(fn ($x) => [$x['row'], $x['column']])->all());
+        $this->assertSame(0, DB::connection('hris')->table('module_records')->where('collection', '/tp_ik_rate')->count());
+        $this->upload('tp-ik-rate', ['Upload' => $rows])->assertOk()->assertJsonPath('data.saved', 2);
+        $recs = DB::connection('hris')->table('module_records')->where('collection', '/tp_ik_rate')->get();
+        $this->assertSame(['Open'], $recs->pluck('status')->unique()->values()->all());
+        $this->assertSame(['2026-11', '2026-12'], $recs->map(fn ($r) => app(\App\Services\Hris\ModuleStore::class)->fields($r)['period'])->sort()->values()->all());
     }
 }
