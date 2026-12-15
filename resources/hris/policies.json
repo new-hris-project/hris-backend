@@ -195,6 +195,18 @@
      "Basic salary and recurring allowances"
     ]
    },
+   "check_pct": {
+    "type": "sel",
+    "options": [
+     "5",
+     "10",
+     "15",
+     "20",
+     "25",
+     "30",
+     "50"
+    ]
+   },
    "defer_leave": {
     "type": "sel",
     "options": [
