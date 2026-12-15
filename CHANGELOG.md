@@ -140,6 +140,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **pph-income:** the Income Master of months before the payroll is allowed while later TER months are posted; refused only by the months themselves, December, the resign month or a posted final (company move) - December 2026: Jan-Apr income of 33 employees who came in May (the user, 13-12-2026)
 - **letterhead:** the Letterhead logo is a picture field (PNG, JPG or WebP up to 300 KB) instead of text of 255 characters, so a real logo can be saved (team Evan, 14-12-2026)
 - **medical:** Revise keeps the claim lines that were already there
+- **dinas:** cancel a trip from HRIS without the old employee table
 
 ### Other
 
