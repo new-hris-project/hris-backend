@@ -169,6 +169,19 @@ class ApiPublicDataTest extends HrisTestCase
             $r = $this->v1('portal', 'POST', 'payroll/memberships', ['payroll_location_code' => 'OTHER'] + $body)->assertOk();
             $this->assertNull($r->json('data.tax_office'));
             $this->assertStringContainsString('No KPP matches', (string) $r->json('data.errors.tax_office'));
+            // BPJS Kesehatan by Employee Type (15-12-2026): the type of a "Not registered" combination gets no BU, another type does
+            $kes = [['npp' => 'ZZKES', 'co' => [], 'loc' => [], 'ploc' => [], 'lvl' => ['ZZL1']], ['none' => 'Yes', 'co' => [], 'loc' => [], 'ploc' => [], 'lvl' => [], 'typ' => ['ZZMGG'], 'reason' => '']];
+            $db->table('master_records')->insert(['collection' => '/npp_bpjs_kes', 'record_key' => 'ZZKES', 'name' => 'SAMPLE BU KES', 'status' => 'Active', 'version' => 1, 'created_at' => $now, 'data' => json_encode(['kode_perusahaan' => 'ZZC1'])]);
+            $db->table('module_records')->where('collection', '_setting')->where('record_key', 'nppKesMem')->update($store->columns('_setting', 'nppKesMem', ['value' => $kes]));
+            $r = $this->v1('portal', 'POST', 'payroll/memberships', ['employee_type_code' => 'ZZMGG'] + $body)->assertOk();
+            $this->assertNull($r->json('data.bpjs_health'));
+            $this->assertSame('not_registered', $r->json('data.errors.bpjs_health'));
+            $this->assertSame('ZZTK', $r->json('data.bpjs_employment.code'));
+            foreach ([['employee_type_code' => 'ZZPMN'], []] as $type) {
+                $r = $this->v1('portal', 'POST', 'payroll/memberships', $type + $body)->assertOk();
+                $this->assertSame('ZZKES', $r->json('data.bpjs_health.code'));
+                $this->assertNull($r->json('data.errors.bpjs_health'));
+            }
             $this->v1('portal', 'POST', 'payroll/memberships', ['company_code' => ''])->assertStatus(400)->assertJsonPath('error.fields.company_code', 'required');
             $this->v1('api-ess', 'POST', 'payroll/memberships', $body)->assertStatus(403);
         } finally {

@@ -93,6 +93,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **attendance-penalty:** by ESS attendance code (days of the cut-off with that code), base item divided by a policy divisor (default 25) for every employee; paid attendance by attendance code (UAT 14-12-2026)
 - **dinas:** a rental car is issued directly, without Book and requester confirmation
 - **recruitment:** placement check before an Offering and psychotest report as PDF
+- **recruitment:** memberships by employee type, and a Magang needs its Not registered rule before VP HR
 
 ### Changed
 

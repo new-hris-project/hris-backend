@@ -217,17 +217,18 @@ class PublicDataController extends Controller
     }
 
     /**
-     * POST payroll/memberships {company_code, location_code, payroll_location_code, job_level_code}: the KPP, BU BPJS TK, BU BPJS
+     * POST payroll/memberships {company_code, location_code, payroll_location_code, job_level_code, employee_type_code}: the KPP, BU BPJS TK, BU BPJS
      * Kesehatan and PPh 21 template HRIS gives an employee of that job (Evan team, 12-12-2026; the C&B proposal of the portal uses
      * the HRIS rules instead of its own mapping). The same rules as New Employee and PCN (Membership: KPP Master › Members,
      * BU BPJS TK › Members, BU BPJS Kesehatan › Members, PPh 21 Template › Members). Per kind {code, name} or null with the
-     * reason in errors (no setting yet, nothing matches, a company in more than one PPh template).
+     * reason in errors (no setting yet, nothing matches, a company in more than one PPh template). bpjs_health "not_registered": a
+     * "Not registered" combination matches (e.g. every Magang), so the employee gets no BPJS Kesehatan (15-12-2026).
      */
     public function memberships(Request $r): JsonResponse
     {
         $job = [];
         $fields = [];
-        foreach (['company_code' => true, 'location_code' => false, 'payroll_location_code' => false, 'job_level_code' => false] as $k => $needed) {
+        foreach (['company_code' => true, 'location_code' => false, 'payroll_location_code' => false, 'job_level_code' => false, 'employee_type_code' => false] as $k => $needed) {
             $v = $r->input($k);
             if ($v !== null && (! is_scalar($v) || mb_strlen((string) $v) > 60)) {
                 $fields[$k] = 'invalid';
@@ -239,7 +240,7 @@ class PublicDataController extends Controller
         if ($fields) {
             return ApiClients::error(400, 'bad_request', 'company_code is required; the codes are text', $fields);
         }
-        $e = ['company' => $job['company_code'], 'location' => $job['location_code'], 'payroll_location' => $job['payroll_location_code'], 'level' => $job['job_level_code']];
+        $e = ['company' => $job['company_code'], 'location' => $job['location_code'], 'payroll_location' => $job['payroll_location_code'], 'level' => $job['job_level_code'], 'type' => $job['employee_type_code']];
         $masters = ['KPP' => '/kpp', 'BPJS_EMPLOYMENT' => '/npp_bpjs_tk', 'BPJS_HEALTH' => '/npp_bpjs_kes'];
         $keys = ['KPP' => 'tax_office', 'BPJS_EMPLOYMENT' => 'bpjs_employment', 'BPJS_HEALTH' => 'bpjs_health'];
         $out = $errors = [];
@@ -247,7 +248,7 @@ class PublicDataController extends Controller
             try {
                 $code = Membership::resolve($e, [$kind])[$kind] ?? null;
                 if ($code === null) {
-                    $errors[$keys[$kind]] = 'not_set';
+                    $errors[$keys[$kind]] = $kind === 'BPJS_HEALTH' && Membership::notRegistered($e) !== null ? 'not_registered' : 'not_set';
                 }
             } catch (HrisStop $x) {
                 [$code, $errors[$keys[$kind]]] = [null, $x->getMessage()];

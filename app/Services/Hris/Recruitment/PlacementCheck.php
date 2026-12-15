@@ -65,6 +65,13 @@ final class PlacementCheck
                 }
             }
         }
+        // every Magang joins without BPJS Kesehatan (the user, 15-12-2026): without the rule HRIS would register the employee and charge it
+        $why = $p['location'] === '' ? [] : array_filter($p['types'], fn ($t) => $this->magang((string) $t) && Membership::notRegistered($e + ['type' => (string) $t]) === null);
+        if ($why) {
+            $out = array_values(array_filter($out, fn ($x) => $x['kode'] !== 'bpjs_kes'));
+            $add('bpjs_kes_magang', 'BPJS Kesehatan', 'Kandidat Magang tidak didaftarkan BPJS Kesehatan, tetapi aturannya belum ada di HRIS, jadi iurannya masih dihitung. '
+                .'Tambahkan kombinasi "Not registered" untuk Employee Type '.implode('/', $why)." (perusahaan {$p['company']} atau semua).", 'BU BPJS Kesehatan › Members › Not registered');
+        }
         try {
             Membership::pphTemplate($p['company']);
         } catch (HrisStop) {
@@ -88,6 +95,13 @@ final class PlacementCheck
         }
 
         return false;
+    }
+
+    /** Magang by its code or by its name in the Employee Type master */
+    private function magang(string $type): bool
+    {
+        return $type !== '' && ($type === 'MGN' || preg_match('/\bmagang\b/i', (string) DB::connection('hris')->table('master_records')
+            ->where('collection', '/tipe_karyawan')->where('record_key', $type)->value('name')) === 1);
     }
 
     private function template(array $p, callable $add): void

@@ -38,6 +38,7 @@ class PlacementCheckTest extends HrisTestCase
     private function setting(string $key, array $value): void
     {
         $cols = app(\App\Services\Hris\ModuleStore::class)->columns('_setting', $key, [], ['value' => $value]);
+        DB::connection('hris')->table('module_records')->where('collection', '_setting')->where('record_key', $key)->delete();
         DB::connection('hris')->table('module_records')->insert($cols + ['collection' => '_setting', 'record_key' => $key, 'status' => 'Active', 'created_at' => HrisTime::now()]);
     }
 
@@ -79,6 +80,20 @@ class PlacementCheckTest extends HrisTestCase
         $this->assertSame([], $this->codes());                          // permanent: the probation type fits
         $this->assertSame([], $this->codes(['types' => ['MGN']]));      // not registered by its type
         $this->assertSame(['bpjs_kes'], $this->codes(['types' => ['CON']]));
+    }
+
+    public function test_a_magang_needs_the_not_registered_rule_of_bpjs_kesehatan(): void
+    {
+        $this->master('/npp_bpjs_kes', 'N1', ['kode_perusahaan' => 'ZZ1']);
+        $bu = ['npp' => 'N1', 'co' => ['ZZ1']];
+        $rule = ['npp' => '', 'none' => 'Yes', 'reason' => 'R1', 'typ' => ['MGN']];
+        $this->setting('nppKesMem', [$bu]);
+        $this->assertSame(['bpjs_kes_magang'], $this->codes(['types' => ['MGN']]));
+        $this->assertSame([], $this->codes(['types' => ['CON']]));
+        $this->setting('nppKesMem', [$bu, $rule + ['co' => ['ZZ2']]]);      // a rule of another company does not help
+        $this->assertSame(['bpjs_kes_magang'], $this->codes(['types' => ['MGN']]));
+        $this->setting('nppKesMem', [$bu, $rule]);
+        $this->assertSame([], $this->codes(['types' => ['MGN']]));
     }
 
     public function test_the_template_hris_would_use_must_be_the_one_of_the_proposal(): void

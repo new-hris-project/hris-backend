@@ -90,10 +90,10 @@ class DevelopmentTest extends HrisTestCase
             $id = $made->json('data.id');
             $this->assertMatchesRegularExpression('/^TD\d{6}\d{4}$/', $id);
             $this->assertSame([$id.'-01', $id.'-02'], array_column($made->json('data.talent_development_targets'), 'id'));
-            $this->assertNull(DB::table('talent_development.trn_idp')->where('id', $id)->value('id'));
+            $this->assertNull(DB::table('talent_development_api.trn_idp')->where('id', $id)->value('id'));
 
             // the staff logs target 01 in mobile ESS
-            DB::table('talent_development.trn_talent_development_actual')->insert(['id' => $id.'-01-T', 'talent_development_target_id' => $id.'-01', 'actual_date' => '2026-12-10', 'deskripsi' => 'done']);
+            DB::table('talent_development_api.trn_talent_development_actual')->insert(['id' => $id.'-01-T', 'talent_development_target_id' => $id.'-01', 'actual_date' => '2026-12-10', 'deskripsi' => 'done']);
             $first = $t(['id' => $id.'-01']);
             $this->api('PUT', "development/talent_development/$id", $body([$t(['id' => $id.'-02'])]))->assertStatus(400)->assertJsonFragment(['success' => false]);
             $this->api('PUT', "development/talent_development/$id", $body([$t(['id' => $id.'-01', 'target' => 'Changed'])]))->assertStatus(400);
@@ -128,7 +128,7 @@ class DevelopmentTest extends HrisTestCase
             $this->hrisMaster('/lokasi_group', (string) $loc->kode_lokasi_grup, 'Group Test');
             $this->hrisMaster('/lokasi', (string) $place, 'Location Test', ['kode_lokasi_grup' => (string) $loc->kode_lokasi_grup]);
         }
-        $codes = DB::table('talent_development.mst_kompetensi_pdr')->pluck('kode')->all();
+        $codes = DB::table('talent_development_api.mst_kompetensi_pdr')->pluck('kode')->all();
         if (! $leader || ! $staff || ! $place || ! $codes) {
             $this->markTestSkipped('The local databases have no two active employees, no location with a group or no PDR competency.');
         }
@@ -155,13 +155,13 @@ class DevelopmentTest extends HrisTestCase
             $this->api('POST', 'development/pdr', $body(['details' => $scores(6)]))->assertStatus(400);
 
             $id = $this->api('POST', 'development/pdr', $body())->assertOk()->assertJsonPath('data.average', 4)->json('data.id');
-            $this->assertSame(count($codes), DB::table('talent_development.trn_pdr_detail')->where('id_trn_pdr', $id)->count());
+            $this->assertSame(count($codes), DB::table('talent_development_api.trn_pdr_detail')->where('id_trn_pdr', $id)->count());
             $this->api('POST', 'development/pdr', $body(['predikat' => 'Star Performer']))->assertStatus(400);   // one per staff per year
             $this->api('PUT', "development/pdr/$id", $body(['year' => 2024, 'predikat' => 'Star Performer', 'details' => $scores(5)]))->assertOk()
                 ->assertJsonPath('data.year', 2024)->assertJsonPath('data.average', 5);
             $this->assertSame([$id], array_column($this->api('GET', 'development/pdr?year=2024&predikat=Star+Performer&text='.$staff)->json('data'), 'id'));
             $this->api('DELETE', "development/pdr/$id")->assertOk();
-            $this->assertSame(0, DB::table('talent_development.trn_pdr_detail')->where('id_trn_pdr', $id)->count());
+            $this->assertSame(0, DB::table('talent_development_api.trn_pdr_detail')->where('id_trn_pdr', $id)->count());
             $this->api('GET', "development/pdr/$id")->assertNotFound();
         } finally {
             DB::rollBack();
