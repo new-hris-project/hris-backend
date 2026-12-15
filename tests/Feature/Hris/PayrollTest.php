@@ -873,6 +873,50 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertStringContainsString('Paid in more than one month', $why());
     }
 
+    public function test_one_employee_of_a_paid_month_is_canceled_calculated_again_and_paid_alone(): void
+    {
+        // the user, 15-12-2026: cancel transfer / payment, unpost and ungenerate one employee; transfer and payment per employee too
+        $db = DB::connection('hris');
+        $a = $this->employee('E1');
+        $b = $this->employee('E2', '5000000');
+        $run = $this->generate()->assertOk()->json('data.id');
+        $this->act($run, 'post')->assertOk();
+        $this->act($run, 'transfer', ['date' => '2026-11-25'])->assertOk();
+        $this->act($run, 'pay', ['date' => '2026-11-26'])->assertOk()->assertJsonPath('data.status', 'Paid');
+        $pay = fn (string $no) => collect($this->api('GET', "payroll/runs/$run/results?limit=10")->assertOk()->json('data.rows'))->firstWhere('employee_no', $no)['payment']['Upah'] ?? null;
+        $this->assertSame(['Paid', 'Paid'], [$pay('E1'), $pay('E2')]);
+        // the whole month still needs its payment canceled; one employee needs his own payment and transfer canceled
+        $this->act($run, 'unpost')->assertStatus(409);
+        $this->act($run, 'unpost', ['employees' => [$a]])->assertStatus(409)->assertJson(['code' => 'PAID']);
+        $this->act($run, 'cancel-transfer', ['employees' => [$a]])->assertStatus(409);
+        $this->act($run, 'cancel-payment', ['employees' => [$a]])->assertOk()->assertJsonPath('data.employees', 1)->assertJsonPath('data.status', 'Paid');
+        $this->assertSame(['Transferred', 'Paid'], [$pay('E1'), $pay('E2')]);
+        $this->act($run, 'cancel-transfer', ['employees' => [$a]])->assertOk()->assertJsonPath('data.status', 'Paid');
+        $this->assertNull($pay('E1'));
+        // E1 alone: unpost, ungenerate, generate, post; the month stays Paid for E2
+        $this->act($run, 'unpost', ['employees' => [$a]])->assertOk()->assertJsonPath('data.status', 'Paid');
+        $this->act($run, 'unpost', ['employees' => [$b]])->assertStatus(409);
+        $this->act($run, 'ungenerate', ['employees' => [$a]])->assertOk()->assertJsonPath('data.status', 'Paid');
+        $this->generate('2026-11', ['employees' => ['E1']])->assertOk()->assertJsonPath('data.employees', 1);
+        $this->act($run, 'post', ['employees' => [$a]])->assertOk()->assertJsonPath('data.status', 'Paid');
+        $this->act($run, 'transfer', ['date' => '2026-11-30', 'employees' => [$a, $b]])->assertOk()->assertJsonPath('data.employees', 1);
+        $this->act($run, 'transfer', ['date' => '2026-11-30', 'employees' => [$b]])->assertStatus(422);
+        $this->act($run, 'pay', ['date' => '2026-11-30', 'employees' => [$a]])->assertOk()->assertJsonPath('data.employees', 1);
+        $this->assertSame(['Paid', 'Paid'], [$pay('E1'), $pay('E2')]);
+        $this->assertCount(1, $this->api('GET', "payroll/runs/$run/bank-file?employees=$a")->assertOk()->json('data'));
+        // every payment canceled one by one: the month goes back to Transferred and then to Posted
+        $this->act($run, 'cancel-payment', ['employees' => [$a, $b]])->assertOk()->assertJsonPath('data.status', 'Transferred');
+        $this->act($run, 'cancel-transfer', ['employees' => [$a, $b]])->assertOk()->assertJsonPath('data.status', 'Posted');
+        $this->assertSame('Posted', $db->table('payroll_runs')->where('id', $run)->value('status'));
+        $this->assertNull($db->table('payroll_runs')->where('id', $run)->value('transfer_date'));
+        // and per employee from a posted month: the first transfer makes the month Transferred
+        $this->act($run, 'transfer', ['date' => '2026-11-25', 'employees' => [$b]])->assertOk()->assertJsonPath('data.status', 'Transferred');
+        // nothing transferred waits: the month is Paid; E1 can still be transferred and paid alone
+        $this->act($run, 'pay', ['date' => '2026-11-26', 'employees' => [$b]])->assertOk()->assertJsonPath('data.status', 'Paid');
+        $this->act($run, 'transfer', ['date' => '2026-11-25', 'employees' => [$a]])->assertOk();
+        $this->act($run, 'pay', ['date' => '2026-11-26', 'employees' => [$a]])->assertOk()->assertJsonPath('data.status', 'Paid');
+    }
+
     public function test_a_termination_known_when_the_first_salary_after_it_is_processed_makes_that_month_final(): void
     {
         // joined after the October cut-off and resigned in October: first paid in November, the termination is known, November is final (the user, 15-12-2026)

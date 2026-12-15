@@ -20,6 +20,9 @@ class PayrollService
 {
     public const OPEN = ['Processed', 'Posted'];
 
+    /** The statuses of a payment that is still prepared or paid (not canceled). */
+    public const ACTIVE = ['Prepared', 'Paid', 'Not paid'];
+
     public const NO_SALARY = 'No salary data: no basic salary and no posted Salary Decision up to this month. The payroll is not processed; post a Salary Decision first.';
 
     /** @var array<int, array{employee_no:string, message:string}> employees whose calculation failed in the last generate */
@@ -54,7 +57,7 @@ class PayrollService
         $next = $limit !== null && count($all) > $limit ? $all[$limit - 1] : null;
         $ids = $this->lock($limit !== null ? array_slice($all, 0, $limit) : $all);
         $run = $this->run($type, $code, $period, $user);
-        $this->mayChange($run);
+        $this->mayChange($run, $numbers === null ? null : $ids);
         // a month whose employees are all posted is finished: Generate there added the new employees of a later month (user, 03-12-2026)
         // Generate of chosen employees still works for those of them who are not posted, e.g. one employee who was unposted and
         // ungenerated in a posted month (the user, 10-12-2026)
@@ -296,10 +299,17 @@ class PayrollService
      * after it. Non Upah is the income of the salary components of the type Non Upah; Upah is the take home pay without it,
      * so every deduction comes from Upah. THR is one part (All).
      */
-    public function transfer(object $user, object $run, string $date, ?string $part = null): int
+    public function transfer(object $user, object $run, string $date, ?string $part = null, ?array $employees = null): int
     {
         $part = $this->part($run, $part);
-        if ($part === 'Non Upah') {
+        $chosen = null;
+        if ($employees !== null) {
+            // chosen employees (the user, 15-12-2026): a posted month, or one already transferred or paid (e.g. one employee calculated
+            // again); Non Upah after the Upah transfer of the month. Who already has a transfer of the part is skipped
+            [$run, $ids] = $this->some($user, $run, $employees, $part === 'Non Upah' ? ['Transferred', 'Paid'] : ['Posted', 'Transferred', 'Paid']);
+            $done = $this->employeePayments($run, $ids, self::ACTIVE, $part)->pluck('r.employee_id')->all();
+            $chosen = array_values(array_diff($ids, $done));
+        } elseif ($part === 'Non Upah') {
             $run = $this->whole($user, $run, ['Transferred', 'Paid']);
             if ($run->nu_transfer_date !== null) {
                 throw new HrisStop(409, 'STATUS', 'The Non Upah transfer is already prepared.');
@@ -310,7 +320,10 @@ class PayrollService
         if ($run->type === 'THR' && ($this->runOpt($run)['pay'] ?? 'Cash') === 'Monthly') {
             throw new HrisStop(409, 'MONTHLY', 'This THR is paid with the monthly salary (Payment Monthly), so it has no transfer of its own.');
         }
-        $rows = $this->results($run)->get(['id', 'employee_id', 'totals_encrypted']);
+        $rows = $this->results($run)->when($chosen !== null, fn ($q) => $q->whereIn('employee_id', $chosen)->where('payroll_results.status', 'Posted'))->get(['id', 'employee_id', 'totals_encrypted']);
+        if ($chosen !== null && $rows->isEmpty()) {
+            throw new HrisStop(422, 'EMPTY', 'There is nothing to transfer: the chosen employees are not posted or already have a '.$part.' transfer.');
+        }
         $nonWage = $part === 'All' ? [] : $this->nonWageItems();
         $today = HrisTime::today();
         $accounts = $this->db()->table('employee_bank_accounts')->whereIn('employee_id', $rows->pluck('employee_id'))->where('is_active', true)->where('effective_from', '<=', $today)
@@ -336,14 +349,37 @@ class PayrollService
                 'created_at' => HrisTime::now(), 'created_by' => $user->id]);
             $n++;
         }
+        if ($chosen !== null) {
+            $this->touch($run, $user, $part === 'Non Upah' ? ($run->nu_transfer_date === null ? ['nu_transfer_date' => $date] : [])
+                : ($run->status === 'Posted' ? ['status' => 'Transferred', 'transfer_date' => $date] : []), true);
+
+            return $n;
+        }
         $this->touch($run, $user, $part === 'Non Upah' ? ['nu_transfer_date' => $date] : ['status' => 'Transferred', 'transfer_date' => $date], true);
 
         return $n;
     }
 
-    public function cancelTransfer(object $user, object $run, ?string $part = null): int
+    public function cancelTransfer(object $user, object $run, ?string $part = null, ?array $employees = null): int
     {
         $part = $this->part($run, $part);
+        if ($employees !== null) {
+            [$run, $ids] = $this->some($user, $run, $employees, ['Transferred', 'Paid']);
+            $paid = $this->employeePayments($run, $ids, ['Paid', 'Not paid'], $part)->distinct()->pluck('e.employee_no')->all();
+            if ($paid) {
+                throw new HrisStop(409, 'STATUS', 'Cancel the '.$part.' payment of '.implode(', ', array_slice($paid, 0, 10)).' first.');
+            }
+            if ($part === 'Upah' && ($nu = $this->employeePayments($run, $ids, self::ACTIVE, 'Non Upah')->distinct()->pluck('e.employee_no')->all())) {
+                throw new HrisStop(409, 'STATUS', 'Cancel the Non Upah transfer of '.implode(', ', array_slice($nu, 0, 10)).' first.');
+            }
+            $pid = $this->paymentIds($run, $ids, ['Prepared'], $part) ?: $this->unready($ids, 'cancel');
+            $n = $this->db()->table('payroll_payments')->whereIn('id', $pid)->update(['status' => 'Canceled', 'version' => DB::raw('version + 1'), 'updated_at' => HrisTime::now(), 'updated_by' => $user->id]);
+            // the last transfer of the part canceled: the month is back before the transfer
+            $left = $this->hasPayments($run, self::ACTIVE, $part);
+            $this->touch($run, $user, $left ? [] : ($part === 'Non Upah' ? ['nu_transfer_date' => null, 'nu_payment_date' => null] : ['status' => $this->openStatus($run), 'transfer_date' => null, 'payment_date' => null]), true);
+
+            return $n;
+        }
         if ($part === 'Non Upah') {
             $run = $this->whole($user, $run, ['Transferred', 'Paid']);
             if ($run->nu_transfer_date === null || $run->nu_payment_date !== null) {
@@ -361,9 +397,26 @@ class PayrollService
         return $n;
     }
 
-    public function pay(object $user, object $run, string $date, ?string $part = null): int
+    public function pay(object $user, object $run, string $date, ?string $part = null, ?array $employees = null): int
     {
         $part = $this->part($run, $part);
+        if ($employees !== null) {
+            [$run, $ids] = $this->some($user, $run, $employees, ['Transferred', 'Paid']);
+            $pid = $this->paymentIds($run, $ids, ['Prepared'], $part) ?: $this->unready($ids, 'pay (prepare the transfer first)');
+            $set = fn (array $ids, array $v) => $this->db()->table('payroll_payments')->whereIn('id', $ids)->where('status', 'Prepared')->update($v + ['version' => DB::raw('version + 1'), 'updated_at' => HrisTime::now(), 'updated_by' => $user->id]);
+            $set($this->db()->table('payroll_payments')->whereIn('id', $pid)->where('method', 'No account')->pluck('id')->all(), ['status' => 'Not paid']);
+            $held = app(Offboarding::class)->held($ids, date('Y-m-t', strtotime($run->period.'-01')));
+            if ($held) {
+                $set($this->employeePayments($run, $held, ['Prepared'], $part)->whereIn('pp.id', $pid)->pluck('pp.id')->all(), ['status' => 'Not paid']);
+            }
+            $n = $set($pid, ['status' => 'Paid', 'payment_date' => $date]);
+            // nothing of the part waits any more: the month is paid
+            $wait = $this->hasPayments($run, ['Prepared'], $part);
+            $this->touch($run, $user, $wait ? [] : ($part === 'Non Upah' ? ($run->nu_payment_date === null ? ['nu_payment_date' => $date] : [])
+                : ($run->status === 'Transferred' ? ['status' => 'Paid', 'payment_date' => $date] : [])), true);
+
+            return $n;
+        }
         if ($part === 'Non Upah') {
             $run = $this->whole($user, $run, ['Transferred', 'Paid']);
             if ($run->nu_transfer_date === null || $run->nu_payment_date !== null) {
@@ -386,9 +439,22 @@ class PayrollService
         return $n;
     }
 
-    public function cancelPayment(object $user, object $run, ?string $part = null): int
+    public function cancelPayment(object $user, object $run, ?string $part = null, ?array $employees = null): int
     {
         $part = $this->part($run, $part);
+        if ($employees !== null) {
+            [$run, $ids] = $this->some($user, $run, $employees, ['Transferred', 'Paid']);
+            if ($part === 'Upah' && ($nu = $this->employeePayments($run, $ids, self::ACTIVE, 'Non Upah')->distinct()->pluck('e.employee_no')->all())) {
+                throw new HrisStop(409, 'STATUS', 'Cancel the Non Upah payment and transfer of '.implode(', ', array_slice($nu, 0, 10)).' first.');
+            }
+            $pid = $this->paymentIds($run, $ids, ['Paid', 'Not paid'], $part) ?: $this->unready($ids, 'cancel');
+            $n = $this->db()->table('payroll_payments')->whereIn('id', $pid)->update(['status' => 'Prepared', 'payment_date' => null, 'version' => DB::raw('version + 1'), 'updated_at' => HrisTime::now(), 'updated_by' => $user->id]);
+            // the last payment of the part canceled: the month is back to transferred
+            $left = $this->hasPayments($run, ['Paid', 'Not paid'], $part);
+            $this->touch($run, $user, $left ? [] : ($part === 'Non Upah' ? ['nu_payment_date' => null] : ($run->status === 'Paid' ? ['status' => 'Transferred', 'payment_date' => null] : [])), true);
+
+            return $n;
+        }
         if ($part === 'Non Upah') {
             $run = $this->whole($user, $run, ['Transferred', 'Paid']);
             if ($run->nu_payment_date === null) {
@@ -402,6 +468,14 @@ class PayrollService
         $this->touch($run, $user, $part === 'Non Upah' ? ['nu_payment_date' => null] : ['status' => 'Transferred', 'payment_date' => null], true);
 
         return $n;
+    }
+
+    /** Posted when every result that counts is posted, else Processed. */
+    private function openStatus(object $run): string
+    {
+        $n = $this->results($run)->selectRaw("COUNT(*) n, SUM(payroll_results.status = 'Posted') posted")->first();
+
+        return $n->n > 0 && (int) $n->posted === (int) $n->n ? 'Posted' : 'Processed';
     }
 
     /** The part of a step: THR is always All; a monthly salary is Upah unless Non Upah is asked. */
@@ -675,14 +749,72 @@ class PayrollService
         return $this->db()->table('payroll_runs')->where($key)->lockForUpdate()->first();
     }
 
-    private function mayChange(object $run): void
+    /**
+     * A transferred or paid month can still change the chosen employees whose transfer and payment are canceled (the user,
+     * 15-12-2026: cancel transfer / payment, unpost and ungenerate one employee); the whole month needs its payment and transfer canceled.
+     *
+     * @param int[]|null $employees
+     */
+    private function mayChange(object $run, ?array $employees = null): void
     {
         if ($run->is_historical) {
             throw new HrisStop(409, 'HISTORICAL', 'This month is recorded payroll history. It cannot be changed.');
         }
-        if (! in_array($run->status, self::OPEN, true)) {
-            throw new HrisStop(409, 'STATUS', 'Cancel the payment and the transfer first.');
+        if (in_array($run->status, self::OPEN, true)) {
+            return;
         }
+        if ($employees === null) {
+            throw new HrisStop(409, 'STATUS', 'Cancel the payment and the transfer first, or choose the employees.');
+        }
+        $busy = $this->employeePayments($run, $employees, self::ACTIVE)->distinct()->orderBy('e.employee_no')->pluck('e.employee_no')->all();
+        if ($busy) {
+            throw new HrisStop(409, 'PAID', 'Cancel the payment and the transfer of '.implode(', ', array_slice($busy, 0, 10)).(count($busy) > 10 ? ' and '.(count($busy) - 10).' more' : '').' first.');
+        }
+    }
+
+    /** The payments of these employees in the run with one of the statuses, of one part. */
+    private function employeePayments(object $run, array $employees, array $status, string $part = 'All')
+    {
+        return $this->db()->table('payroll_payments as pp')->join('payroll_results as r', 'r.id', '=', 'pp.result_id')->join('employees as e', 'e.id', '=', 'r.employee_id')
+            ->where('pp.run_id', $run->id)->whereIn('pp.status', $status)->whereIn('r.employee_id', $employees)
+            ->when($part !== 'All', fn ($q) => $q->whereIn('pp.part', $part === 'Upah' ? ['Upah', 'All'] : ['Non Upah']));
+    }
+
+    /** Whether the run still has payments of the part with one of the statuses. */
+    private function hasPayments(object $run, array $status, string $part): bool
+    {
+        return $this->db()->table('payroll_payments')->where('run_id', $run->id)->whereIn('status', $status)
+            ->when($part !== 'All', fn ($q) => $q->whereIn('part', $part === 'Upah' ? ['Upah', 'All'] : ['Non Upah']))->exists();
+    }
+
+    /** The chosen employees of a run for a step of the transfer or payment: locked, inside the data access of the user. */
+    private function some(object $user, object $run, array $employees, array $status): array
+    {
+        $allowed = $this->scope->employees($user)->whereIn('employees.id', $employees)->pluck('employees.id')->all();
+        $ids = $this->lock($this->results($run)->whereIn('employee_id', $allowed)->pluck('employee_id')->all());
+        $run = $this->locked($run);
+        if ($run->is_historical) {
+            throw new HrisStop(409, 'HISTORICAL', 'This month is recorded payroll history. It cannot be changed.');
+        }
+        if (! in_array($run->status, $status, true)) {
+            throw new HrisStop(409, 'STATUS', 'This payroll is '.$run->status.'. This step needs the status '.implode(' or ', $status).'.');
+        }
+        if (! $ids) {
+            throw new HrisStop(422, 'EMPTY', 'There is nothing to do for the chosen employees.');
+        }
+
+        return [$run, $ids];
+    }
+
+    /** Payment rows of these employees: the step changes only them. */
+    private function paymentIds(object $run, array $ids, array $status, string $part): array
+    {
+        return $this->employeePayments($run, $ids, $status, $part)->lockForUpdate()->pluck('pp.id')->all();
+    }
+
+    private function unready(array $ids, string $what): never
+    {
+        throw new HrisStop(422, 'EMPTY', 'There is nothing to '.$what.' for the chosen employees.');
     }
 
     /** The chosen results of a run that can be changed, with everything locked. @return array{0:object, 1:\Illuminate\Support\Collection} */
@@ -691,7 +823,7 @@ class PayrollService
         $allowed = $this->scope->employees($user)->when($employees !== null, fn ($q) => $q->whereIn('employees.id', $employees))->pluck('employees.id')->all();
         $ids = $this->lock($this->results($run)->whereIn('employee_id', $allowed)->pluck('employee_id')->all());
         $run = $this->locked($run);
-        $this->mayChange($run);
+        $this->mayChange($run, $employees === null ? null : $ids);
         $rows = $this->results($run)->whereIn('employee_id', $ids)->when($status !== null, fn ($q) => $q->where('status', $status))->orderBy('employee_id')->lockForUpdate()->get();
         if ($rows->isEmpty()) {
             throw new HrisStop(422, 'EMPTY', 'There is nothing to do for the chosen employees.');
@@ -737,7 +869,7 @@ class PayrollService
 
     private function touch(object $run, object $user, array $values = [], bool $keepStatus = false): void
     {
-        if (! $keepStatus) {
+        if (! $keepStatus && in_array($run->status, self::OPEN, true)) {
             $n = $this->results($run)->selectRaw("COUNT(*) n, SUM(payroll_results.status = 'Posted') posted")->first();
             $values['status'] = $n->n > 0 && (int) $n->posted === (int) $n->n ? 'Posted' : 'Processed';
         }

@@ -216,8 +216,12 @@ class PayrollController extends HrisController
         $rows = $q->orderBy('e.full_name')->orderBy('payroll_results.id')->offset(((int) ($v['page'] ?? 1) - 1) * $limit)->limit($limit)
             ->get(['payroll_results.*', 'e.employee_no', 'e.full_name', 'e.join_date as e_join', 'e.resign_date as e_resign', 'e.department_code as e_department', 'e.job_title_code as e_title', 'e.job_level_code as e_level', 'e.physical_location_code as e_location']);
 
+        $pays = [];
+        foreach ($this->db()->table('payroll_payments')->whereIn('result_id', $rows->pluck('id'))->where('status', '<>', 'Canceled')->orderBy('id')->get(['result_id', 'part', 'status']) as $p) {
+            $pays[$p->result_id][$p->part === 'All' ? 'Upah' : $p->part] = $p->status === 'Prepared' ? 'Transferred' : $p->status;
+        }
         return $this->ok(['run' => (array) $this->db()->table('payroll_runs')->where('id', $run->id)->first($this->columns()), 'total' => $total,
-            'rows' => $rows->map(fn ($r) => $this->row($run, $r) + (isset($v['slips'])
+            'rows' => $rows->map(fn ($r) => $this->row($run, $r) + ['payment' => $pays[$r->id] ?? (object) []] + (isset($v['slips'])
                 ? ['slip' => array_map(fn ($x) => ['item' => $x[0], 'kind' => $x[1], 'amount' => $x[2]], PayrollService::slip($run->type, $this->payroll->totals($r)))] : []))]);
     }
 
@@ -304,10 +308,10 @@ class PayrollController extends HrisController
                 'unpost' => $this->payroll->unpost($me, $run, $who),
                 'ungenerate' => $this->payroll->ungenerate($me, $run, $who),
                 'recalculate' => $this->payroll->recalculate($me, $run, $who ?? throw new HrisStop(422, 'EMPLOYEES', 'Choose the employees.')),
-                'transfer' => $this->payroll->transfer($me, $run, $v['date'], $part),
-                'cancel-transfer' => $this->payroll->cancelTransfer($me, $run, $part),
-                'pay' => $this->payroll->pay($me, $run, $v['date'], $part),
-                'cancel-payment' => $this->payroll->cancelPayment($me, $run, $part),
+                'transfer' => $this->payroll->transfer($me, $run, $v['date'], $part, $who),
+                'cancel-transfer' => $this->payroll->cancelTransfer($me, $run, $part, $who),
+                'pay' => $this->payroll->pay($me, $run, $v['date'], $part, $who),
+                'cancel-payment' => $this->payroll->cancelPayment($me, $run, $part, $who),
             };
             $after = $this->payroll->get($run->id);
             $this->log($me, ucwords($action, '-'), $after, "$n employee(s)".(in_array($action, ['transfer', 'cancel-transfer', 'pay', 'cancel-payment'], true) && $run->type !== 'THR' ? ', '.$this->payroll->part($run, $part) : ''));
@@ -331,7 +335,8 @@ class PayrollController extends HrisController
             }
             $banks = $this->db()->table('master_records')->where('collection', '/bank')->pluck('name', 'record_key');
             $rows = $this->db()->table('payroll_payments as p')->join('payroll_results as r', 'r.id', '=', 'p.result_id')->join('employees as e', 'e.id', '=', 'r.employee_id')
-                ->where('p.run_id', $run->id)->where('p.status', 'Paid')->whereIn('p.part', $part === 'Non Upah' ? ['Non Upah'] : ['Upah', 'All'])->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'))
+                ->where('p.run_id', $run->id)->where('p.status', 'Paid')->whereIn('p.part', $part === 'Non Upah' ? ['Non Upah'] : ['Upah', 'All'])
+                ->when($request->query('employees'), fn ($q, $x) => $q->whereIn('r.employee_id', array_map('intval', array_slice(explode(',', (string) $x), 0, 1000))))->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'))
                 ->orderBy('e.employee_no')->get(['p.*', 'r.employee_id', 'e.employee_no', 'e.full_name', 'e.join_date', 'r.join_date as r_join', 'r.company_code', 'r.department_code', 'r.job_title_code',
                     'r.job_level_code', 'r.physical_location_code', 'r.payroll_location_code', 'e.company_code as e_company', 'e.department_code as e_department', 'e.job_title_code as e_title',
                     'e.job_level_code as e_level', 'e.physical_location_code as e_location']);
