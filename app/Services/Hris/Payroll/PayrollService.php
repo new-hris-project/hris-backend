@@ -55,6 +55,7 @@ class PayrollService
                     ->where('p.type', $type)->where('p.code', $code)->where('p.period', $period)->where('r.status', '<>', 'Replaced'))))
             ->orderBy('employees.id')->when($limit !== null, fn ($q) => $q->limit($limit + 1))->pluck('employees.id')->all();
         $next = $limit !== null && count($all) > $limit ? $all[$limit - 1] : null;
+        $this->inOrder($type, $period);
         $ids = $this->lock($limit !== null ? array_slice($all, 0, $limit) : $all);
         $run = $this->run($type, $code, $period, $user);
         $this->mayChange($run, $numbers === null ? null : $ids);
@@ -739,6 +740,43 @@ class PayrollService
         }
 
         return array_map('intval', $ids);
+    }
+
+    /**
+     * Monthly salary goes month by month (the user, 15-12-2026: "Jan 2026 blm proses tp user uda bs proses di Mar 2026, itu jelas
+     * salah"): a new month opens only when the month before it has reached the bank transfer (Transferred or Paid), and no month
+     * may be opened before a month that already exists. A month that is already open can be generated again. The first month of
+     * the database has no month before it. THR and bonus runs are not in this order.
+     */
+    private function inOrder(string $type, string $period): void
+    {
+        if ($type !== 'Salary' || ! config('hris.payroll_in_order', true)) {
+            return;
+        }
+        $runs = $this->db()->table('payroll_runs')->where('type', 'Salary');
+        if ((clone $runs)->where('period', $period)->exists()) {
+            return;
+        }
+        $later = (clone $runs)->where('period', '>', $period)->min('period');
+        if ($later !== null) {
+            throw new HrisStop(409, 'ORDER', 'Monthly salary goes month by month: '.self::month($later).' is already open, so '.self::month($period).' cannot be opened now.');
+        }
+        $last = (clone $runs)->where('period', '<', $period)->orderByDesc('period')->first(['period', 'status']);
+        if ($last === null) {
+            return;
+        }
+        $before = (new \DateTimeImmutable($period.'-01'))->modify('-1 month')->format('Y-m');
+        if ($last->period !== $before) {
+            throw new HrisStop(409, 'ORDER', 'Monthly salary goes month by month: process '.self::month($before).' first (the last month is '.self::month($last->period).').');
+        }
+        if (! in_array($last->status, ['Transferred', 'Paid'], true)) {
+            throw new HrisStop(409, 'ORDER', self::month($period).' opens after the bank transfer of '.self::month($before).' (now '.$last->status.'). Post and transfer '.self::month($before).' first.');
+        }
+    }
+
+    private static function month(string $period): string
+    {
+        return (new \DateTimeImmutable($period.'-01'))->format('F Y');
     }
 
     private function run(string $type, string $code, string $period, object $user): object

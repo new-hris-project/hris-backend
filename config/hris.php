@@ -1,6 +1,9 @@
 <?php
 
 return [
+    // monthly salary goes month by month: a new month opens after the bank transfer of the month before (the user, 15-12-2026).
+    // Off only in the tests that are not about this order (phpunit.xml).
+    'payroll_in_order' => env('HRIS_PAYROLL_IN_ORDER', 'on') === 'on',
     // true = every database connection must be on this computer; the application does not start otherwise
     'local_only' => env('HRIS_LOCAL_ONLY', false),
 

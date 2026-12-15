@@ -1506,4 +1506,22 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
 
         return $id;
     }
+    public function test_monthly_salary_opens_month_by_month_after_the_bank_transfer(): void
+    {
+        // the user, 15-12-2026: January not processed but March could be processed - wrong; a new month opens after the transfer
+        config(['hris.payroll_in_order' => true]);
+        $this->employee('E1');
+        $nov = $this->generate('2026-11')->assertOk()->json('data.id');
+        $this->generate('2026-11')->assertOk();
+        $this->generate('2027-01')->assertStatus(409)->assertJsonPath('code', 'ORDER');
+        $this->generate('2026-12')->assertStatus(409)->assertJsonPath('code', 'ORDER');
+        $this->act($nov, 'post')->assertOk();
+        $this->generate('2026-12')->assertStatus(409)->assertJsonPath('code', 'ORDER');
+        $this->assertFalse(DB::connection('hris')->table('payroll_runs')->where('period', '2026-12')->exists());
+        $this->act($nov, 'transfer', ['date' => '2026-11-25'])->assertOk()->assertJsonPath('data.status', 'Transferred');
+        $this->generate('2026-12')->assertOk();
+        $this->generate('2026-10')->assertStatus(409)->assertJsonPath('code', 'ORDER');
+
+
+    }
 }
