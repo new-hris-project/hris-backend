@@ -172,6 +172,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **medical:** Revise keeps the claim lines that were already there
 - **dinas:** cancel a trip from HRIS without the old employee table
 - **recruitment:** placement check follows the memberships by employee type
+- **business-trip:** upload the hotel voucher once, at Book
 
 ### Other
 

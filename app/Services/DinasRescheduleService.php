@@ -311,7 +311,9 @@ class DinasRescheduleService
         $request = $this->active($row);
         // a rental car: file and number are optional; without a new file the passenger keeps the current one
         $direct = DinasBookingService::direct_issue($row);
-        if (! $request || $price < 0 || (! $direct && (! $path || trim($number) === ''))) {
+        // a hotel: no file, the voucher came with the new offer
+        $file_missing = ! $path && $row instanceof TrnDinasTransportModel;
+        if (! $request || $price < 0 || (! $direct && ($file_missing || trim($number) === ''))) {
             throw DinasRefusal::key('reschedule_issue_needs_ticket_file_price');
         }
         $item = $request->items()->where('id_passenger_link', $passenger->id)->firstOrFail();

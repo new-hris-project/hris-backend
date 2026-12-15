@@ -664,7 +664,8 @@ class DinasOMController extends BaseController
         }
         // `files` ([{file, file_name}]) or the old single `file`. No file at all keeps the ticket the passenger already has.
         $files = $request->input('files') !== null || ! in_array($file, ['', null], true) ? $this->upload_list($request) : [];
-        if ($files === [] && ! $row_passenger->file_path && ! $direct) {
+        // A hotel has no file here: its voucher is uploaded at Book, where a partner hotel gets its Guarantee Letter (the user, 15-12-2026).
+        if ($files === [] && ! $row_passenger->file_path && ! $direct && $row_relation === 'transport') {
             $res['message'] = 'File is required!';
 
             $this->jsonFalse($res);
