@@ -173,6 +173,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **dinas:** cancel a trip from HRIS without the old employee table
 - **recruitment:** placement check follows the memberships by employee type
 - **business-trip:** upload the hotel voucher once, at Book
+- **pph:** the yearly gross up takes the larger exact PPh allowance, as ProInt and the tax sheet (column AM)
 
 ### Other
 

@@ -183,12 +183,14 @@ final class Tax
      */
     public function grossUpYear(mixed $gross, mixed $own, mixed $pension, mixed $ownPension, int $count, string $status, string $reason, mixed $previousNet = 0, mixed $previousTax = 0, mixed $ownIrregular = 0, bool $mixItems = false): array
     {
-        $year = function (mixed $g, mixed $pension) use ($count, $status, $reason, $previousNet): array {
+        // $exact: the taxable income is not rounded down to thousands (only to find where the gross-up of the rounded tax starts)
+        $year = function (mixed $g, mixed $pension, bool $exact = false) use ($count, $status, $reason, $previousNet): array {
             $cost = $this->jobCost($g, $count);
             $net = Q::sub($g, $cost, $pension);
             // the neto of the previous employer (Last SPT) counts for the year, as in yearly()
             $forTax = Q::add(self::annual($net, $count, $reason), $previousNet);
-            $taxable = Q::max(0, Q::mul(Q::floor(Q::div(Q::sub($forTax, $this->free($status)), 1000)), 1000));
+            $taxable = Q::sub($forTax, $this->free($status));
+            $taxable = Q::max(0, $exact ? $taxable : Q::mul(Q::floor(Q::div($taxable, 1000)), 1000));
             $p = $this->progressive($taxable);
 
             return ['bj' => $cost, 'neto' => $net, 'net' => $forTax, 'pkp' => $taxable, 'layers' => $p['layers'],
@@ -199,7 +201,7 @@ final class Tax
             // year is the PPh of the gross-up income alone, with its own job cost, PTKP and all the pension, grossed up (AM17 = AM41);
             // column Mix: the PPh of all income with it, less what was withheld (the user, 14-12-2026; Proint December 2026 agrees)
             $base = Q::max(0, Q::sub($gross, $own));
-            $x = Q::max(0, $this->settle(fn (BigRational $x) => $year(Q::add($base, $x), $pension)['tax']));
+            $x = Q::max(0, $this->settleYear(fn (BigRational $x, bool $exact) => $year(Q::add($base, $x), $pension, $exact)['tax']));
             $final = $year(Q::add($gross, $x), $pension);
 
             return ['X' => Q::round($x), 'tC' => Q::round(Q::max(0, Q::sub($final['tax'], $x))), 'F' => $final, 'tax' => Q::round(Q::sub($final['tax'], $previousTax))];
@@ -208,17 +210,30 @@ final class Tax
         $own = Q::sub($own, $ownIrregular);
         $ownTax = Q::pos($own) ? $year($own, $ownPension)['tax'] : Q::n(0);
         $side = Q::sub($gross, $ownIrregular);
-        $x = Q::max(0, $this->settle(fn (BigRational $x) => Q::sub($year(Q::add($side, $x), $pension)['tax'], $ownTax)));
+        $x = Q::max(0, $this->settleYear(fn (BigRational $x, bool $exact) => Q::sub($year(Q::add($side, $x), $pension, $exact)['tax'], $ownTax)));
         $final = $year(Q::add($gross, $x), $pension);
 
         // the PPh 21 of the previous employer (Last SPT) was paid there
         return ['X' => Q::round($x), 'tC' => Q::round($ownTax), 'F' => $final, 'tax' => Q::round(Q::sub($final['tax'], $previousTax))];
     }
 
-    /** Repeats until the result does not change any more (less than 0.5). */
-    private function settle(callable $f): BigRational
+    /**
+     * The allowance of the year. The taxable income is rounded down to thousands, so two allowances next to each other can both be
+     * exact (example: 1,497,209,450 and 1,497,209,800, PKP 5,152,027,000 and 5,152,028,000). The user's sheet "ini.xlsx" column AM
+     * (Gross Up) and Proint take the larger one (the user, 15-12-2026): start above the allowance of the tax without the rounding,
+     * which no exact allowance passes, and go down to the first exact one. $f(x, exact) is the tax for the allowance x.
+     */
+    private function settleYear(callable $f): BigRational
     {
-        $x = Q::n(0);
+        $top = Q::add($this->settle(fn (BigRational $x) => $f($x, true)), 1000);
+
+        return $this->settle(fn (BigRational $x) => $f($x, false), $top);
+    }
+
+    /** Repeats until the result does not change any more (less than 0.5), from $start (0 when not given). */
+    private function settle(callable $f, mixed $start = 0): BigRational
+    {
+        $x = Q::n($start);
         for ($i = 0; $i < 200; $i++) {
             $y = $f($x);
             if (Q::cmp(Q::sub($y, $x)->abs(), '0.5') < 0) {

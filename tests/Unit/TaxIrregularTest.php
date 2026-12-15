@@ -54,6 +54,35 @@ class TaxIrregularTest extends TestCase
         $this->assertSame('2753300', (string) $f['taxDue']);
     }
 
+    public function test_a_death_makes_a_year_by_the_months_worked_and_adds_the_previous_neto_as_it_is(): void
+    {
+        // sheet "Pajak Mix - 20260327 - Meninggal dunia", column AO corrected (15-12-2026): AO32 = AO30 + AO31 + AO30 / (B4-B3+1) x (12-(B4-B3+1)),
+        // so January to March is neto / 3 x 12, not neto + neto / 12 x 10 (13 months); the neto of the previous employer (AO31) is not made a year
+        $months = [['bruto' => 10000000, 'iur' => 0, 'ter' => 0], ['bruto' => 10000000, 'iur' => 0, 'ter' => 0], ['bruto' => 10000000, 'iur' => 0, 'ter' => 0]];
+        $f = $this->tax('TK/0', 54000000)->yearly($months, 3, 'TK/0', 'Death', '5000000');
+        $this->assertSame('119000000', (string) $f['netoTax']); // (30,000,000 - 1,500,000) / 3 x 12 + 5,000,000
+        $this->assertSame('65000000', (string) $f['pkp']);
+    }
+
+    public function test_the_gross_up_of_a_year_takes_the_larger_exact_allowance(): void
+    {
+        // the user's sheet "ini.xlsx" (15-12-2026), "Revise THR" column AM (Gross Up), as Proint: K/1, January to December, income 3,756,224,152
+        // without the allowance, pension 32,405,658. Both 1,497,209,450 (PKP 5,152,027,000) and 1,497,209,800 (PKP 5,152,028,000) are exact;
+        // the larger one is taken
+        $y = $this->tax('K/1', 63000000)->grossUpYear('3756224152', '0', '32405658', '0', 12, 'K/1', 'December');
+        $this->assertSame('1497209800', (string) $y['X']);        // AM17 = AM41
+        $this->assertSame('5152028000', (string) $y['F']['pkp']); // AM34
+        $this->assertSame('1497209800', (string) $y['F']['tax']);
+    }
+
+    public function test_the_gross_up_of_a_year_with_one_exact_allowance(): void
+    {
+        // "ini.xlsx", "Existing THR" column AM: K/0, January to December, income 1,158,895,980 without the allowance, pension 20,874,000
+        $y = $this->tax('K/0', 58500000)->grossUpYear('1158895980', '0', '20874000', '0', 12, 'K/0', 'December');
+        $this->assertSame('380080600', (string) $y['X']);         // AM17 = AM41
+        $this->assertSame('1453602000', (string) $y['F']['pkp']); // AM34
+    }
+
     public function test_a_resign_is_not_made_a_year(): void
     {
         $months = [['bruto' => 10000000, 'iur' => 0, 'ter' => 0], ['bruto' => 20000000, 'iur' => 0, 'ter' => 0]];
