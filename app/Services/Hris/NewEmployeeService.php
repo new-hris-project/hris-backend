@@ -189,11 +189,13 @@ class NewEmployeeService
             'source_transaction_id' => $transactionId, 'is_active' => true, 'effective_from' => $p['join_date']] + $by);
         // KPP and the BU BPJS come from the combination settings, as a PCN (the user, 05-12-2026); without a setting the entered one stays
         $auto = Membership::resolve(['company' => (string) $p['company_code'], 'location' => (string) $p['physical_location_code'],
-            'payroll_location' => (string) ($p['payroll_location_code'] ?? ''), 'level' => (string) $p['job_level_code']]);
+            'payroll_location' => (string) ($p['payroll_location_code'] ?? ''), 'level' => (string) $p['job_level_code']],
+            // not a member of BPJS Kesehatan (e.g. Magang): no BU BPJS Kesehatan is needed, as at Save (New Hire notes, 15-12-2026)
+            (($data['bpjs_health']['is_member'] ?? '') === 'No') ? ['KPP', 'BPJS_EMPLOYMENT'] : null);
         // the PPh 21 template of the company (members of PPh 21 Template, the user, 11-12-2026): refused when none
         $data['tax']['pph_template'] = Membership::pphTemplate((string) $p['company_code']);
         foreach (['KPP' => ['tax', 'kpp'], 'BPJS_HEALTH' => ['bpjs_health', 'registration_code'], 'BPJS_EMPLOYMENT' => ['bpjs_employment', 'registration_code']] as $kind => [$part, $k]) {
-            if ($auto[$kind] !== null) {
+            if (($auto[$kind] ?? null) !== null) {
                 $data[$part][$k] = $auto[$kind];
             }
         }
@@ -300,6 +302,7 @@ class NewEmployeeService
             $this->error('lists.job_experience', 'Add at least one work experience (not needed for a fresh graduate).');
         }
         $this->family($d);
+        $this->ktpAsNpwp($d);
         $this->bankAndBpjs($d, $id);
         $this->mappings($d);
         $spt = array_filter([$d['last_spt']['spt_process_date'] ?? '', $d['last_spt']['spt_13'] ?? '', $d['last_spt']['spt_18'] ?? ''], fn ($v) => $v !== '' && $v !== null);
@@ -321,6 +324,13 @@ class NewEmployeeService
         $need = ['nama' => 'Fill the name.', 'jk' => 'Choose the gender.', 'tgl' => 'Fill the date of birth.', 'hidup' => 'Choose whether the family member is alive.',
             'kawin' => 'Choose the marital status.', 'kes' => 'Choose Yes or No for the BPJS Kesehatan.'];
         $me = $d['profile']['gender'] ?? '';
+        // a single employee (Marital Status Belum Nikah) has no spouse (New Hire notes, 15-12-2026)
+        $marital = strtolower(trim((string) ($this->master('/status_pernikahan', (string) ($d['profile']['marital_status_code'] ?? ''))['nama'] ?? '')));
+        foreach ($d['lists']['family'] as $i => $row) {
+            if ($marital === 'belum nikah' && self::relationRole((string) ($row['data']['rel'] ?? '')) === 'Spouse') {
+                $this->error("lists.family.$i.rel", 'The employee is Belum Nikah: remove the spouse or change the Marital Status.');
+            }
+        }
         foreach ($d['lists']['family'] as $i => $row) {
             $r = $row['data'];
             foreach ($need as $k => $text) {
@@ -337,6 +347,25 @@ class NewEmployeeService
                 $this->error("lists.family.$i.tgl_wafat", 'Only for a family member who passed away.');
             }
         }
+    }
+
+    /** KTP as NPWP (New Hire notes, 15-12-2026): the NPWP is the 16 digits of the KTP of the identity cards */
+    private function ktpAsNpwp(array &$d): void
+    {
+        if (($d['tax']['ktp_as_npwp'] ?? '') !== 'Yes') {
+            return;
+        }
+        foreach ($d['lists']['id_card'] as $c) {
+            // the card number is sealed by now: opened here and sealed again as the NPWP
+            $open = ! empty($c['number']['encrypted']) ? app(SensitiveData::class)->open('employee:id_card', $c['number']['encrypted']) : '';
+            $no = preg_replace('/\D/', '', (string) $open);
+            if (preg_match('/^KTP/i', (string) ($c['data']['tipe'] ?? '')) && strlen($no) === 16) {
+                $d['tax']['tax_number'] = $this->sealed('employee:tax_number', $no);
+
+                return;
+            }
+        }
+        $this->error('tax.ktp_as_npwp', 'Add a KTP of 16 digits in Identity Card first.');
     }
 
     /** Spouse, Father, Mother, Child or Sibling from the name of the relation master (English or Indonesian words). */

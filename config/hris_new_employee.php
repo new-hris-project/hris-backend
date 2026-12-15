@@ -56,6 +56,8 @@ return [
             'pph_template' => $ref('/pph_template', false),
             'kpp' => $ref('/kpp', false),
             'tax_number' => $employee['fields']['tax_number'],
+            // KTP as NPWP: the server takes the 16 digits of the KTP as the NPWP (New Hire notes, 15-12-2026)
+            'ktp_as_npwp' => ['type' => 'sel', 'options' => ['No', 'Yes']],
             'effective_from' => $date,
         ],
         'bpjs_health' => [

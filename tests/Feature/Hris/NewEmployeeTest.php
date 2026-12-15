@@ -487,6 +487,26 @@ class NewEmployeeTest extends HrisTestCase
         $this->assertSame(['KPP K2', 'BPJS_HEALTH NK2', 'BPJS_EMPLOYMENT NT2'], $codes);
     }
 
+    public function test_new_hire_notes_of_15_12_2026_single_without_spouse_ktp_as_npwp_and_no_bu_for_a_non_member(): void
+    {
+        // a Belum Nikah employee has no spouse
+        $this->master('/status_pernikahan', 'MS1', 'Belum Nikah', ['nama' => 'Belum Nikah']);
+        $this->master('/family_relation', 'Spouse', 'Spouse');
+        $spouse = ['rel' => 'Spouse', 'nama' => 'Istri Contoh', 'jk' => 'Female', 'tgl' => '1992-01-01', 'hidup' => 'Yes', 'kawin' => 'M1', 'kes' => 'No'];
+        $this->bad(['profile' => ['marital_status_code' => 'MS1'], 'lists' => ['family' => [$spouse]]], 'lists.family.0.rel', 'The employee is Belum Nikah: remove the spouse or change the Marital Status.');
+        // KTP as NPWP: the NPWP is the KTP number; without a KTP it is refused
+        $this->bad(['tax' => ['ktp_as_npwp' => 'Yes'], 'lists' => ['id_card' => [['tipe' => 'Paspor', 'no' => 'A1234567', 'exp' => '2030-01-01'], ['tipe' => 'Kartu Keluarga', 'no' => '3171000000009999']]]],
+            'tax.ktp_as_npwp', 'Add a KTP of 16 digits in Identity Card first.');
+        // not a member of BPJS Kesehatan (Magang): posted although no BU BPJS Kesehatan matches the combination
+        $this->master('/npp_bpjs_kes', 'NK9', 'BU NK9', ['kode_perusahaan' => 'O01']);
+        $this->master('/bpjs_kes_reason', 'R1', 'Magang');
+        $this->api('PUT', 'settings/values/nppKesMem', ['version' => 0, 'value' => [['npp' => 'NK9', 'lvl' => ['C9']]]])->assertOk();
+        [, $no] = $this->posted(['tax' => ['ktp_as_npwp' => 'Yes', 'tax_number' => ''], 'bpjs_health' => ['is_member' => 'No', 'reason_code' => 'R1', 'registration_code' => '', 'member_no' => '', 'effective_from' => '']]);
+        $e = DB::connection('hris')->table('employees')->where('employee_no', $no)->first();
+        $this->assertSame(substr(self::CARD, -4), (string) $e->tax_number_last4);
+        $this->assertSame(0, (int) DB::connection('hris')->table('employee_assignments')->where('employee_id', $e->id)->where('type', 'BPJS_HEALTH')->value('is_member'));
+    }
+
     public function test_the_employment_status_of_a_family_member_takes_the_master_and_the_yes_of_the_migrated_rows(): void
     {
         // BPC counts a child who is Belum Nikah and Not Working (the user, 12-12-2026); the migrated rows have Yes for working
