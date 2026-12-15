@@ -1512,7 +1512,8 @@ class ESSController extends BaseController
 
             $tetap = collect($rows)->pluck('id')->filter()->all();
             foreach ($existing as $id_detail => $line) {
-                if (!in_array($id_detail, $tetap, true)) {
+                // keyBy turns a numeric id into an int key: compare as text, or every kept line was deleted (only the new lines stayed, 15-12-2026)
+                if (!in_array((string)$id_detail, $tetap, true)) {
                     $line->delete();
                 }
             }
