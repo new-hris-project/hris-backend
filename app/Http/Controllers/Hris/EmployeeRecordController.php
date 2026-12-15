@@ -333,6 +333,37 @@ class EmployeeRecordController extends HrisController
             'from' => $old ? $this->summary($kind, (array) $old) : '', 'to' => in_array($op, ['add', 'edit'], true) ? $this->summary($kind, $cols ?? []) : ''];
     }
 
+    /**
+     * A PTKP counts from 1 January (the user, 15-12-2026): a new PTKP entered during the year starts on 1 January of the next
+     * year, except the first PTKP of the employment (from the join date). A PTKP changes only once a tax year, also against
+     * PTKP Changes. A correction of a record keeps its start; a start date of a record moves only to 1 January or the join date.
+     */
+    private function ptkpYear(object $e, array &$data, ?object $old, array &$errors): void
+    {
+        $from = $data['effective_from'];
+        $join = substr((string) ($e->join_date ?? ''), 0, 10);
+        if (substr($from, 5) !== '01-01' && $from !== $join) {
+            if ($old) {
+                if ($from !== substr((string) $old->effective_from, 0, 10)) {
+                    $errors['effective_from'] = 'A PTKP starts on 1 January or on the join date.';
+
+                    return;
+                }
+            } elseif ($this->records($e->id, 'PTKP')->where('is_active', true)->where('effective_from', '<', $from)->when($join !== '', fn ($q) => $q->where('effective_from', '>=', $join))->exists()) {
+                $from = ((int) substr($from, 0, 4) + 1).'-01-01';
+                $data['effective_from'] = $from;
+            }
+        }
+        $year = substr($from, 0, 4);
+        $change = $this->db()->table('transactions')->where('type', '/ptkp_change')->where('employee_id', $e->id)->whereNotIn('status', ['Canceled', 'Deleted'])
+            ->whereBetween('effective_date', [$year.'-01-01', $year.'-12-31'])->when($old?->source_transaction_id, fn ($q) => $q->where('id', '<>', $old->source_transaction_id))->value('number');
+        $other = $this->records($e->id, 'PTKP')->where('is_active', true)->when($old, fn ($q) => $q->where('id', '<>', $old->id))
+            ->whereBetween('effective_from', [$year.'-01-01', $year.'-12-31'])->when($join !== '', fn ($q) => $q->where('effective_from', '<>', $join))->value('effective_from');
+        if ($change !== null || $other !== null) {
+            $errors['effective_from'] = 'A PTKP can change only once a year. This employee already has '.($change !== null ? "the PTKP change $change for $year. Cancel that record first." : "a PTKP from $other.");
+        }
+    }
+
     /** The fields of a BPJS membership that a processed payroll fixes: Provider (BU / NPP), Template, Start Membership. */
     private const BPJS_KEY = ['registration_code', 'code', 'effective_from'];
 
@@ -544,6 +575,9 @@ class EmployeeRecordController extends HrisController
         if (($data['is_member'] ?? '') === 'No' && $number !== null) {
             $errors['member_no'] = 'Leave this empty for an employee who is not registered.';
         }
+        if ($kind === 'PTKP' && $data['effective_from'] !== '') {
+            $this->ptkpYear($e, $data, $old, $errors);
+        }
         // the employee is locked, so nobody adds another period now
         $end = $data['effective_to'] === '' ? '9999-12-31' : $data['effective_to'];
         // a new record ends the one that runs then on the day before (the user, 05-12-2026: the old one becomes inactive by itself);
@@ -571,7 +605,7 @@ class EmployeeRecordController extends HrisController
         $overlap = $this->records($e->id, $kind)->where('is_active', true)->when($old, fn ($q) => $q->where('id', '<>', $old->id))->when($close, fn ($q) => $q->where('id', '<>', $close['id']))->where('effective_from', '<=', $end)
             ->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $data['effective_from']))->lockForUpdate()->value('effective_from');
         if ($overlap !== null) {
-            $errors['effective_from'] = "This period overlaps the record from $overlap. Fill the end date of that record first.";
+            $errors['effective_from'] ??= "This period overlaps the record from $overlap. Fill the end date of that record first.";
         }
         if ($errors) {
             throw ValidationException::withMessages(array_map(fn ($m) => [$m], $errors));

@@ -62,8 +62,14 @@ class PtkpChangeModule extends Module
     public function problems(array $data, object $employee, ?int $id): array
     {
         $now = $this->current($employee->id, $data['tanggal']);
+        // once a tax year, also against a PTKP record of that year from PPh-21 Employee Define or a Personal Data Change (the user, 15-12-2026)
+        $taken = DB::connection('hris')->table('employee_assignments')->where('employee_id', $employee->id)->where('type', 'PTKP')->where('is_active', true)
+            ->whereBetween('effective_from', [$data['tahun'].'-01-01', $data['tahun'].'-12-31'])->where('effective_from', '<>', substr((string) ($employee->join_date ?? ''), 0, 10))
+            // a record posted by a PTKP change is found by the rule "unique" of the type, with its number
+            ->where(fn ($q) => $q->whereNull('source_transaction_id')->orWhereNotIn('source_transaction_id', fn ($s) => $s->from('transactions')->select('id')->where('type', '/ptkp_change')))->value('effective_from');
 
         return match (true) {
+            $taken !== null => ['tahun' => "A PTKP can change only once a year. This employee already has a PTKP from $taken. Change or remove that record first."],
             $now !== null && $now->code === $data['kode_ptkp'] => ['kode_ptkp' => "The employee already has PTKP {$data['kode_ptkp']} in {$data['tahun']}."],
             $this->later($employee->id, $data['tanggal']) !== null => ['tahun' => 'The employee has a PTKP record that starts after 1 January '.$data['tahun'].'. Change that record first.'],
             default => [],

@@ -229,6 +229,26 @@ class ApiVersionOneTest extends HrisTestCase
         $this->v1('api-ess', 'GET', 'personal-data-changes?employee_no=9900000001')->assertOk()->assertJsonCount(0, 'data');
     }
 
+    /** The user, 15-12-2026: an employee may ask for a PTKP change in ESS; HR approves it and it counts from 1 January of the next year. */
+    public function test_a_ptkp_change_from_ess_waits_for_hr_and_counts_from_next_january(): void
+    {
+        $db = DB::connection('hris');
+        $me = (int) $db->table('employees')->where('employee_no', '9900000001')->value('id');
+        $db->table('employee_assignments')->insert(['employee_id' => $me, 'type' => 'PTKP', 'code' => 'TK/0', 'effective_from' => '2020-01-01', 'is_active' => true, 'created_at' => now()]);
+        $send = fn (array $c) => $this->v1('api-ess', 'POST', 'personal-data-changes', ['employee_no' => '9900000001', 'requested_by' => '9900000001', 'changes' => [$c]]);
+        $send(['section' => 'ptkp', 'action' => 'delete', 'row_id' => 1])->assertStatus(422);
+        $send(['section' => 'ptkp', 'action' => 'add', 'row' => ['code' => 'XX']])->assertStatus(422);
+        $send(['section' => 'ptkp', 'action' => 'add', 'row' => ['code' => 'K/0']])->assertStatus(201);
+        // one PTKP change per request
+        $send(['section' => 'personal', 'action' => 'edit', 'field' => 'ptkp', 'new_value' => 'K/1'])->assertStatus(409);
+        $row = $db->table('personal_data_changes')->where('employee_id', $me)->first();
+        $items = json_decode((string) app(\App\Services\Hris\SensitiveData::class)->open('personal_data_change:'.$me, $row->changes_encrypted), true);
+        $this->assertSame([['PTKP', 'add', 'K/0', ((int) substr(\App\Services\Hris\HrisTime::today(), 0, 4) + 1).'-01-01']],
+            array_map(fn ($c) => [$c['kind'], $c['op'], $c['data']['code'], $c['data']['effective_from']], $items));
+        // nothing is written before HR posts it
+        $this->assertSame(1, $db->table('employee_assignments')->where('employee_id', $me)->where('type', 'PTKP')->count());
+    }
+
     public function test_limit_per_minute_and_the_call_log(): void
     {
         Artisan::call('hris:api-client', ['name' => 'psikotes', '--rate' => 2]);

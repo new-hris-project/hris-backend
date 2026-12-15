@@ -97,7 +97,8 @@ class PdcChange
         return match ($c['field']) {
             '__employee' => 'e:'.$c['column'],
             '__detail' => $c['detail_id'] ? 'd:'.$c['detail_id'] : null,
-            '__row' => $c['row_id'] ? 'r:'.$c['source'].':'.$c['kind'].':'.$c['row_id'] : null,
+            // a new PTKP: one per request, as a PTKP changes once a year (the user, 15-12-2026)
+            '__row' => $c['row_id'] ? 'r:'.$c['source'].':'.$c['kind'].':'.$c['row_id'] : (($c['kind'] ?? '') === 'PTKP' ? 'r:record:PTKP:new' : null),
             '__idcard' => 'c:'.($c['type'] ?? ''),
             default => 'e:'.(['nama' => 'full_name', 'jenis_kelamin' => 'gender', 'tempat_lahir' => 'birth_place', 'tanggal_lahir' => 'birth_date', 'kode_agama' => 'religion_code',
                 'kode_status_pernikahan' => 'marital_status_code', 'kode_etnis' => 'ethnicity_code', 'kewarganegaraan' => 'nationality_code'][$c['field']] ?? $c['field']),

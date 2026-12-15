@@ -74,6 +74,19 @@ class EssPersonalDataChangeController extends Controller
                 foreach ($in['changes'] as $i => $c) {
                     try {
                         $section = $c['section'];
+                        // a PTKP change requested by the employee (the user, 15-12-2026): HR approves it and it counts from 1 January of the next year
+                        if ($section === 'ptkp' || ($section === 'personal' && ($c['field'] ?? '') === 'ptkp')) {
+                            if ($c['action'] !== ($section === 'ptkp' ? 'add' : 'edit')) {
+                                $errors["changes.$i.action"] = ['A PTKP change is sent as a new PTKP (section ptkp, action add).'];
+
+                                continue;
+                            }
+                            $code = $section === 'ptkp' ? ($c['row']['code'] ?? '') : ($c['new_value'] ?? '');
+                            $items[] = ['menu' => 'ESS'] + app(EmployeeRecordController::class)->pdcItem($e, 'PTKP', 'add', null, null,
+                                ['code' => is_scalar($code) ? (string) $code : '', 'effective_from' => ((int) substr(HrisTime::today(), 0, 4) + 1).'-01-01']);
+
+                            continue;
+                        }
                         if ($section === 'personal') {
                             $field = (string) ($c['field'] ?? '');
                             if ($c['action'] !== 'edit') {

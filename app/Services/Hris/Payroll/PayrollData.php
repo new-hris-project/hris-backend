@@ -924,10 +924,16 @@ class PayrollData
     {
         $best = null;
         $first = null;
+        // the PTKP in force on 1 January counts for the whole tax year; a change during the year counts from the next year
+        // (the user, 15-12-2026). An employee who joined during the year takes the PTKP of the join date.
+        $on = substr($p, 0, 4).'-01-01';
+        $join = (string) ($this->employees[$id]['join'] ?? '');
+        if (substr($join, 0, 4) === substr($p, 0, 4) && $join > $on) {
+            $on = $join;
+        }
         foreach ($this->rows['PTKP'][$id] ?? [] as $r) {
             $first ??= $r;
-            // PTKP counts for a whole tax year
-            if (substr($r['from'], 0, 4) <= substr($p, 0, 4)) {
+            if ((string) $r['from'] <= $on) {
                 $best = $r;
             }
         }
