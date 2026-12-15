@@ -536,6 +536,16 @@ class NewEmployeeTest extends HrisTestCase
         $this->assertSame('Working', $this->api('GET', "new-employees/$id")->json('data.data.lists.family.0.kerja'));
     }
 
+    public function test_the_student_of_a_family_member_is_saved_and_only_yes_or_no(): void
+    {
+        // the upload has the column pelajar = Student of the family table of the form (the user, 15-12-2026)
+        $this->master('/family_work_status', 'NWRK', 'Not Working');
+        $fam = fn (string $siswa) => ['lists' => ['family' => [['rel' => 'Child', 'nama' => 'Anak Contoh', 'jk' => 'Female', 'tgl' => '2015-01-01', 'hidup' => 'Yes', 'kawin' => 'M1', 'kes' => 'No', 'kerja' => 'NWRK', 'siswa' => $siswa]]]];
+        $this->bad($fam('Maybe'), 'lists.family.0.siswa', 'Use Yes or No.');
+        $id = $this->add($fam('Yes'))->assertStatus(201)->json('data.id');
+        $this->assertSame('Yes', $this->api('GET', "new-employees/$id")->json('data.data.lists.family.0.siswa'));
+    }
+
     public function test_the_salary_template_follows_the_members_of_company_location_and_employment_type(): void
     {
         // Salary Template › Members (the user, 12-12-2026): every template chooses its combination; one code of each part per

@@ -111,6 +111,19 @@ class TransactionTest extends HrisTestCase
         $this->add('/employee_loan', 'E1', self::LOAN)->assertStatus(201)->assertJsonPath('data.number', 'LN/2026/0001');
     }
 
+    public function test_the_description_of_a_violation_and_the_notes_of_an_award_are_saved_and_have_a_limit(): void
+    {
+        // the upload templates have the column Description (Violation) and Notes (Award), as the forms (the user, 15-12-2026)
+        $this->employee('E1');
+        $this->admin();
+        $vio = ['kode_peringatan' => 'P1', 'kode_pelanggaran' => 'V1', 'tanggal_peringatan' => '2026-11-02', 'tanggal_mulai' => '2026-11-03', 'tanggal_akhir' => '2027-05-02'];
+        $this->add('/trn_pelanggaran', 'E1', $vio + ['catatan' => str_repeat('x', 20001)])->assertStatus(422)->assertJsonPath('errors.catatan.0', 'Use at most 20,000 characters.');
+        $this->add('/award_entry', 'E1', ['tanggal_award' => '2026-11-02', 'kode_award' => 'A1', 'catatan' => str_repeat('x', 20001)])->assertStatus(422)->assertJsonPath('errors.catatan.0', 'Use at most 20,000 characters.');
+        $v = $this->add('/trn_pelanggaran', 'E1', $vio + ['catatan' => 'Late three times'])->assertStatus(201)->json('data.id');
+        $a = $this->add('/award_entry', 'E1', ['tanggal_award' => '2026-11-02', 'kode_award' => 'A1', 'catatan' => 'Best team'])->assertStatus(201)->json('data.id');
+        $this->assertSame(['Late three times', 'Best team'], [$this->api('GET', "transactions/$v")->json('data.data.catatan'), $this->api('GET', "transactions/$a")->json('data.data.catatan')]);
+    }
+
     public function test_a_second_click_returns_the_first_record(): void
     {
         $this->employee('E1');

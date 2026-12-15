@@ -28,6 +28,17 @@ class SalaryDecisionTest extends HrisTestCase
         $this->signIn('admin1')->assertOk();
     }
 
+    public function test_a_mass_salary_change_keeps_the_decision_date_of_the_upload(): void
+    {
+        // the upload has the column Decision Date, as the form (the user, 15-12-2026); before, the upload used the day of the upload
+        $body = fn (string $date) => ['request_id' => (string) Str::uuid(), 'decision_date' => $date, 'effective_date' => '2026-11-01', 'description' => 'Yearly increase',
+            'employees' => [['employee_no' => 'E1', 'items' => ['I01' => '5500000']]]];
+        $this->api('POST', 'payroll/mass-salary', $body('25-10-2026'))->assertStatus(422)->assertJsonValidationErrors('decision_date');
+        $this->api('POST', 'payroll/mass-salary', $body(''))->assertStatus(422)->assertJsonValidationErrors('decision_date');
+        $id = $this->api('POST', 'payroll/mass-salary', $body('2026-10-25'))->assertOk()->json('data.id');
+        $this->assertSame('2026-10-25', (string) DB::connection('hris')->table('transactions')->where('id', $id)->value('transaction_date'));
+        $this->assertSame('2026-10-25', $this->api('GET', "payroll/mass-salary/$id")->json('data.decision_date'));
+    }
     private function master(string $collection, string $key, array $data, string $status = 'Active'): void
     {
         DB::connection('hris')->table('master_records')->updateOrInsert(['collection' => $collection, 'record_key' => $key],
