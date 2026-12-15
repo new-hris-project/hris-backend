@@ -116,7 +116,7 @@ class PayrollInsightTest extends HrisTestCase
         return date('Y-m-d', strtotime(HrisTime::today().' '.($days < 0 ? '' : '+').$days.' days'));
     }
 
-    public function test_the_weekly_reminder_summary_groups_contracts_retirement_and_documents_per_week(): void
+    public function test_reminders_group_contracts_retirement_and_documents_per_week(): void
     {
         $this->employee('E', ['employee_type_code' => 'PKWT', 'contract_end' => $this->day(3)]);
         $this->employee('F', ['birth_date' => date('Y-m-d', strtotime($this->day(10).' -56 years'))]);
@@ -125,12 +125,13 @@ class PayrollInsightTest extends HrisTestCase
         DB::connection('hris')->table('employee_details')->insert(['employee_id' => $g, 'section' => 'id_card', 'sequence' => 1, 'type_code' => 'KITAS', 'date_to' => $this->day(-2),
             'is_active' => true, 'data' => '{}', 'created_at' => HrisTime::now()]);
 
-        $d = $this->api('GET', 'reminders/weekly', ['days' => 14])->assertOk()->json('data');
-        $this->assertSame([3, 1, 1, 1], [$d['total'], $d['counts']['Contract']['This week'], $d['counts']['Retirement']['Next week'], $d['counts']['Document']['Overdue']]);
+        // the Weekly view of Reminders: the counts per kind and week, the retirement age of the Termination Policy (56)
+        $d = $this->api('GET', 'reminders', ['days' => 14, 'page' => 1])->assertOk()->json('data');
+        $this->assertSame([3, 1, 1, 1], [$d['total'], $d['weeks']['Contract']['This week'], $d['weeks']['Retirement']['Next week'], $d['weeks']['Document']['Overdue']]);
         $this->assertSame([['G', 'Document', 'Overdue'], ['E', 'Contract', 'This week'], ['F', 'Retirement', 'Next week']], array_map(fn ($r) => [$r['employee_no'], $r['kind'], $r['week']], $d['rows']));
         $this->assertSame('Age 56', $d['rows'][2]['what']);
-        $this->assertSame(['G', 'E'], array_column($this->api('GET', 'reminders/weekly', ['days' => 7])->json('data.rows'), 'employee_no'));
-        $this->assertSame(['F'], array_column($this->api('GET', 'reminders/weekly', ['days' => 14, 'kind' => 'Retirement'])->json('data.rows'), 'employee_no'));
-        $this->api('GET', 'reminders/weekly', ['days' => 15])->assertStatus(422);
+        $this->assertSame(['G', 'E'], array_column($this->api('GET', 'reminders', ['days' => 7, 'page' => 1])->json('data.rows'), 'employee_no'));
+        $this->assertSame(['F'], array_column($this->api('GET', 'reminders', ['days' => 14, 'page' => 1, 'week' => 'Next week'])->json('data.rows'), 'employee_no'));
+        $this->api('GET', 'reminders', ['days' => 14, 'page' => 1, 'week' => 'Someday'])->assertStatus(422);
     }
 }

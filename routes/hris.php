@@ -94,8 +94,7 @@ Route::middleware('hris.session')->group(function () {
         Route::get('medical/claims-payroll', [MedicalClaimPayrollController::class, 'index']);
         // Contract, document and certificate reminders (the user, 04-12-2026)
         Route::get('reminders', [ReminderController::class, 'index']);
-        // Weekly Reminder Summary, Pre-payroll Check and Payroll this month vs last month, read only (the user, 15-12-2026)
-        Route::get('reminders/weekly', [\App\Http\Controllers\Hris\PayrollInsightController::class, 'weekly']);
+        // the employee checks of the Payroll Closing Checklist and Compare with Last Month in HRIS, read only (the user, 15-12-2026)
         Route::get('payroll/pre-check', [\App\Http\Controllers\Hris\PayrollInsightController::class, 'check']);
         Route::get('payroll/month-compare', [\App\Http\Controllers\Hris\PayrollInsightController::class, 'compare']);
         Route::get('payroll/month-compare/employees', [\App\Http\Controllers\Hris\PayrollInsightController::class, 'compareEmployees']);

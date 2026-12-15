@@ -9,8 +9,8 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Value-added views for management (the user, 15-12-2026), read only:
- * - Pre-payroll Check: one list of the problems of a month before Post (no bank account, no NPWP, no BPJS TK / Kesehatan record,
- *   basic salary 0, THP below 0, active but not generated, THP changed by more than X% against the month before). It does not block Post.
+ * - the employee checks of the Payroll Closing Checklist: the problems of a month before Post (no bank account, no NPWP, no BPJS TK / Kesehatan record,
+ *   basic salary 0, THP zero or less, active but not generated, THP changed by more than X% against the month before). It does not block Post.
  * - Payroll this month vs last month: per salary item the totals of both months, the difference and %, and per item the employees
  *   with the biggest difference; also the employees who are new or who left.
  * The months are read from payroll_results (Processed and Posted, never Replaced) of the Salary runs, in the data scope of the user.
@@ -27,7 +27,7 @@ class PayrollInsight
         'no_bpjs_tk' => 'No BPJS TK record (JHT, JKK/JKM, JP)',
         'no_bpjs_kes' => 'No BPJS Kesehatan record',
         'basic_zero' => 'Basic salary 0',
-        'thp_negative' => 'THP below 0',
+        'thp_negative' => 'THP zero or less',
         'pay_change' => 'THP changed by more than X% vs last month',
     ];
 
@@ -144,9 +144,17 @@ class PayrollInsight
      */
     public function check(object $user, string $period, ?string $problem, int $page, int $limit): array
     {
+        $t = microtime(true);
+        $ms = [];
+        $lap = function (string $k) use (&$t, &$ms) {
+            $ms[$k] = (int) round((microtime(true) - $t) * 1000);
+            $t = microtime(true);
+        };
         $now = $this->month($user, $period);
         $last = $this->month($user, self::previous($period));
+        $lap('results');
         $missing = $this->notGenerated($user, $period, $now);
+        $lap('not_generated');
         $people = $now + $missing;
         $ids = array_keys($people);
         $db = DB::connection('hris');
@@ -158,6 +166,7 @@ class PayrollInsight
             $tk += $db->table('employee_assignments')->whereIn('employee_id', $part)->where('type', 'BPJS_EMPLOYMENT')->where('is_active', true)->pluck('employee_id', 'employee_id')->all();
             $kes += $db->table('employee_assignments')->whereIn('employee_id', $part)->where('type', 'BPJS_HEALTH')->where('is_active', true)->pluck('employee_id', 'employee_id')->all();
         }
+        $lap('bank_npwp_bpjs');
         $base = [];
         foreach (array_chunk(array_keys($missing), 1000) as $part) {
             foreach ($db->table('employees')->whereIn('id', $part)->get(['id', 'base_salary_encrypted']) as $e) {
@@ -188,8 +197,8 @@ class PayrollInsight
             if (! is_numeric($basic) || Q::zero($basic)) {
                 $found['basic_zero'][] = $row($id, isset($now[$id]) ? 'Basic salary (I01) of the result is 0' : 'Basic salary of the employee is 0');
             }
-            if (isset($now[$id]) && Q::cmp($p['thp'], 0) < 0) {
-                $found['thp_negative'][] = $row($id, 'THP of the result is below 0', ['this' => $p['thp']]);
+            if (isset($now[$id]) && Q::cmp($p['thp'], 0) <= 0) {
+                $found['thp_negative'][] = $row($id, 'THP of the result is zero or less', ['this' => $p['thp']]);
             }
             if (isset($now[$id], $last[$id]) && Q::cmp($last[$id]['thp'], 0) > 0) {
                 $ch = ((float) $p['thp'] - (float) $last[$id]['thp']) / (float) $last[$id]['thp'] * 100;
@@ -198,6 +207,7 @@ class PayrollInsight
                 }
             }
         }
+        $lap('basic_thp_change');
         usort($found['pay_change'], fn ($a, $b) => abs($b['pct']) <=> abs($a['pct']));
         $problems = [];
         foreach (self::PROBLEMS as $k => $label) {
@@ -206,8 +216,8 @@ class PayrollInsight
         $problem = $problem ?? (collect($problems)->firstWhere('count', '>', 0)['key'] ?? 'not_generated');
         $list = $found[$problem] ?? [];
 
-        return ['period' => $period, 'previous' => self::previous($period), 'pct' => $pct, 'pcts' => self::PCTS, 'generated' => count($now), 'employees' => count($people),
-            'problems' => $problems, 'problem' => $problem, 'total' => count($list), 'rows' => array_slice($list, ($page - 1) * $limit, $limit)];
+        return ['period' => $period, 'previous' => self::previous($period), 'pct' => $pct, 'pcts' => self::PCTS, 'generated' => count($now), 'posted' => count(array_filter($now, fn ($e) => $e['status'] === 'Posted')), 'employees' => count($people),
+            'problems' => $problems, 'problem' => $problem, 'ms' => $ms, 'total' => count($list), 'rows' => array_slice($list, ($page - 1) * $limit, $limit)];
     }
 
     /** @return array<string, string> code => name of a master */

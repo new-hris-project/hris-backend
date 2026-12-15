@@ -70,6 +70,21 @@ class Reminders
                 $add($e, stripos($name.' '.$e->employee_type_code, 'prob') !== false || $e->employee_type_code === 'PRB' ? 'Probation' : 'Contract', $name, $e->contract_end);
             }
         }
+        // the retirement age of the Termination Policy (trm.retire_age, 56 when not set): an active employee reaches it on the birthday of that age (the user, 15-12-2026)
+        if (($ru = $untilOf('Retirement')) !== null) {
+            $age = (int) (app(PolicyService::class)->value('trm', 'retire_age') ?: 56);
+            foreach ($people as $e) {
+                if ($e->birth_date === null || $e->birth_date === '') {
+                    continue;
+                }
+                $y = (int) substr($e->birth_date, 0, 4) + $age;
+                $md = substr($e->birth_date, 5);
+                $date = $y.'-'.($md === '02-29' && ! checkdate(2, 29, $y) ? '02-28' : $md);
+                if ($date <= $ru) {
+                    $add($e, 'Retirement', 'Age '.$age, $date);
+                }
+            }
+        }
         foreach (DB::connection('hris')->table('employee_details')->where('section', 'id_card')->where('is_active', true)->whereNotNull('date_to')->where('date_to', '<=', $until)
             ->whereIn('employee_id', $people->keys())->get(['employee_id', 'type_code', 'date_to', 'data']) as $c) {
             if ((json_decode((string) $c->data, true)['seumur'] ?? '') === 'Yes') {

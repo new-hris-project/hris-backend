@@ -8503,6 +8503,7 @@
      "options": [
       "Contract",
       "Probation",
+      "Retirement",
       "Document",
       "Certificate",
       "Birthday",

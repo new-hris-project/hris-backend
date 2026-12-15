@@ -4,37 +4,31 @@ namespace App\Http\Controllers\Hris;
 
 use App\Services\Hris\AccessService;
 use App\Services\Hris\AuditService;
-use App\Services\Hris\EmployeeScope;
 use App\Services\Hris\Payroll\PayrollInsight;
 use App\Services\Hris\SchemaService;
 use App\Services\Hris\SessionService;
-use App\Services\Hris\WeeklyReminders;
 use Illuminate\Http\Request;
 
 /**
- * Value-added views for management (the user, 15-12-2026), read only; nothing is changed here:
- * - payroll/pre-check: Pre-payroll Check of Monthly Salary (a check only, it does not block Post).
- * - payroll/month-compare (+ /employees): Payroll this month vs last month per company and salary item.
- * - reminders/weekly: Weekly Reminder Summary (contracts, probation, retirement age, ID cards, certificates).
+ * Read only; nothing is changed here (the user, 15-12-2026). Both run only when the user clicks.
+ * - payroll/pre-check: the employee checks of the Payroll Closing Checklist (a check only, it does not block Post).
+ * - payroll/month-compare (+ /employees): Compare with Last Month in HRIS, a choice of Compare with Manual or Previous Payroll.
  */
 class PayrollInsightController extends HrisController
 {
-    public const CHECK = '/payroll_process';
+    public const CHECK = '/payroll_closing';
 
-    public const COMPARE = '/payroll_month_compare';
+    public const COMPARE = '/payroll_compare';
 
-    /** the same right as HR Reminders */
-    public const WEEKLY = '/hr_reminders';
-
-    public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private SchemaService $schema, private EmployeeScope $scope,
-        private PayrollInsight $insight, private WeeklyReminders $weekly)
+    public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private SchemaService $schema, private PayrollInsight $insight)
     {
         parent::__construct($sessions, $audit, $access);
     }
 
+    /** the menu, or Monthly Salary: the checklist and the comparison read the results of Monthly Salary */
     private function may(Request $request, string $menu): void
     {
-        $this->allow($request, $menu, $this->schema->menus($menu)['open']);
+        $this->allow($request, $menu, array_values(array_unique([...$this->schema->menus($menu)['open'], ...$this->schema->menus('/payroll_process')['open']])));
     }
 
     private function paging(): array
@@ -65,17 +59,6 @@ class PayrollInsightController extends HrisController
         $this->may($request, self::COMPARE);
 
         return $this->ok($this->insight->employees($this->user($request), $v['period'], $v['company'] ?? null, $v['item'] ?? null, $v['show'] ?? 'diff',
-            (int) ($v['page'] ?? 1), (int) ($v['limit'] ?? 25)));
-    }
-
-    public function weekly(Request $request)
-    {
-        $v = $request->validate(['days' => ['nullable', 'in:'.implode(',', WeeklyReminders::DAYS)], 'kind' => ['nullable', 'in:'.implode(',', WeeklyReminders::KINDS)],
-            'week' => ['nullable', 'in:'.implode(',', WeeklyReminders::BUCKETS)]] + $this->paging());
-        $this->may($request, self::WEEKLY);
-        $me = $this->user($request);
-
-        return $this->ok($this->weekly->summary(fn () => $this->scope->employees($me), (int) ($v['days'] ?? 14), $v['kind'] ?? null, $v['week'] ?? null,
             (int) ($v['page'] ?? 1), (int) ($v['limit'] ?? 25)));
     }
 }
