@@ -46,9 +46,16 @@ final class Membership
             }
             $best = null;
             $score = -1;
+            // BU BPJS Kesehatan › Members: a combination "Not registered" (none = Yes, e.g. every Magang by Employee Type) wins over
+            // every BU: the employee gets no BU (New Hire notes, the user 15-12-2026)
+            if ($kind === 'BPJS_HEALTH' && self::notRegistered($e) !== null) {
+                $out[$kind] = null;
+
+                continue;
+            }
             foreach ($rows as $m) {
                 $code = (string) ($m['kpp'] ?? $m['npp'] ?? '');
-                if ($code === '') {
+                if ($code === '' || ($m['none'] ?? '') === 'Yes') {
                     continue;
                 }
                 $own = $bu ? self::buCompany($bu, $code) : null;
@@ -64,7 +71,8 @@ final class Membership
                 if ($bu && $own !== '' && ($m['co'] ?? []) && ! in_array($own, array_map('strval', (array) $m['co']), true)) {
                     continue;
                 }
-                $sets = ['company' => $co, 'location' => (array) ($m['loc'] ?? []), 'payroll_location' => (array) ($m['ploc'] ?? []), 'level' => (array) ($m['lvl'] ?? [])];
+                $sets = ['company' => $co, 'location' => (array) ($m['loc'] ?? []), 'payroll_location' => (array) ($m['ploc'] ?? []), 'level' => (array) ($m['lvl'] ?? []),
+                    'type' => (array) ($m['typ'] ?? [])];
                 $n = 0;
                 foreach ($sets as $k => $list) {
                     if (! $list) {
@@ -86,6 +94,39 @@ final class Membership
         }
 
         return $out;
+    }
+
+    /**
+     * BU BPJS Kesehatan › Members, combination "Not registered" (none = Yes): the employees it matches are not BPJS Kesehatan
+     * members, e.g. every Magang (Employee Type; the user, 15-12-2026). The lists are those of a BU combination plus the Employee
+     * Type (typ); a list without ticks means any, and a row needs at least one ticked list. Returns the reason code of the
+     * row ('' when none is set) or null when no such row matches.
+     *
+     * @param array{company:string, location:string, payroll_location?:string, level:string, type?:string} $e
+     */
+    public static function notRegistered(array $e): ?string
+    {
+        foreach (self::setting('nppKesMem') as $m) {
+            if (($m['none'] ?? '') !== 'Yes') {
+                continue;
+            }
+            $n = 0;
+            foreach (['company' => 'co', 'location' => 'loc', 'payroll_location' => 'ploc', 'level' => 'lvl', 'type' => 'typ'] as $k => $col) {
+                $list = array_map('strval', (array) ($m[$col] ?? []));
+                if (! $list) {
+                    continue;
+                }
+                if (! in_array((string) ($e[$k] ?? ''), $list, true)) {
+                    continue 2;
+                }
+                $n++;
+            }
+            if ($n > 0) {
+                return (string) ($m['reason'] ?? '');
+            }
+        }
+
+        return null;
     }
 
     /**

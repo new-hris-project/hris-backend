@@ -507,6 +507,24 @@ class NewEmployeeTest extends HrisTestCase
         $this->assertSame(0, (int) DB::connection('hris')->table('employee_assignments')->where('employee_id', $e->id)->where('type', 'BPJS_HEALTH')->value('is_member'));
     }
 
+    public function test_a_not_registered_combination_of_bu_bpjs_kesehatan_makes_every_magang_a_non_member(): void
+    {
+        // the user, 15-12-2026: BU BPJS Kesehatan › Members "Not registered" by Employee Type; it wins over a BU that matches more lists
+        $this->master('/npp_bpjs_kes', 'NK2', 'BU NK2', ['kode_perusahaan' => 'O01']);
+        $this->master('/bpjs_kes_reason', 'MAG', 'Magang');
+        $this->api('PUT', 'settings/values/nppKesMem', ['version' => 0, 'value' => [['npp' => 'NK2', 'co' => ['O01'], 'lvl' => ['C1']],
+            ['npp' => '', 'none' => 'Yes', 'reason' => 'MAG', 'typ' => ['MGG']]]])->assertOk();
+        $this->master('/tipe_karyawan', 'MGG', 'Magang');
+        [, $no] = $this->posted(['profile' => ['employee_type_code' => 'MGG'], 'bpjs_health' => ['registration_code' => '', 'member_no' => '', 'effective_from' => '']]);
+        $id = DB::connection('hris')->table('employees')->where('employee_no', $no)->value('id');
+        $a = DB::connection('hris')->table('employee_assignments')->where('employee_id', $id)->where('type', 'BPJS_HEALTH')->first();
+        $this->assertSame([0, 'MAG', ''], [(int) $a->is_member, (string) $a->reason_code, (string) $a->registration_code]);
+        // another employment type gets the BU
+        [, $no2] = $this->posted($this->newPerson('N201'));
+        $id2 = DB::connection('hris')->table('employees')->where('employee_no', $no2)->value('id');
+        $this->assertSame('NK2', DB::connection('hris')->table('employee_assignments')->where('employee_id', $id2)->where('type', 'BPJS_HEALTH')->value('registration_code'));
+    }
+
     public function test_the_employment_status_of_a_family_member_takes_the_master_and_the_yes_of_the_migrated_rows(): void
     {
         // BPC counts a child who is Belum Nikah and Not Working (the user, 12-12-2026); the migrated rows have Yes for working

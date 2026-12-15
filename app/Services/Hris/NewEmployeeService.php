@@ -189,7 +189,7 @@ class NewEmployeeService
             'source_transaction_id' => $transactionId, 'is_active' => true, 'effective_from' => $p['join_date']] + $by);
         // KPP and the BU BPJS come from the combination settings, as a PCN (the user, 05-12-2026); without a setting the entered one stays
         $auto = Membership::resolve(['company' => (string) $p['company_code'], 'location' => (string) $p['physical_location_code'],
-            'payroll_location' => (string) ($p['payroll_location_code'] ?? ''), 'level' => (string) $p['job_level_code']],
+            'payroll_location' => (string) ($p['payroll_location_code'] ?? ''), 'level' => (string) $p['job_level_code'], 'type' => (string) ($p['employee_type_code'] ?? '')],
             // not a member of BPJS Kesehatan (e.g. Magang): no BU BPJS Kesehatan is needed, as at Save (New Hire notes, 15-12-2026)
             (($data['bpjs_health']['is_member'] ?? '') === 'No') ? ['KPP', 'BPJS_EMPLOYMENT'] : null);
         // the PPh 21 template of the company (members of PPh 21 Template, the user, 11-12-2026): refused when none
@@ -667,6 +667,12 @@ class NewEmployeeService
             return;
         }
         $e['payroll_location'] = (string) ($p['payroll_location_code'] ?? '');
+        $e['type'] = (string) ($p['employee_type_code'] ?? '');
+        // BU BPJS Kesehatan › Members "Not registered" (e.g. every Magang): not a member, with the reason of the combination
+        if (($why = Membership::notRegistered($e)) !== null) {
+            $d['bpjs_health'] = array_replace($d['bpjs_health'], ['is_member' => 'No', 'registration_code' => '', 'member_no' => null, 'effective_from' => '']
+                + ($why !== '' ? ['reason_code' => $why] : []));
+        }
         $kinds = ['KPP' => ['tax', 'kpp'], 'BPJS_EMPLOYMENT' => ['bpjs_employment', 'registration_code']]
             + ($d['bpjs_health']['is_member'] === 'No' ? [] : ['BPJS_HEALTH' => ['bpjs_health', 'registration_code']]);
         foreach ($kinds as $kind => [$part, $k]) {
