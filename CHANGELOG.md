@@ -75,6 +75,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **termination:** a business trip in ESS after the effective date blocks the termination
 - **pph:** Link to Payroll in PPh-21 Employee Define - Yes: the bruto, BPJS and PPh of the months of the PPh-21 Income Master come from it, not from the salary process (UAT 09-12-2026 point D, the user 13-12-2026); a month already processed stays locked
 - **dinas:** a rental car is issued directly, without Book and requester confirmation
+- **recruitment:** placement check before an Offering and psychotest report as PDF
 
 ### Changed
 

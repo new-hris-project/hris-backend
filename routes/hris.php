@@ -48,6 +48,7 @@ Route::middleware('hris.session')->group(function () {
     // the HR endpoints of the candidate portal, for the signed-in user (config/hris_portal.php)
     Route::get('recruitment-recruiters', [RecruitmentPortalController::class, 'recruiters']);
     Route::get('recruitment-signers/{role}', [RecruitmentPortalController::class, 'signers'])->whereIn('role', ['mcu', 'contract']);
+    Route::get('recruitment-psikotes-report/{candidate}', [RecruitmentPortalController::class, 'psikotesReport'])->where('candidate', '[A-Za-z0-9_-]{1,40}');
     // Business Trip: the old API of the ESS data, for the signed-in user (BusinessTripController, the user 09-12-2026)
     Route::get('business-trip-employees', [\App\Http\Controllers\Hris\BusinessTripController::class, 'employees']);
     Route::match(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], 'business-trip/{path}', [\App\Http\Controllers\Hris\BusinessTripController::class, 'forward'])->where('path', '[A-Za-z0-9/_.-]+');

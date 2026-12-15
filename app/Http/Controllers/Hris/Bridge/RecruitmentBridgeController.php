@@ -8,6 +8,7 @@ use App\Http\Controllers\Hris\NewEmployeeController;
 use App\Services\Hris\AccessService;
 use App\Services\Hris\Bridge\RecruitmentNewEmployee;
 use App\Services\Hris\NewEmployeeService;
+use App\Services\Hris\Recruitment\PlacementCheck;
 use App\Services\Hris\SchemaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -38,6 +39,20 @@ class RecruitmentBridgeController extends Controller
         }
 
         return response()->json(['success' => true, 'message' => "Stage $stage data is valid"]);
+    }
+
+    /** The HRIS settings a C&B proposal's placement still misses ({problems: []} = HRIS takes it); nothing is saved. */
+    public function placement(Request $request, PlacementCheck $check)
+    {
+        $v = $request->validate(['kode_perusahaan' => ['required', 'string', 'max:30'], 'kode_lokasi_payroll' => ['required', 'string', 'max:30'],
+            'kode_tingkat_jabatan' => ['required', 'string', 'max:30'], 'kode_template_gaji' => ['required', 'string', 'max:30'],
+            'tanggal_berlaku' => ['required', 'date_format:Y-m-d'], 'kode_lokasi' => ['nullable', 'string', 'max:30'], 'kode_department' => ['nullable', 'string', 'max:50'],
+            'kode_posisi' => ['nullable', 'string', 'max:50'], 'kode_tipe_karyawan' => ['nullable', 'array', 'max:5'], 'kode_tipe_karyawan.*' => ['string', 'max:30']]);
+
+        return response()->json(['success' => true, 'data' => ['problems' => $check->problems(['company' => $v['kode_perusahaan'],
+            'payroll_location' => $v['kode_lokasi_payroll'], 'location' => (string) ($v['kode_lokasi'] ?? ''), 'department' => (string) ($v['kode_department'] ?? ''),
+            'job_title' => (string) ($v['kode_posisi'] ?? ''), 'level' => $v['kode_tingkat_jabatan'], 'types' => array_values($v['kode_tipe_karyawan'] ?? []),
+            'template' => $v['kode_template_gaji'], 'date' => $v['tanggal_berlaku']], $request->attributes->get('hris_user'))]]);
     }
 
     public function store(Request $request)

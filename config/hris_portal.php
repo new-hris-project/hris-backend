@@ -121,6 +121,8 @@ return [
         'document-administrations/*/documents/*/upload' => 'recruitment_process.upload_document',
         'document-administrations/*/documents/*/approve' => 'recruitment_process.approve_document',
         'document-administrations/*/documents/*/reject' => 'recruitment_process.reject_document',
+        // the typed KTP / KK data of an approved document, corrected before Pass: the right of the candidate profile
+        'document-administrations/*/documents/*/data' => ['recruitment_process.edit_profile', 'recruitment_candidate_personal_data_center.edit'],
         'document-administrations/*/fail' => 'recruitment_process.fail_documents',
         // Recruitment Process (part B of the old app): interview and psikotes
         'interviews#POST' => 'recruitment_process.schedule_interview',
