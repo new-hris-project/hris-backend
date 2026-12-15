@@ -7287,7 +7287,8 @@
       "NPP BPJS TK",
       "NPP BPJS Kesehatan",
       "PPh 21 Template",
-      "BPJS TK Template"
+      "BPJS TK Template",
+      "BPJS Kesehatan Template"
      ]
     },
     "value": {
@@ -7307,7 +7308,7 @@
      "type": "date"
     },
     "reason": {
-     "required": false,
+     "required": true,
      "type": "area"
     }
    },

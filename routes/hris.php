@@ -314,6 +314,10 @@ Route::middleware('hris.session')->group(function () {
             Route::post('employees/{id}/records/{kind}/{record}/delete', [EmployeeRecordController::class, 'destroy']);
         });
 
+        // Uploads through the forms (the user, 15-12-2026): the Upload button of the menu is checked in UploadController
+        Route::get('uploads/{target}/template', [\App\Http\Controllers\Hris\UploadController::class, 'template'])->where('target', '[a-z-]+');
+        Route::post('uploads/{target}', [\App\Http\Controllers\Hris\UploadController::class, 'upload'])->where('target', '[a-z-]+');
+
         // menu, button, data scope and status are checked in NewEmployeeController
         Route::get('new-employees', [NewEmployeeController::class, 'index']);
         Route::post('new-employees', [NewEmployeeController::class, 'store']);

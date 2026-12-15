@@ -47,7 +47,7 @@ class DuplicateGuardTest extends HrisTestCase
     {
         // C&B Diary: employee + item code + type + overlapping dates
         $this->master('/komponen_gaji', 'I12', ['metode' => 'Items by Criteria']);
-        $cnb = ['code' => 'I12', 'type' => 'Fixed amount', 'amount' => '100', 'from' => '2026-11-01', 'to' => '2026-12-31'];
+        $cnb = ['code' => 'I12', 'type' => 'Fixed amount', 'amount' => '100', 'from' => '2026-11-01', 'to' => '2026-12-31', 'reason' => 'Test'];
         $a = $this->add('/cnb_exception', $cnb, 'E1')->assertStatus(201)->json('data');
         $this->add('/cnb_exception', ['from' => '2026-12-01', 'to' => ''] + $cnb, 'E1')->assertStatus(422)->assertJsonValidationErrors(['from']);
         $this->assertStringStartsWith('The same record already exists (same item code, type and overlapping dates: #'.$a['id'].', In Progress)',

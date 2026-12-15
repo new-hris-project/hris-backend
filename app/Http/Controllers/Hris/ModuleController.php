@@ -36,7 +36,7 @@ class ModuleController extends HrisController
      * records of the same employee. Records Canceled, Rejected, Inactive or Deleted do not count; a record never conflicts with itself.
      */
     private const SAME = [
-        '/cnb_exception' => ['same' => ['code', 'type'], 'overlap' => ['from', 'to'], 'field' => 'from', 'label' => 'item code, type and overlapping dates'],
+        '/cnb_exception' => ['same' => ['code', 'type'], 'overlap' => ['from', 'to'], 'field' => 'from', 'label' => 'item code, type and overlapping dates', 'end' => true],
         '/tp_ik_rate' => ['same' => ['period'], 'label' => 'period'],
         '/employee_npp_bpjs_kesehatan' => ['same' => ['bu'], 'overlap' => ['start_date', 'end_date'], 'label' => 'BU and overlapping dates'],
         '/employee_npp_bpjs_tk' => ['same' => ['mapped_npp'], 'overlap' => ['start_date', 'end_date'], 'label' => 'NPP and overlapping dates'],
@@ -456,7 +456,9 @@ class ModuleController extends HrisController
             }
             if ($same) {
                 throw ValidationException::withMessages([$u['field'] ?? ($u['same'][0]) => ['The same record already exists (same '.$u['label'].': #'.$o->id.', '
-                    .($o->status === 'Open' ? 'In Progress' : $o->status).'). Change or cancel that record first.']]);
+                    .($o->status === 'Open' ? 'In Progress' : $o->status).'). '.(empty($u['end']) ? 'Change or cancel that record first.'
+                    // C&B Diary (the user, 15-12-2026): two rows of the same type never overlap; the old row is ended first
+                    : 'End that record first: set its To before the From of this one, or cancel it.')]]);
             }
         }
     }

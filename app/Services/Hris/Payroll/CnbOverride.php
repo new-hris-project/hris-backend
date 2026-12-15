@@ -25,6 +25,8 @@ class CnbOverride
         // the name before 11-12-2026: exceptions already saved keep working
         'PPh Template' => ['PPH_TEMPLATE', 'code', '/pph_template'],
         'BPJS TK Template' => ['BPJS_EMPLOYMENT', 'code', '/bpjs_tk'],
+        // the template of BPJS Kesehatan, as the BPJS TK Template (the user, 15-12-2026)
+        'BPJS Kesehatan Template' => ['BPJS_HEALTH', 'code', '/bpjs_kesehatan'],
     ];
 
     public static function isOverride(array $r): bool
