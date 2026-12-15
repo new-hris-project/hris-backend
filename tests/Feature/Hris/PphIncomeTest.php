@@ -196,6 +196,45 @@ class PphIncomeTest extends HrisTestCase
         $this->api('POST', "pph/income/$id/approve", ['version' => 2])->assertOk();
     }
 
+    public function test_link_to_payroll_yes_in_a_month_the_payroll_will_still_pay_warns_and_the_list_exports_with_the_tax(): void
+    {
+        // UAT 14-12-2026 (3a): an Income Master of December approved before the payroll of December, Link to Payroll still Yes:
+        // the payroll of December then uses the payroll. Save and Approve say so; the screen shows Link to Payroll per month.
+        $db = DB::connection('hris');
+        $r = $this->save('E1', '2025', [11, 12])->assertOk();
+        $this->assertSame(['11', '12'], $r->json('data.upcoming_months'));
+        $this->assertStringContainsString('set Link to Payroll = No in PPh-21 Employee Define', (string) $r->json('data.warning'));
+        $one = $this->api('GET', 'pph/income/one?employee=E1&year=2025')->assertOk();
+        $this->assertSame(['Yes', ['11', '12'], null], [$one->json('data.link_months.12'), $one->json('data.payroll_upcoming'), $one->json('data.link_pending')]);
+        // a month whose salary payroll is posted (for the others) will not be paid any more: no warning for it
+        $db->table('payroll_runs')->insert(['type' => 'Salary', 'period' => '2025-11', 'status' => 'Posted', 'engine_version' => 'x', 'created_at' => HrisTime::now()]);
+        // a change of Link to Payroll that waits in a Personal Data Change counts only after it is posted
+        $db->table('personal_data_changes')->insert(['number' => 'PDR/T/1', 'employee_id' => $this->active, 'status' => 'Open', 'request_date' => '2025-12-01', 'effective_date' => '2025-12-01', 'reason' => 'Test',
+            'changes_encrypted' => app(\App\Services\Hris\PdcChange::class)->seal($this->active, [['field' => '__row', 'source' => 'record', 'kind' => 'LINK_PAYROLL', 'op' => 'add', 'data' => ['code' => 'No']]]),
+            'version' => 1, 'created_at' => HrisTime::now()]);
+        $one = $this->api('GET', 'pph/income/one?employee=E1&year=2025')->assertOk();
+        $this->assertSame([['12'], 'PDR/T/1'], [$one->json('data.payroll_upcoming'), $one->json('data.link_pending')]);
+        // Link to Payroll = No from December: no warning
+        $db->table('employee_assignments')->insert(['employee_id' => $this->active, 'type' => 'LINK_PAYROLL', 'code' => 'No', 'is_active' => true, 'effective_from' => '2025-12-01', 'created_at' => HrisTime::now()]);
+        $id = (int) $one->json('data.record.id');
+        $a = $this->api('POST', "pph/income/$id/approve", ['version' => 1])->assertOk();
+        $this->assertNull($a->json('data.warning'));
+        $this->assertSame('No', $this->api('GET', 'pph/income/one?employee=E1&year=2025')->json('data.link_months.12'));
+        // 3e: Save to Excel of the list, with the calculated PPh 21 of each month
+        $x = $this->api('GET', 'pph/income/export?year=2025')->assertOk();
+        $row = $x->json('data.rows.0');
+        $this->assertSame(['E1', 'Approved', 'K1'], [$row['employee_no'], $row['status'], $row['kpp']]);
+        $this->assertSame([['11', 'Yes', 'Income Master'], ['12', 'No', 'Income Master']], array_map(fn ($m) => [$m['month'], $m['link'], $m['uses']], $row['months']));
+        $this->assertSame(5000000, $row['months'][1]['netto']['01']);
+        $this->assertTrue($row['months'][1]['tax']['final']);
+        $this->assertNotNull($row['months'][0]['tax']['pph']);
+        $this->assertSame(1, $db->table('audit_logs')->where('action', 'Export')->where('route', '/pph_income_master')->count());
+        // the Export right of the menu is needed
+        $this->account('viewer1', $this->group('VW', 'Ordinary', ['/pph_income_master' => ['Open']]));
+        $this->signIn('viewer1')->assertOk();
+        $this->api('GET', 'pph/income/export?year=2025')->assertStatus(403);
+    }
+
     public function test_a_last_spt_is_refused_for_a_resigned_employee(): void
     {
         $add = fn (string $no) => $this->api('POST', 'modules/records', ['collection' => '/employee_last_spt', 'request_id' => (string) Str::uuid(), 'employee_no' => $no,

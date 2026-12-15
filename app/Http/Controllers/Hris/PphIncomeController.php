@@ -116,6 +116,11 @@ class PphIncomeController extends HrisController
             'items' => $this->items(), 'calculated' => self::CALCULATED, 'methods' => self::METHODS, 'paid' => $this->paid((int) $e->id, $v['year']),
             // the months of the record that use the payroll (paid, Link to Payroll = Yes): the Income Master month is not used (B4)
             'payroll_used' => $r ? $this->payrollUsed((int) $e->id, $v['year'], $f['months'] ?? []) : [],
+            // UAT 14-12-2026 (3a): Link to Payroll of each month, the months of the record the payroll will still use, and a
+            // waiting Personal Data Change of Link to Payroll (it counts only after it is posted)
+            'link_months' => $this->linkMonths((int) $e->id, $v['year']),
+            'payroll_upcoming' => $r ? $this->upcoming((int) $e->id, $v['year'], $f['months'] ?? []) : [],
+            'link_pending' => $this->linkPending((int) $e->id),
             'tax' => $r ? $this->tax((int) $e->id, $v['year'], $f) : (object) [],
             'record' => $r ? ['id' => (int) $r->id, 'status' => $r->status, 'version' => (int) $r->version, 'reason' => (string) ($f['reason'] ?? ''), 'kpp' => (string) ($f['kpp'] ?? ''),
                 'kpps' => (object) ($f['kpps'] ?? []), 'netto' => $f['netto'] ?? (object) [], 'gross' => $f['gross'] ?? (object) []] : null]);
@@ -178,7 +183,7 @@ class PphIncomeController extends HrisController
             $this->audit->add(['action' => $r ? 'Edit' : 'Add', 'route' => self::MENU, 'record' => '#'.$id.' '.$e->employee_no.' '.$v['year'],
                 'detail' => 'months '.implode(',', $months)], $me);
 
-            return ['id' => $id] + $this->warning($v['year'], array_values(array_intersect($months, $used)));
+            return ['id' => $id] + $this->warning($v['year'], array_values(array_intersect($months, $used)), $this->upcoming((int) $e->id, $v['year'], $months));
         }));
     }
 
@@ -227,7 +232,7 @@ class PphIncomeController extends HrisController
             $no = $this->db()->table('employees')->where('id', $r->employee_id)->value('employee_no');
             $this->audit->add(['action' => $step, 'route' => self::MENU, 'record' => '#'.$r->id.' '.$no.' '.($f['year'] ?? ''), 'detail' => $reason ?: null], $me);
 
-            return ['id' => (int) $r->id, 'status' => $set['status']] + ($step === 'Approve' ? $this->warning((string) $f['year'], $used) : []);
+            return ['id' => (int) $r->id, 'status' => $set['status']] + ($step === 'Approve' ? $this->warning((string) $f['year'], $used, $this->upcoming((int) $r->employee_id, (string) $f['year'], $f['months'] ?? [])) : []);
         }));
     }
 
@@ -456,16 +461,113 @@ class PphIncomeController extends HrisController
         return array_values(array_unique(array_filter(array_intersect($m, $this->paid($employeeId, $year)), fn ($x) => $this->linked($employeeId, $year, $x))));
     }
 
-    /** @return array{warning?: string, payroll_months?: array<int, string>} */
-    private function warning(string $year, array $months): array
+    /**
+     * UAT 14-12-2026 (3a): the months of $months with Link to Payroll = Yes that the payroll has not paid yet and whose salary
+     * payroll is not posted: when that payroll is processed it uses the Monthly Salary Process, and this Income Master month is
+     * not used (December 2026: an Income Master of December was approved, the payroll of December then used the payroll).
+     *
+     * @return array<int, string> months (01..12)
+     */
+    private function upcoming(int $employeeId, string $year, array $months): array
     {
-        if (! $months) {
+        $m = array_values(array_diff(array_map(fn ($x) => sprintf('%02d', (int) $x), $months), $this->paid($employeeId, $year)));
+        if (! $m) {
             return [];
         }
-        sort($months);
+        $posted = $this->db()->table('payroll_runs')->where('type', 'Salary')->where('status', 'Posted')->whereIn('period', array_map(fn ($x) => $year.'-'.$x, $m))
+            ->pluck('period')->map(fn ($p) => substr((string) $p, 5, 2))->all();
 
-        return ['payroll_months' => array_values($months), 'warning' => 'Link to Payroll is Yes: month '.implode(', ', $months).' of '.$year
-            .' uses the Monthly Salary Process (payroll), so the PPh-21 Income Master of that month is not used.'];
+        return array_values(array_filter(array_diff($m, $posted), fn ($x) => $this->linked($employeeId, $year, $x)));
+    }
+
+    /** @return array<string, string> month (01..12) => Link to Payroll (Yes / No) on the last day of the month */
+    private function linkMonths(int $employeeId, string $year): array
+    {
+        $out = [];
+        for ($k = 1; $k <= 12; $k++) {
+            $out[sprintf('%02d', $k)] = $this->linked($employeeId, $year, $k) ? 'Yes' : 'No';
+        }
+
+        return $out;
+    }
+
+    /** The number of a Personal Data Change of the employee that waits (Open or Approved) with a change of Link to Payroll, else null. */
+    private function linkPending(int $employeeId): ?string
+    {
+        $sensitive = app(\App\Services\Hris\SensitiveData::class);
+        foreach ($this->db()->table('personal_data_changes')->where('employee_id', $employeeId)->whereIn('status', ['Open', 'Approved'])->get(['number', 'changes_encrypted']) as $c) {
+            foreach (json_decode((string) $sensitive->open('personal_data_change:'.$employeeId, $c->changes_encrypted), true) ?: [] as $x) {
+                if (($x['kind'] ?? '') === 'LINK_PAYROLL') {
+                    return (string) $c->number;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /** @return array{warning?: string, payroll_months?: array<int, string>, upcoming_months?: array<int, string>} */
+    private function warning(string $year, array $months, array $upcoming = []): array
+    {
+        $out = [];
+        $text = [];
+        if ($months) {
+            sort($months);
+            $out['payroll_months'] = array_values($months);
+            $text[] = 'Link to Payroll is Yes: month '.implode(', ', $months).' of '.$year.' uses the Monthly Salary Process (payroll), so the PPh-21 Income Master of that month is not used.';
+        }
+        if ($upcoming) {
+            sort($upcoming);
+            $out['upcoming_months'] = array_values($upcoming);
+            $text[] = 'Link to Payroll is Yes in month '.implode(', ', $upcoming).' of '.$year.': when the payroll of that month is processed it uses the Monthly Salary Process, not this PPh-21 Income Master.'
+                .' To use the Income Master, set Link to Payroll = No in PPh-21 Employee Define (and post the Personal Data Change) before that payroll is processed.';
+        }
+
+        return $out + ($text ? ['warning' => implode(' ', $text)] : []);
+    }
+
+    /**
+     * UAT 14-12-2026 (3e): the records of a year with the calculated PPh 21 for Save to Excel: per record and month the KPP,
+     * Link to Payroll, the amounts per PPh item and method, the calculated Tunjangan PPh (02), bruto, pension and PPh 21 as the
+     * payroll calculates them (an Open record as if it were approved). Only with the Export right of the menu.
+     */
+    public function export(Request $request)
+    {
+        $v = $request->validate(['year' => ['required', 'regex:/^(19|20)\d{2}$/']]);
+        $this->allow($request, self::MENU, $this->menus(), 'Export');
+        $me = $this->user($request);
+        $recs = $this->store->query(self::COLLECTION)->join('employees as e', 'e.id', '=', 'module_records.employee_id')->where('module_records.record_date', $v['year'].'-01-01')
+            ->whereIn('module_records.employee_id', $this->scope->employees($me)->select('employees.id'))->orderBy('e.employee_no')
+            ->get(['module_records.*', 'e.employee_no', 'e.full_name']);
+        $live = $recs->where('status', '<>', 'Canceled');
+        $data = $live->isEmpty() ? null : app(PayrollData::class)->load($live->pluck('employee_id')->map(fn ($x) => (int) $x)->unique()->values()->all(), $v['year']);
+        $out = [];
+        foreach ($recs as $r) {
+            $f = $this->store->fields($r);
+            $id = (int) $r->employee_id;
+            $by = IncomeMaster::byMonth($f, $v['year']);
+            $kpps = IncomeMaster::kpps($f, $v['year']);
+            $tax = [];
+            if ($data && $r->status !== 'Canceled') {
+                $data->useIncome($id, $by, (string) ($f['kpp'] ?? ''), $kpps);
+                $tax = (new Engine($data))->incomeTax($id, $v['year']);
+            }
+            $used = array_flip($r->status === 'Canceled' ? [] : $this->payrollUsed($id, $v['year'], $f['months'] ?? []));
+            $months = [];
+            foreach ($by as $p => $m) {
+                $mm = substr($p, 5, 2);
+                $t = $tax[$p] ?? null;
+                $months[] = ['month' => $mm, 'kpp' => $kpps[$p] ?? '', 'link' => $this->linked($id, $v['year'], $mm) ? 'Yes' : 'No', 'uses' => isset($used[$mm]) ? 'Payroll' : 'Income Master',
+                    'netto' => (object) $m['netto'], 'gross' => (object) $m['gross'],
+                    'tax' => $t ? Q::plain(['bruto' => Q::round($t['bruto']), 'allow' => Q::round($t['allow']), 'iur' => Q::round($t['iur']), 'pph' => Q::round($t['pph']), 'rate' => $t['rate'],
+                        'final' => $t['final'], 'reason' => $t['reason'] ?? null]) : null];
+            }
+            $out[] = ['employee_no' => $r->employee_no, 'full_name' => $r->full_name, 'year' => $v['year'], 'status' => $r->status, 'kpp' => (string) ($f['kpp'] ?? ''),
+                'reason' => (string) ($f['reason'] ?? ''), 'months' => $months];
+        }
+        $this->atomic(fn () => $this->audit->add(['action' => 'Export', 'route' => self::MENU, 'record' => 'PPh-21 Income Master '.$v['year'], 'detail' => count($out).' record(s)'], $me));
+
+        return $this->ok(['items' => $this->items(), 'rows' => $out]);
     }
 
     /** B5, the user 14-12-2026: only an Active employee can have a PPh-21 Income Master record. */

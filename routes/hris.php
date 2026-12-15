@@ -272,6 +272,7 @@ Route::middleware('hris.session')->group(function () {
         // PPh-21 Income Master per employee, year and month (UAT 11-12-2026)
         Route::get('pph/income', [\App\Http\Controllers\Hris\PphIncomeController::class, 'index']);
         Route::get('pph/income/months', [\App\Http\Controllers\Hris\PphIncomeController::class, 'approved']);
+        Route::get('pph/income/export', [\App\Http\Controllers\Hris\PphIncomeController::class, 'export']);
         Route::get('pph/income/one', [\App\Http\Controllers\Hris\PphIncomeController::class, 'show']);
         Route::post('pph/income', [\App\Http\Controllers\Hris\PphIncomeController::class, 'save']);
         Route::post('pph/income/{id}/{action}', [\App\Http\Controllers\Hris\PphIncomeController::class, 'act'])->whereNumber('id')->where('action', 'approve|unapprove|cancel');
