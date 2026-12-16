@@ -62,6 +62,9 @@ class SalaryScheduleListTest extends HrisTestCase
         $this->assertSame([1, ['Open' => 1, 'Posted' => 4]], [$r->json('data.total'), $r->json('data.counts')]);
         $this->assertSame(1, $get('&item_code=D52')->json('data.total'));
         $this->assertSame(1, $get('&item_code=I10&search=E2')->json('data.total'));
+        // All types sorted by Employee ID (the default of the screen, the user 16-12-2026): E2 last, E2 first when descending
+        $this->assertSame(['E1', 'E1', 'E1', 'E1', 'E1', 'E1', 'E2'], array_column($get('&sort=employee_no:asc,transaction_date:desc')->json('data.rows'), 'employee_no'));
+        $this->assertSame('E2', $get('&sort=employee_no:desc')->json('data.rows.0.employee_no'));
         // the items: those used by records and the active items by schedule, in code order; not another method, not an unused inactive item
         $this->assertSame([['D52', 'Inactive'], ['D55', 'Active'], ['I10', 'Active']], array_map(fn ($x) => [$x['code'], $x['status']], $get('&items=1&limit=1')->json('data.items')));
         $this->api('GET', 'transactions?type=%2Fsalary_by_schedule&schedule_status=soon')->assertStatus(422);
