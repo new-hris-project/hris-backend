@@ -84,7 +84,7 @@ class PayslipEmail
         $inc = $ded = [];
         foreach (PayrollService::slip($type, $this->payroll->totals($r)) as [$code, $kind, $amount]) {
             $it = $items[$code] ?? [];
-            if ($kind === 'Employer' || Q::zero($amount) || ($it['tampil_slip'] ?? '') === 'No' || ($type === 'Salary' && ($it['type'] ?? '') === 'Non Upah')) {
+            if ($kind === 'Employer' || Q::zero($amount) || ($it['tampil_slip'] ?? '') === 'No' || ($type === 'Salary' && ! \App\Services\Hris\Payroll\WageType::isMainValue((string) ($it['type'] ?? '')))) {
                 continue;
             }
             $side = $kind === 'Income' ? 'inc' : 'ded';

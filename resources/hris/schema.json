@@ -1531,12 +1531,10 @@
      ]
     },
     "type": {
-     "type": "sel",
+     "type": "ref",
      "required": true,
-     "options": [
-      "Upah",
-      "Non Upah"
-     ]
+     "ref": "/wage_type",
+     "by_name": true
     },
     "sistem": {
      "type": "sel",
@@ -1637,6 +1635,70 @@
      "options": [
       "Monthly",
       "Daily"
+     ]
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/wage_type": {
+   "title": "Wage Type",
+   "menus": {
+    "open": [
+     "/wage_type",
+     "/komponen_gaji"
+    ],
+    "edit": [
+     "/wage_type"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "proses": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Monthly Salary",
+      "THR & Bonus"
+     ]
+    },
+    "tax_category": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Regular",
+      "Irregular"
+     ]
+    },
+    "urutan": {
+     "type": "num",
+     "required": true
+    },
+    "pay_day": {
+     "type": "num",
+     "required": false
+    },
+    "pay_month": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Same month",
+      "Next month"
      ]
     }
    },

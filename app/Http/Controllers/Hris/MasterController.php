@@ -9,6 +9,7 @@ use App\Services\Hris\FieldRules;
 use App\Services\Hris\HrisTime;
 use App\Services\Hris\JobProfile;
 use App\Services\Hris\Payroll\Q;
+use App\Services\Hris\Payroll\WageType;
 use App\Services\Hris\RecruitmentSetup;
 use App\Services\Hris\SalaryVault;
 use App\Services\Hris\SchemaService;
@@ -127,6 +128,7 @@ class MasterController extends HrisController
             $this->inScope($me, $c, $data);
             $key = $this->key($c, $data);
             $this->salaryItem($name, $data, $key);
+            WageType::check($name, $data, $key, $v['status'] ?? 'Active');
             $data = $this->pphTemplateNew($name, $data);
             $cols = $this->columns($name, $c, $data, $key);
             $this->noOverlap($name, $data, 0, $v['status'] ?? 'Active');
@@ -159,6 +161,7 @@ class MasterController extends HrisController
             $data = app(JobProfile::class)->check($name, $data, $old, $v['data']);
             $this->inScope($me, $c, $data);
             $this->salaryItem($name, $data, (string) $row->record_key);
+            WageType::check($name, $data, (string) $row->record_key, $v['status'], $old);
             $this->pphTemplateKept($name, $data, $old);
             foreach ($c['key'] as $k) {
                 if ((string) ($data[$k] ?? '') !== (string) ($old[$k] ?? '')) {

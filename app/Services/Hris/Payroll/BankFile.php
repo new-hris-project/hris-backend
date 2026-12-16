@@ -32,7 +32,7 @@ class BankFile
     public function query(object $run, string $part, Builder $scope): Builder
     {
         return DB::connection('hris')->table('payroll_payments as p')->join('payroll_results as r', 'r.id', '=', 'p.result_id')->join('employees as e', 'e.id', '=', 'r.employee_id')
-            ->where('p.run_id', $run->id)->where('p.status', 'Paid')->whereIn('p.part', $part === 'Non Upah' ? ['Non Upah'] : ['Upah', 'All'])
+            ->where('p.run_id', $run->id)->where('p.status', 'Paid')->whereIn('p.part', app(PayrollService::class)->partValues($part))
             ->whereIn('e.id', $scope)->orderBy('e.employee_no');
     }
 
@@ -78,7 +78,7 @@ class BankFile
         return $rows->map(fn ($p) => ['employee_no' => $p->employee_no, 'full_name' => $p->full_name, 'method' => $p->method, 'bank_code' => $p->bank_code, 'bank' => $banks[$p->bank_code] ?? null,
             'account' => $p->method === 'Transfer' ? $this->sensitive->open('employee:bank_account', $p->account_encrypted) : null, 'account_holder' => $p->account_holder,
             'amount' => $this->amount($p),
-            'part' => $p->part, 'payment_date' => $p->payment_date, 'account_type' => $p->method === 'Cash' ? 'CASH' : ($types[$p->employee_id.'|'.$p->account_hash] ?? null),
+            'part' => $p->part === 'All' ? 'All' : WageType::name($p->part), 'payment_date' => $p->payment_date, 'account_type' => $p->method === 'Cash' ? 'CASH' : ($types[$p->employee_id.'|'.$p->account_hash] ?? null),
             // a result of before HRIS may not have the job; then the job of the employee is shown
             'company_code' => $p->company_code ?: $p->e_company, 'department_code' => $p->department_code ?: $p->e_department, 'job_title_code' => $p->job_title_code ?: $p->e_title,
             'job_level_code' => $p->job_level_code ?: $p->e_level, 'location_code' => $p->physical_location_code ?: $p->e_location, 'join_date' => $p->r_join ?: $p->join_date, 'template' => $template[$p->employee_id] ?? null,

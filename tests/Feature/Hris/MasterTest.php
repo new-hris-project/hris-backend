@@ -93,7 +93,7 @@ class MasterTest extends HrisTestCase
         $this->assertNotEmpty($p->json('data.created_at'));
         $p->assertJsonPath('data.data.kode_negara', 'INA')->assertJsonPath('data.parent_key', 'INA');
         $this->add('/provinsi', ['kode_negara' => 'ZZ', 'kode' => 'Q', 'nama' => 'Q'])->assertStatus(422)->assertJsonPath('errors.kode_negara.0', 'This code is not found or not active.');
-        $this->assertSame(2, DB::connection('hris')->table('master_records')->count());
+        $this->assertSame(2, DB::connection('hris')->table('master_records')->where('collection', '!=', '/wage_type')->count());
         $this->assertSame(2, $this->audit('Add', 'Success'));
         $this->assertNull(app(AuditService::class)->verify()['problem']);
     }

@@ -8,6 +8,7 @@ use App\Services\Hris\EmployeeScope;
 use App\Services\Hris\Payroll\FinalTaxService;
 use App\Services\Hris\Payroll\PayrollService;
 use App\Services\Hris\Payroll\Q;
+use App\Services\Hris\Payroll\WageType;
 use App\Services\Hris\SalaryVault;
 use App\Services\Hris\SchemaService;
 use App\Services\Hris\SensitiveData;
@@ -185,7 +186,7 @@ class PayrollController extends HrisController
 
         // a THR run shows the choices of its Generate: Service Period by, proportional days, PPh 21, payment (findings of THR, 12-12-2026)
         $opt = fn ($r) => $r->type === 'THR' ? ['thr_opt' => array_intersect_key($this->payroll->runOpt($r), array_flip(['by', 'days', 'pph', 'pay', 'pct']))] : [];
-        $plain = fn ($r) => array_diff_key((array) $r, ['settings_encrypted' => 1]);
+        $plain = fn ($r) => $this->withParts($r, array_diff_key((array) $r, ['settings_encrypted' => 1]));
 
         // a migrated run whose results were all set aside (Replaced; THR of the old HRIS, 12-12-2026) is not shown as a process
         $runs = $runs->filter(fn ($r) => ! $r->is_historical || isset($count[$r->id]))->values();
@@ -217,10 +218,11 @@ class PayrollController extends HrisController
             ->get(['payroll_results.*', 'e.employee_no', 'e.full_name', 'e.join_date as e_join', 'e.resign_date as e_resign', 'e.department_code as e_department', 'e.job_title_code as e_title', 'e.job_level_code as e_level', 'e.physical_location_code as e_location']);
 
         $pays = [];
+        $main = $this->payroll->mainPart();
         foreach ($this->db()->table('payroll_payments')->whereIn('result_id', $rows->pluck('id'))->where('status', '<>', 'Canceled')->orderBy('id')->get(['result_id', 'part', 'status']) as $p) {
-            $pays[$p->result_id][$p->part === 'All' ? 'Upah' : $p->part] = $p->status === 'Prepared' ? 'Transferred' : $p->status;
+            $pays[$p->result_id][$p->part === 'All' ? $main : (WageType::code($p->part) ?? $p->part)] = $p->status === 'Prepared' ? 'Transferred' : $p->status;
         }
-        return $this->ok(['run' => (array) $this->db()->table('payroll_runs')->where('id', $run->id)->first($this->columns()), 'total' => $total,
+        return $this->ok(['run' => $this->withParts($run, (array) $this->db()->table('payroll_runs')->where('id', $run->id)->first($this->columns())), 'total' => $total,
             'rows' => $rows->map(fn ($r) => $this->row($run, $r) + ['payment' => $pays[$r->id] ?? (object) []] + (isset($v['slips'])
                 ? ['slip' => array_map(fn ($x) => ['item' => $x[0], 'kind' => $x[1], 'amount' => $x[2]], PayrollService::slip($run->type, $this->payroll->totals($r)))] : []))]);
     }
@@ -287,7 +289,7 @@ class PayrollController extends HrisController
             'employees' => ['nullable', 'array', 'min:1', 'max:'.($part = (int) config('hris.payroll_part'))],
             'employees.*' => ['integer', 'min:1'],
             'date' => [$dated ? 'required' : 'nullable', 'date_format:Y-m-d'],
-            'part' => ['nullable', 'in:Upah,Non Upah'],
+            'part' => ['nullable', 'string', 'max:50'],
         ]);
         $run = $this->payroll->get((int) $id);
         $this->may($request, $run->type, self::ACTIONS[$action]);
@@ -330,7 +332,7 @@ class PayrollController extends HrisController
         $part = $this->payroll->part($run, $request->query('part'));
 
         return $this->ok($this->fresh(function () use ($request, $run, $me, $part) {
-            if ($part === 'Non Upah' ? $run->nu_payment_date === null : $run->status !== 'Paid') {
+            if (! $this->payroll->partPaid($run, $part)) {
                 throw new HrisStop(409, 'STATUS', 'Confirm the payment first. The bank file is made after the payment.');
             }
             // the accounts that were used, the account type, the salary decision in force and who confirmed the payment (BankFile)
@@ -565,6 +567,21 @@ class PayrollController extends HrisController
     {
         return $this->payroll->results($run)->join('employees as e', 'e.id', '=', 'payroll_results.employee_id')
             ->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'));
+    }
+
+    /**
+     * The payment parts of a Salary run per wage type (code, name, main, transfer and payment date; the user 16-12-2026). nu_transfer_date and
+     * nu_payment_date stay for old screens: the dates of the first part after the main type.
+     */
+    private function withParts(object $run, array $row): array
+    {
+        if ($run->type !== 'Salary') {
+            return $row;
+        }
+        $parts = $this->payroll->partInfo($run);
+        $next = $parts[1] ?? null;
+
+        return ['parts' => $parts, 'nu_transfer_date' => $next['transfer_date'] ?? null, 'nu_payment_date' => $next['payment_date'] ?? null] + $row;
     }
 
     /** @return string[] */

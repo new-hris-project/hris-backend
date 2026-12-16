@@ -99,6 +99,10 @@ class FieldRules
                 return [$v, in_array($v, $f['options'] ?? [], true) ? null : 'Choose one of the values in the list.'];
             case 'ref':
                 $key = $this->record($f['ref'], 'record_key', $v);
+                // a field that also takes the name of the value, e.g. the Wage Type of a Salary Item ("Upah" from an old screen or upload)
+                if ($key === null && ! empty($f['by_name'])) {
+                    $key = DB::connection('hris')->table('master_records')->where('collection', $f['ref'])->where('name', $v)->where('status', 'Active')->value('record_key');
+                }
 
                 return [$key ?? $v, $key !== null ? null : 'This code is not found or not active.'];
             case 'refs':

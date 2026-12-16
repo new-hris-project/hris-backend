@@ -32,6 +32,8 @@ class PayReportTest extends HrisTestCase
         $now = HrisTime::now();
         $nov = $db->table('payroll_runs')->insertGetId(['type' => 'Salary', 'code' => '', 'period' => '2026-11', 'status' => 'Paid', 'payment_date' => '2026-11-25',
             'nu_payment_date' => '2026-12-01', 'engine_version' => 'x', 'created_at' => $now]);
+        // the Non Upah payment of the month, as the migration of the wage types keeps it (payroll_run_parts, the user 16-12-2026)
+        $db->table('payroll_run_parts')->insert(['run_id' => $nov, 'wage_type' => 'NU', 'payment_date' => '2026-12-01', 'items' => '[]', 'created_at' => $now]);
         $oct = $db->table('payroll_runs')->insertGetId(['type' => 'Salary', 'code' => '', 'period' => '2026-10', 'status' => 'Posted', 'engine_version' => 'x', 'created_at' => $now]);
         $pay = app(PayrollService::class);
         $vault = app(SalaryVault::class);

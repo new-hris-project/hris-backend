@@ -40,8 +40,12 @@ abstract class HrisTestCase extends TestCase
         // a reversal and a record under another record point to the same table
         $db->table('leave_entries')->whereNotNull('reversal_of_id')->delete();
         $db->table('module_records')->update(['parent_id' => null]);
-        foreach (['password_history', 'letter_prints', 'letter_templates', 'ess_links', 'form_drafts', 'personal_data_changes', 'medical_balances', 'medical_generations', 'payroll_payments', 'payroll_result_lines', 'payroll_results', 'payroll_runs', 'statutory_payments', 'leave_entries', 'attendance_days', 'attendance_logs', 'attachments', 'module_records', 'uat_records', 'audit_logs', 'employee_loan_changes', 'employee_loans', 'employee_bank_accounts', 'employee_assignments', 'transaction_lines', 'transaction_employees', 'transactions', 'employee_details', 'employees', 'master_records', 'number_sequences', 'user_sessions', 'users', 'access_group_menus', 'access_group_companies', 'access_groups'] as $t) {
+        foreach (['password_history', 'letter_prints', 'letter_templates', 'ess_links', 'form_drafts', 'personal_data_changes', 'medical_balances', 'medical_generations', 'payroll_payments', 'payroll_run_parts', 'payroll_result_lines', 'payroll_results', 'payroll_runs', 'statutory_payments', 'leave_entries', 'attendance_days', 'attendance_logs', 'attachments', 'module_records', 'uat_records', 'audit_logs', 'employee_loan_changes', 'employee_loans', 'employee_bank_accounts', 'employee_assignments', 'transaction_lines', 'transaction_employees', 'transactions', 'employee_details', 'employees', 'master_records', 'number_sequences', 'user_sessions', 'users', 'access_group_menus', 'access_group_companies', 'access_groups'] as $t) {
             $db->table($t)->delete();
+        }
+        // the Wage Types the migration adds (Upah, Non Upah, IK, THR, Bonus; the user 16-12-2026)
+        foreach (\App\Services\Hris\Payroll\WageType::SEED as $w) {
+            $db->table('master_records')->insert(['collection' => '/wage_type', 'record_key' => $w['kode'], 'name' => $w['nama'], 'status' => 'Active', 'data' => json_encode($w), 'created_at' => HrisTime::now()]);
         }
         $db->table('settings')->where('setting_key', 'audit_head')->update(['value' => json_encode(['hash' => null, 'count' => 0])]);
         $db->table('settings')->where('setting_key', 'security')->update(['version' => 1,

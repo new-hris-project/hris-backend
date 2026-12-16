@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Hris;
 
 use App\Services\Hris\Payroll\BankFile;
+use App\Services\Hris\Payroll\WageType;
 use App\Services\Hris\ReportData;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
@@ -29,7 +30,7 @@ class PayReportController extends ReportController
         $v = $request->validate([
             'menu' => ['required', 'in:'.implode(',', self::MENUS)],
             'period' => ['nullable', 'regex:/^(19|20)\d{2}-(0[1-9]|1[0-2])$/'],
-            'part' => ['nullable', 'in:Upah,Non Upah'],
+            'part' => ['nullable', 'string', 'max:50'],
             // several codes each, comma-separated; empty = all
             'bgs' => $list, 'cos' => $list, 'locs' => $list, 'types' => $list,
             'kpp' => ['nullable', 'string', 'max:50'],
@@ -68,9 +69,13 @@ class PayReportController extends ReportController
         if ($run) {
             $run = $this->payroll->withStatus($run);
         }
-        $part = ($v['part'] ?? 'Upah') === 'Non Upah' ? 'Non Upah' : 'Upah';
+        // the part = a wage type of the month (code or name; the main type when none is chosen, the user 16-12-2026)
+        $part = WageType::code($v['part'] ?? null) ?? $this->payroll->mainPart();
+        if ($run && ! in_array($part, $this->payroll->parts($run), true)) {
+            $part = $this->payroll->mainPart();
+        }
         $head = ['periods' => $periods, 'period' => $period, 'runs' => $runs, 'part' => $pay ? $part : null,
-            'run' => $run ? ['id' => $run->id, 'status' => $run->status, 'nu_payment_date' => $run->nu_payment_date] : null];
+            'run' => $run ? $this->runInfo($run) : null];
 
         if (isset($v['meta'])) {
             // the companies and payroll locations of the month, to offer the locations of the chosen companies
@@ -195,7 +200,15 @@ class PayReportController extends ReportController
 
     private function paid(object $run, string $part): bool
     {
-        return $part === 'Non Upah' ? $run->nu_payment_date !== null : $run->status === 'Paid';
+        return $this->payroll->partPaid($run, $part);
+    }
+
+    /** A run for the screen with its parts per wage type; nu_payment_date (the first part after the main type) stays for old screens. */
+    private function runInfo(object $r): array
+    {
+        $parts = $this->payroll->partInfo($r);
+
+        return ['id' => $r->id, 'status' => $r->status, 'parts' => $parts, 'nu_payment_date' => $parts[1]['payment_date'] ?? null];
     }
 
     /** The Salary runs whose Upah or Non Upah payment is confirmed, the latest first (the months of Salary Payment as before). */
@@ -204,7 +217,7 @@ class PayReportController extends ReportController
         $runs = $this->db()->table('payroll_runs')->where('type', 'Salary')->orderByDesc('period')->orderBy('code')->get()->map(fn ($r) => $this->payroll->withStatus($r));
         $has = $this->db()->table('payroll_results')->whereIn('run_id', $runs->pluck('id'))->where('status', '<>', 'Replaced')->whereIn('employee_id', $scope)->distinct()->pluck('run_id')->flip();
 
-        return $runs->filter(fn ($r) => (! $r->is_historical || isset($has[$r->id])) && ($r->status === 'Paid' || $r->nu_payment_date !== null))
-            ->map(fn ($r) => ['id' => $r->id, 'period' => $r->period, 'status' => $r->status, 'nu_payment_date' => $r->nu_payment_date])->values()->all();
+        return $runs->filter(fn ($r) => (! $r->is_historical || isset($has[$r->id])) && ($r->status === 'Paid' || array_filter($this->payroll->partInfo($r), fn ($p) => $p['payment_date'] !== null)))
+            ->map(fn ($r) => $this->runInfo($r) + ['period' => $r->period])->values()->all();
     }
 }

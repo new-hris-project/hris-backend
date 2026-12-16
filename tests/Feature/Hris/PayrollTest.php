@@ -391,6 +391,64 @@ class PayrollTest extends HrisTestCase
         $this->assertSame(3, DB::connection('hris')->table('payroll_payments')->where('status', 'Canceled')->count());
     }
 
+    public function test_each_wage_type_of_the_month_is_paid_on_its_own_and_an_old_month_keeps_ik_inside_non_upah(): void
+    {
+        // the user, 16-12-2026: Upah, Non Upah and IK are wage types of the Monthly Salary (master /wage_type), each paid on its own
+        $this->master('/komponen_gaji', 'I12', ['metode' => 'Editable', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No', 'type' => 'NU']);
+        $this->master('/komponen_gaji', 'I30', ['metode' => 'Editable', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No', 'type' => 'IK']);
+        $db = DB::connection('hris');
+        $a = $this->employee('E1');
+        $this->employee('E2', '5000000');
+        $this->income($a, '7319555');
+        $this->income($a, '1000000', 'I30');
+        $run = $this->generate()->assertOk()->json('data.id');
+        $this->act($run, 'post')->assertOk();
+        $paid = fn (string $part) => array_map(fn ($x) => [$x['employee_no'], $x['amount'], $x['part']], $this->api('GET', "payroll/runs/$run/bank-file?part=".urlencode($part))->assertOk()->json('data'));
+        $parts = fn () => array_map(fn ($p) => [$p['code'], $p['transfer_date'], $p['payment_date']], collect($this->api('GET', 'payroll/runs?type=Salary')->assertOk()->json('data'))->firstWhere('id', $run)['parts']);
+        $this->assertSame([['UPAH', null, null], ['NU', null, null], ['IK', null, null]], $parts());
+
+        // IK comes after the main type (Upah), as Non Upah; a type that is not of the month is refused
+        $this->act($run, 'transfer', ['date' => '2026-12-01', 'part' => 'IK'])->assertStatus(409);
+        $this->act($run, 'transfer', ['date' => '2026-12-01', 'part' => 'THR'])->assertStatus(422)->assertJsonPath('code', 'PART');
+        $this->act($run, 'transfer', ['date' => '2026-11-25'])->assertOk()->assertJsonPath('data.employees', 2);
+        $this->act($run, 'transfer', ['date' => '2026-11-28', 'part' => 'IK'])->assertOk()->assertJsonPath('data.employees', 1);
+        $this->act($run, 'transfer', ['date' => '2026-12-01', 'part' => 'Non Upah'])->assertOk()->assertJsonPath('data.employees', 1);
+        $this->act($run, 'cancel-transfer')->assertStatus(409)->assertJsonPath('message', 'Cancel the Non Upah and Insentif Kinerja transfer first.');
+        $this->act($run, 'pay', ['date' => '2026-11-28', 'part' => 'IK'])->assertOk()->assertJsonPath('data.status', 'Transferred');
+        $this->act($run, 'pay', ['date' => '2026-12-01', 'part' => 'NU'])->assertOk();
+        $this->act($run, 'pay', ['date' => '2026-11-25'])->assertOk()->assertJsonPath('data.status', 'Paid');
+        $this->assertSame([['UPAH', '2026-11-25', '2026-11-25'], ['NU', '2026-12-01', '2026-12-01'], ['IK', '2026-11-28', '2026-11-28']], $parts());
+        $this->assertSame([['E1', '1000000', 'Insentif Kinerja']], $paid('IK'));
+        $this->assertSame([['E1', '7319555', 'Non Upah']], $paid('NU'));
+        // the three parts are the take home pay; every deduction is in Upah
+        $upah = collect($paid('UPAH'))->firstWhere(0, 'E1')[1];
+        $this->assertSame(Q::text(Q::n($this->rows($run)['E1']['net'])), Q::text(Q::add($upah, '7319555', '1000000')));
+        $this->assertSame(['IK' => 'Paid', 'NU' => 'Paid', 'UPAH' => 'Paid'], collect($this->rows($run)['E1']['payment'])->sortKeys()->all());
+        // the month keeps the items of its first transfer: a later change of the master does not move a paid amount
+        $this->master('/komponen_gaji', 'I30', ['metode' => 'Editable', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No', 'type' => 'NU']);
+        \App\Services\Hris\Payroll\WageType::forget();
+        $this->assertSame(['UPAH', 'NU', 'IK'], array_column($parts(), 0));
+
+        // back in the opposite order
+        foreach (['IK', 'NU'] as $p) {
+            $this->act($run, 'cancel-payment', ['part' => $p])->assertOk();
+            $this->act($run, 'cancel-transfer', ['part' => $p])->assertOk();
+        }
+        $this->act($run, 'cancel-payment')->assertOk();
+        $this->act($run, 'cancel-transfer')->assertOk()->assertJsonPath('data.status', 'Posted');
+
+        // a month made before the Wage Type master (the migration keeps Upah / Non Upah with I30 inside Non Upah): no IK payment,
+        // Non Upah has both items, the numbers stay as they were
+        $db->table('payroll_run_parts')->where('run_id', $run)->delete();
+        $db->table('payroll_run_parts')->insert(['run_id' => $run, 'wage_type' => 'NU', 'items' => json_encode(['I12', 'I30']), 'created_at' => HrisTime::now()]);
+        $this->assertSame([['UPAH', null, null], ['NU', null, null]], $parts());
+        $this->act($run, 'transfer', ['date' => '2026-11-25'])->assertOk();
+        $this->act($run, 'transfer', ['date' => '2026-12-01', 'part' => 'IK'])->assertStatus(422)->assertJsonPath('code', 'PART');
+        $this->act($run, 'transfer', ['date' => '2026-12-01', 'part' => 'NU'])->assertOk()->assertJsonPath('data.employees', 1);
+        $this->act($run, 'pay', ['date' => '2026-12-01', 'part' => 'NU'])->assertOk();
+        $this->assertSame([['E1', '8319555', 'Non Upah']], $paid('NU'));
+    }
+
     public function test_ungenerate_generate_again_and_employees_who_do_not_belong_any_more(): void
     {
         $a = $this->employee('E1');
@@ -883,7 +941,7 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->act($run, 'post')->assertOk();
         $this->act($run, 'transfer', ['date' => '2026-11-25'])->assertOk();
         $this->act($run, 'pay', ['date' => '2026-11-26'])->assertOk()->assertJsonPath('data.status', 'Paid');
-        $pay = fn (string $no) => collect($this->api('GET', "payroll/runs/$run/results?limit=10")->assertOk()->json('data.rows'))->firstWhere('employee_no', $no)['payment']['Upah'] ?? null;
+        $pay = fn (string $no) => collect($this->api('GET', "payroll/runs/$run/results?limit=10")->assertOk()->json('data.rows'))->firstWhere('employee_no', $no)['payment']['UPAH'] ?? null; // the payment per wage type code (UPAH = Upah, 16-12-2026)
         $this->assertSame(['Paid', 'Paid'], [$pay('E1'), $pay('E2')]);
         // the whole month still needs its payment canceled; one employee needs his own payment and transfer canceled
         $this->act($run, 'unpost')->assertStatus(409);

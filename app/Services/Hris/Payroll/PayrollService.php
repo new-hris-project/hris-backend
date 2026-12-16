@@ -298,24 +298,25 @@ class PayrollService
 
     /**
      * Prepares the payments with the bank account of today. Every result must be posted.
-     * A monthly salary is paid in two parts (decided by the user, 02-12-2026): Upah first, which closes the month, and Non Upah
-     * after it. Non Upah is the income of the salary components of the type Non Upah; Upah is the take home pay without it,
-     * so every deduction comes from Upah. THR is one part (All).
+     * A monthly salary is paid per Wage Type (master /wage_type, the user 16-12-2026; before: Upah and Non Upah, 02-12-2026). The
+     * main type (lowest payment order, Upah) is paid first and closes the month; each other type (Non Upah, IK) is the income of
+     * its salary items and is paid after it, on its own. Every deduction comes from the main type. THR is one part (All).
      */
     public function transfer(object $user, object $run, string $date, ?string $part = null, ?array $employees = null): int
     {
         $part = $this->part($run, $part);
+        $other = $this->other($part);
         $chosen = null;
         if ($employees !== null) {
             // chosen employees (the user, 15-12-2026): a posted month, or one already transferred or paid (e.g. one employee calculated
-            // again); Non Upah after the Upah transfer of the month. Who already has a transfer of the part is skipped
-            [$run, $ids] = $this->some($user, $run, $employees, $part === 'Non Upah' ? ['Transferred', 'Paid'] : ['Posted', 'Transferred', 'Paid']);
+            // again); another type after the main transfer of the month. Who already has a transfer of the part is skipped
+            [$run, $ids] = $this->some($user, $run, $employees, $other ? ['Transferred', 'Paid'] : ['Posted', 'Transferred', 'Paid']);
             $done = $this->employeePayments($run, $ids, self::ACTIVE, $part)->pluck('r.employee_id')->all();
             $chosen = array_values(array_diff($ids, $done));
-        } elseif ($part === 'Non Upah') {
+        } elseif ($other) {
             $run = $this->whole($user, $run, ['Transferred', 'Paid']);
-            if ($run->nu_transfer_date !== null) {
-                throw new HrisStop(409, 'STATUS', 'The Non Upah transfer is already prepared.');
+            if ($this->partDate($run, $part, 'transfer_date') !== null) {
+                throw new HrisStop(409, 'STATUS', 'The '.WageType::name($part).' transfer is already prepared.');
             }
         } else {
             $run = $this->whole($user, $run, ['Posted']);
@@ -325,9 +326,13 @@ class PayrollService
         }
         $rows = $this->results($run)->when($chosen !== null, fn ($q) => $q->whereIn('employee_id', $chosen)->where('payroll_results.status', 'Posted'))->get(['id', 'employee_id', 'totals_encrypted']);
         if ($chosen !== null && $rows->isEmpty()) {
-            throw new HrisStop(422, 'EMPTY', 'There is nothing to transfer: the chosen employees are not posted or already have a '.$part.' transfer.');
+            throw new HrisStop(422, 'EMPTY', 'There is nothing to transfer: the chosen employees are not posted or already have a '.WageType::name($part).' transfer.');
         }
-        $nonWage = $part === 'All' ? [] : $this->nonWageItems();
+        if ($part !== 'All' && ! $other) {
+            // the month keeps the items of each type from its first transfer: a later change of the master does not move a paid amount
+            $this->freeze($run, $user);
+        }
+        $map = $part === 'All' ? [] : $this->partItems($run);
         $today = HrisTime::today();
         $accounts = $this->db()->table('employee_bank_accounts')->whereIn('employee_id', $rows->pluck('employee_id'))->where('is_active', true)->where('effective_from', '<=', $today)
             ->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $today))->orderBy('effective_from')->orderBy('id')->get()->keyBy('employee_id');
@@ -336,11 +341,8 @@ class PayrollService
         foreach ($rows as $r) {
             $t = $this->totals($r);
             $a = $accounts[$r->employee_id] ?? null;
-            $amount = match ($part) {
-                'All' => $run->type === 'THR' ? Q::sub($t['total'], $t['pph'], $t['loan'] ?? 0) : Q::n($t['thp']),
-                'Upah' => $this->split($t, $nonWage)[0],
-                default => $this->split($t, $nonWage)[1],
-            };
+            $amount = $part === 'All' ? ($run->type === 'THR' ? Q::sub($t['total'], $t['pph'], $t['loan'] ?? 0) : Q::n($t['thp']))
+                : $this->amounts($t, $map)[$part];
             // a part without an amount is not paid (most employees have no Non Upah)
             if ($part !== 'All' && Q::zero($amount)) {
                 continue;
@@ -353,12 +355,21 @@ class PayrollService
             $n++;
         }
         if ($chosen !== null) {
-            $this->touch($run, $user, $part === 'Non Upah' ? ($run->nu_transfer_date === null ? ['nu_transfer_date' => $date] : [])
-                : ($run->status === 'Posted' ? ['status' => 'Transferred', 'transfer_date' => $date] : []), true);
+            if ($other) {
+                if ($this->partDate($run, $part, 'transfer_date') === null) {
+                    $this->setPart($run, $user, $part, ['transfer_date' => $date]);
+                }
+                $this->touch($run, $user, [], true);
+            } else {
+                $this->touch($run, $user, $run->status === 'Posted' ? ['status' => 'Transferred', 'transfer_date' => $date] : [], true);
+            }
 
             return $n;
         }
-        $this->touch($run, $user, $part === 'Non Upah' ? ['nu_transfer_date' => $date] : ['status' => 'Transferred', 'transfer_date' => $date], true);
+        if ($other) {
+            $this->setPart($run, $user, $part, ['transfer_date' => $date]);
+        }
+        $this->touch($run, $user, $other ? [] : ['status' => 'Transferred', 'transfer_date' => $date], true);
 
         return $n;
     }
@@ -369,36 +380,43 @@ class PayrollService
             $this->laterMonthOpen($run);
         }
         $part = $this->part($run, $part);
+        $other = $this->other($part);
         if ($employees !== null) {
             [$run, $ids] = $this->some($user, $run, $employees, ['Transferred', 'Paid']);
             $paid = $this->employeePayments($run, $ids, ['Paid', 'Not paid'], $part)->distinct()->pluck('e.employee_no')->all();
             if ($paid) {
-                throw new HrisStop(409, 'STATUS', 'Cancel the '.$part.' payment of '.implode(', ', array_slice($paid, 0, 10)).' first.');
+                throw new HrisStop(409, 'STATUS', 'Cancel the '.WageType::name($part).' payment of '.implode(', ', array_slice($paid, 0, 10)).' first.');
             }
-            if ($part === 'Upah' && ($nu = $this->employeePayments($run, $ids, self::ACTIVE, 'Non Upah')->distinct()->pluck('e.employee_no')->all())) {
-                throw new HrisStop(409, 'STATUS', 'Cancel the Non Upah transfer of '.implode(', ', array_slice($nu, 0, 10)).' first.');
+            if ($part !== 'All' && ! $other && ($later = $this->otherParts($run)) && ($nu = $this->employeePayments($run, $ids, self::ACTIVE, $later)->distinct()->pluck('e.employee_no')->all())) {
+                throw new HrisStop(409, 'STATUS', 'Cancel the '.$this->names($later).' transfer of '.implode(', ', array_slice($nu, 0, 10)).' first.');
             }
             $pid = $this->paymentIds($run, $ids, ['Prepared'], $part) ?: $this->unready($ids, 'cancel');
             $n = $this->db()->table('payroll_payments')->whereIn('id', $pid)->update(['status' => 'Canceled', 'version' => DB::raw('version + 1'), 'updated_at' => HrisTime::now(), 'updated_by' => $user->id]);
             // the last transfer of the part canceled: the month is back before the transfer
             $left = $this->hasPayments($run, self::ACTIVE, $part);
-            $this->touch($run, $user, $left ? [] : ($part === 'Non Upah' ? ['nu_transfer_date' => null, 'nu_payment_date' => null] : ['status' => $this->openStatus($run), 'transfer_date' => null, 'payment_date' => null]), true);
+            if (! $left && $other) {
+                $this->setPart($run, $user, $part, ['transfer_date' => null, 'payment_date' => null]);
+            }
+            $this->touch($run, $user, $left || $other ? [] : ['status' => $this->openStatus($run), 'transfer_date' => null, 'payment_date' => null], true);
 
             return $n;
         }
-        if ($part === 'Non Upah') {
+        if ($other) {
             $run = $this->whole($user, $run, ['Transferred', 'Paid']);
-            if ($run->nu_transfer_date === null || $run->nu_payment_date !== null) {
-                throw new HrisStop(409, 'STATUS', $run->nu_transfer_date === null ? 'There is no Non Upah transfer to cancel.' : 'Cancel the Non Upah payment first.');
+            if ($this->partDate($run, $part, 'transfer_date') === null || $this->partDate($run, $part, 'payment_date') !== null) {
+                throw new HrisStop(409, 'STATUS', $this->partDate($run, $part, 'transfer_date') === null ? 'There is no '.WageType::name($part).' transfer to cancel.' : 'Cancel the '.WageType::name($part).' payment first.');
             }
         } else {
             $run = $this->whole($user, $run, ['Transferred']);
-            if ($run->nu_transfer_date !== null) {
-                throw new HrisStop(409, 'STATUS', 'Cancel the Non Upah transfer first.');
+            if ($part !== 'All' && ($done = array_values(array_filter($this->otherParts($run), fn ($p) => $this->partDate($run, $p, 'transfer_date') !== null)))) {
+                throw new HrisStop(409, 'STATUS', 'Cancel the '.$this->names($done).' transfer first.');
             }
         }
         $n = $this->payments($run, 'Prepared', $part)->update(['status' => 'Canceled', 'version' => DB::raw('version + 1'), 'updated_at' => HrisTime::now(), 'updated_by' => $user->id]);
-        $this->touch($run, $user, $part === 'Non Upah' ? ['nu_transfer_date' => null] : ['status' => 'Posted', 'transfer_date' => null], true);
+        if ($other) {
+            $this->setPart($run, $user, $part, ['transfer_date' => null]);
+        }
+        $this->touch($run, $user, $other ? [] : ['status' => 'Posted', 'transfer_date' => null], true);
 
         return $n;
     }
@@ -406,6 +424,7 @@ class PayrollService
     public function pay(object $user, object $run, string $date, ?string $part = null, ?array $employees = null): int
     {
         $part = $this->part($run, $part);
+        $other = $this->other($part);
         if ($employees !== null) {
             [$run, $ids] = $this->some($user, $run, $employees, ['Transferred', 'Paid']);
             $pid = $this->paymentIds($run, $ids, ['Prepared'], $part) ?: $this->unready($ids, 'pay (prepare the transfer first)');
@@ -418,15 +437,17 @@ class PayrollService
             $n = $set($pid, ['status' => 'Paid', 'payment_date' => $date]);
             // nothing of the part waits any more: the month is paid
             $wait = $this->hasPayments($run, ['Prepared'], $part);
-            $this->touch($run, $user, $wait ? [] : ($part === 'Non Upah' ? ($run->nu_payment_date === null ? ['nu_payment_date' => $date] : [])
-                : ($run->status === 'Transferred' ? ['status' => 'Paid', 'payment_date' => $date] : [])), true);
+            if (! $wait && $other && $this->partDate($run, $part, 'payment_date') === null) {
+                $this->setPart($run, $user, $part, ['payment_date' => $date]);
+            }
+            $this->touch($run, $user, $wait || $other ? [] : ($run->status === 'Transferred' ? ['status' => 'Paid', 'payment_date' => $date] : []), true);
 
             return $n;
         }
-        if ($part === 'Non Upah') {
+        if ($other) {
             $run = $this->whole($user, $run, ['Transferred', 'Paid']);
-            if ($run->nu_transfer_date === null || $run->nu_payment_date !== null) {
-                throw new HrisStop(409, 'STATUS', $run->nu_transfer_date === null ? 'Prepare the Non Upah transfer first.' : 'The Non Upah payment is already confirmed.');
+            if ($this->partDate($run, $part, 'transfer_date') === null || $this->partDate($run, $part, 'payment_date') !== null) {
+                throw new HrisStop(409, 'STATUS', $this->partDate($run, $part, 'transfer_date') === null ? 'Prepare the '.WageType::name($part).' transfer first.' : 'The '.WageType::name($part).' payment is already confirmed.');
             }
         } else {
             $run = $this->whole($user, $run, ['Transferred']);
@@ -440,7 +461,10 @@ class PayrollService
                 ->update(['status' => 'Not paid', 'version' => DB::raw('version + 1'), 'updated_at' => HrisTime::now(), 'updated_by' => $user->id]);
         }
         $n = $this->payments($run, 'Prepared', $part)->update(['status' => 'Paid', 'payment_date' => $date, 'version' => DB::raw('version + 1'), 'updated_at' => HrisTime::now(), 'updated_by' => $user->id]);
-        $this->touch($run, $user, $part === 'Non Upah' ? ['nu_payment_date' => $date] : ['status' => 'Paid', 'payment_date' => $date], true);
+        if ($other) {
+            $this->setPart($run, $user, $part, ['payment_date' => $date]);
+        }
+        $this->touch($run, $user, $other ? [] : ['status' => 'Paid', 'payment_date' => $date], true);
 
         return $n;
     }
@@ -451,30 +475,37 @@ class PayrollService
             $this->laterMonthOpen($run);
         }
         $part = $this->part($run, $part);
+        $other = $this->other($part);
         if ($employees !== null) {
             [$run, $ids] = $this->some($user, $run, $employees, ['Transferred', 'Paid']);
-            if ($part === 'Upah' && ($nu = $this->employeePayments($run, $ids, self::ACTIVE, 'Non Upah')->distinct()->pluck('e.employee_no')->all())) {
-                throw new HrisStop(409, 'STATUS', 'Cancel the Non Upah payment and transfer of '.implode(', ', array_slice($nu, 0, 10)).' first.');
+            if ($part !== 'All' && ! $other && ($later = $this->otherParts($run)) && ($nu = $this->employeePayments($run, $ids, self::ACTIVE, $later)->distinct()->pluck('e.employee_no')->all())) {
+                throw new HrisStop(409, 'STATUS', 'Cancel the '.$this->names($later).' payment and transfer of '.implode(', ', array_slice($nu, 0, 10)).' first.');
             }
             $pid = $this->paymentIds($run, $ids, ['Paid', 'Not paid'], $part) ?: $this->unready($ids, 'cancel');
             $n = $this->db()->table('payroll_payments')->whereIn('id', $pid)->update(['status' => 'Prepared', 'payment_date' => null, 'version' => DB::raw('version + 1'), 'updated_at' => HrisTime::now(), 'updated_by' => $user->id]);
             // the last payment of the part canceled: the month is back to transferred
             $left = $this->hasPayments($run, ['Paid', 'Not paid'], $part);
-            $this->touch($run, $user, $left ? [] : ($part === 'Non Upah' ? ['nu_payment_date' => null] : ($run->status === 'Paid' ? ['status' => 'Transferred', 'payment_date' => null] : [])), true);
+            if (! $left && $other) {
+                $this->setPart($run, $user, $part, ['payment_date' => null]);
+            }
+            $this->touch($run, $user, $left || $other ? [] : ($run->status === 'Paid' ? ['status' => 'Transferred', 'payment_date' => null] : []), true);
 
             return $n;
         }
-        if ($part === 'Non Upah') {
+        if ($other) {
             $run = $this->whole($user, $run, ['Transferred', 'Paid']);
-            if ($run->nu_payment_date === null) {
-                throw new HrisStop(409, 'STATUS', 'There is no Non Upah payment to cancel.');
+            if ($this->partDate($run, $part, 'payment_date') === null) {
+                throw new HrisStop(409, 'STATUS', 'There is no '.WageType::name($part).' payment to cancel.');
             }
         } else {
             $run = $this->whole($user, $run, ['Paid']);
         }
         $this->payments($run, 'Not paid', $part)->update(['status' => 'Prepared', 'version' => DB::raw('version + 1'), 'updated_at' => HrisTime::now(), 'updated_by' => $user->id]);
         $n = $this->payments($run, 'Paid', $part)->update(['status' => 'Prepared', 'payment_date' => null, 'version' => DB::raw('version + 1'), 'updated_at' => HrisTime::now(), 'updated_by' => $user->id]);
-        $this->touch($run, $user, $part === 'Non Upah' ? ['nu_payment_date' => null] : ['status' => 'Transferred', 'payment_date' => null], true);
+        if ($other) {
+            $this->setPart($run, $user, $part, ['payment_date' => null]);
+        }
+        $this->touch($run, $user, $other ? [] : ['status' => 'Transferred', 'payment_date' => null], true);
 
         return $n;
     }
@@ -487,19 +518,93 @@ class PayrollService
         return $n->n > 0 && (int) $n->posted === (int) $n->n ? 'Posted' : 'Processed';
     }
 
-    /** The part of a step: THR is always All; a monthly salary is Upah unless Non Upah is asked. */
+    /**
+     * The part of a step: THR is always All; a monthly salary pays the main wage type (Upah) unless another type of the month is
+     * asked. The code or the name of the type may be sent ("Non Upah" = NU).
+     */
     public function part(object $run, ?string $part): string
     {
-        return $run->type === 'THR' ? 'All' : ($part === 'Non Upah' ? 'Non Upah' : 'Upah');
+        if ($run->type === 'THR') {
+            return 'All';
+        }
+        $code = WageType::code($part) ?? ((string) $part === '' ? $this->mainPart() : null);
+        if ($code === null || ! in_array($code, $this->parts($run), true)) {
+            throw new HrisStop(422, 'PART', 'This month has no payment of the wage type '.$part.'.');
+        }
+
+        return $code;
     }
 
-    /** The codes of the income items of the type Non Upah (master Salary Component). */
-    public function nonWageItems(): array
+    /** The code of the main wage type of the Monthly Salary (Upah): it closes the month. */
+    public function mainPart(): string
+    {
+        return WageType::main('Salary') ?? 'UPAH';
+    }
+
+    /** A wage type that is paid after the main type (Non Upah, IK). */
+    private function other(string $part): bool
+    {
+        return $part !== 'All' && $part !== $this->mainPart();
+    }
+
+    /** The parts of a run in payment order: All for THR; the main wage type and the other types of the month for a Salary run. */
+    public function parts(object $run): array
+    {
+        return $run->type === 'THR' ? ['All'] : array_merge([$this->mainPart()], array_keys($this->partItems($run)));
+    }
+
+    /** The other parts of a Salary run (not the main type). */
+    private function otherParts(object $run): array
+    {
+        return array_keys($this->partItems($run));
+    }
+
+    private function names(array $parts): string
+    {
+        return implode(' and ', array_map(fn ($p) => WageType::name($p), $parts));
+    }
+
+    /**
+     * The other wage types of a Salary run with their income items, in payment order: the items recorded for the month (from its
+     * first transfer, or from the migration for the months made before the master: Upah / Non Upah with IK inside Non Upah), else
+     * the Salary Item master of today.
+     *
+     * @return array<string, array<string, true>>
+     */
+    public function partItems(object $run): array
+    {
+        if ($run->type === 'THR') {
+            return [];
+        }
+        $main = $this->mainPart();
+        $rows = $this->db()->table('payroll_run_parts')->where('run_id', $run->id)->whereNotNull('items')->get(['wage_type', 'items']);
+        $out = [];
+        if ($rows->isNotEmpty()) {
+            $order = array_flip(array_keys(WageType::all()));
+            foreach ($rows->sortBy(fn ($r) => [$order[$r->wage_type] ?? PHP_INT_MAX, $r->wage_type])->values() as $r) {
+                if ($r->wage_type !== $main) {
+                    $out[$r->wage_type] = array_fill_keys(array_map('strval', json_decode((string) $r->items, true) ?: []), true);
+                }
+            }
+
+            return $out;
+        }
+        foreach (WageType::types('Salary') as $t) {
+            if ($t['code'] !== $main) {
+                $out[$t['code']] = $this->typeItems($t['code']);
+            }
+        }
+
+        return $out;
+    }
+
+    /** The codes of the income items of a wage type (master Salary Item). @return array<string, true> */
+    public function typeItems(string $type): array
     {
         $codes = [];
         foreach ($this->db()->table('master_records')->where('collection', '/komponen_gaji')->where('status', '!=', 'Deleted')->get(['collection', 'record_key', 'data']) as $m) {
             $d = $this->vault->openJson(json_decode($m->data, true) ?: [], SalaryVault::purpose('master_records.data', $m->collection.'|'.$m->record_key));
-            if (($d['type'] ?? '') === 'Non Upah' && ($d['iod'] ?? '') !== 'Deduction') {
+            if (WageType::code((string) ($d['type'] ?? '')) === $type && ($d['iod'] ?? '') !== 'Deduction') {
                 $codes[(string) $m->record_key] = true;
             }
         }
@@ -507,24 +612,112 @@ class PayrollService
         return $codes;
     }
 
+    /** Records the items of each other type of the month at its first transfer (once). */
+    private function freeze(object $run, object $user): void
+    {
+        if ($run->type === 'THR' || $this->db()->table('payroll_run_parts')->where('run_id', $run->id)->whereNotNull('items')->exists()) {
+            return;
+        }
+        WageType::forget();
+        foreach ($this->partItems($run) as $code => $items) {
+            $this->db()->table('payroll_run_parts')->updateOrInsert(['run_id' => $run->id, 'wage_type' => $code],
+                ['items' => json_encode(array_map('strval', array_keys($items))), 'created_at' => HrisTime::now(), 'created_by' => $user->id]);
+        }
+    }
+
+    /** A date of another part of a run (transfer_date / payment_date). */
+    private function partDate(object $run, string $part, string $column): ?string
+    {
+        return $this->db()->table('payroll_run_parts')->where('run_id', $run->id)->where('wage_type', $part)->value($column);
+    }
+
+    private function setPart(object $run, object $user, string $part, array $values): void
+    {
+        $q = $this->db()->table('payroll_run_parts')->where('run_id', $run->id)->where('wage_type', $part);
+        if ((clone $q)->exists()) {
+            $q->update($values + ['version' => DB::raw('version + 1'), 'updated_at' => HrisTime::now(), 'updated_by' => $user->id]);
+        } else {
+            $this->db()->table('payroll_run_parts')->insert($values + ['run_id' => $run->id, 'wage_type' => $part, 'created_at' => HrisTime::now(), 'created_by' => $user->id]);
+        }
+    }
+
+    /** Is the part of a run paid (the main type: the run is Paid; another type: its payment date)? */
+    public function partPaid(object $run, string $part): bool
+    {
+        return $part === 'All' || ! $this->other($part) ? $run->status === 'Paid' : $this->partDate($run, $part, 'payment_date') !== null;
+    }
+
+    /** The parts of a run for the screens: code, name, main, the income items of the part, and the transfer and payment dates. */
+    public function partInfo(object $run): array
+    {
+        if ($run->type === 'THR') {
+            return [];
+        }
+        $dates = $this->db()->table('payroll_run_parts')->where('run_id', $run->id)->get(['wage_type', 'transfer_date', 'payment_date'])->keyBy('wage_type');
+        $out = [];
+        $items = $this->partItems($run);
+        foreach ($this->parts($run) as $p) {
+            $main = ! $this->other($p);
+            // the income items of the part (the main type: every other item and every deduction)
+            $out[] = ['code' => $p, 'name' => WageType::name($p), 'main' => $main, 'items' => $main ? null : array_map('strval', array_keys($items[$p] ?? [])),
+                'transfer_date' => $main ? $run->transfer_date : ($dates[$p]->transfer_date ?? null), 'payment_date' => $main ? ($run->status === 'Paid' ? $run->payment_date : null) : ($dates[$p]->payment_date ?? null)];
+        }
+
+        return $out;
+    }
+
+    /** The codes of the income items of every type other than the main type (master Salary Item; before: the type Non Upah). */
+    public function nonWageItems(): array
+    {
+        $codes = [];
+        foreach (WageType::types('Salary') as $t) {
+            if ($t['code'] !== $this->mainPart()) {
+                $codes += $this->typeItems($t['code']);
+            }
+        }
+
+        return $codes;
+    }
+
     /**
-     * Upah and Non Upah of a result. Non Upah is never more than the take home pay, so Upah is never below zero.
+     * The amount of each part of a result: each other type is the positive income of its items, in payment order and never more
+     * than what is left of the take home pay; the main type is the rest, so it is never below zero and takes every deduction.
+     *
+     * @param  array<string, array<string, true>>  $map  partItems()
+     * @return array<string, \Brick\Math\BigRational> main type first
+     */
+    public function amounts(array $t, array $map): array
+    {
+        $thp = Q::n($t['thp'] ?? 0);
+        $left = Q::cmp($thp, 0) > 0 ? $thp : Q::n(0);
+        $out = [];
+        $sum = Q::n(0);
+        foreach ($map as $code => $items) {
+            $x = Q::n(0);
+            foreach ($t['comp'] ?? [] as $c) {
+                if (isset($items[(string) ($c[2] ?? $c[0])]) && Q::cmp($c[1], 0) > 0) {
+                    $x = Q::add($x, $c[1]);
+                }
+            }
+            $x = Q::min($x, $left);
+            $left = Q::sub($left, $x);
+            $sum = Q::add($sum, $x);
+            $out[$code] = $x;
+        }
+
+        return [$this->mainPart() => Q::sub($thp, $sum)] + $out;
+    }
+
+    /**
+     * Upah and Non Upah of a result: the main type and all other types together (as before the Wage Type master).
      *
      * @return array{0:\Brick\Math\BigRational, 1:\Brick\Math\BigRational}
      */
     public function split(array $t, array $nonWage)
     {
-        $thp = Q::n($t['thp'] ?? 0);
-        $nu = Q::n(0);
-        foreach ($t['comp'] ?? [] as $x) {
-            $code = (string) ($x[2] ?? $x[0]);
-            if (isset($nonWage[$code]) && Q::cmp($x[1], 0) > 0) {
-                $nu = Q::add($nu, $x[1]);
-            }
-        }
-        $nu = Q::min($nu, Q::cmp($thp, 0) > 0 ? $thp : Q::n(0));
+        $a = $this->amounts($t, ['other' => $nonWage]);
 
-        return [Q::sub($thp, $nu), $nu];
+        return [$a[$this->mainPart()], $a['other']];
     }
 
     public function get(int $id): object
@@ -837,18 +1030,18 @@ class PayrollService
     }
 
     /** The payments of these employees in the run with one of the statuses, of one part. */
-    private function employeePayments(object $run, array $employees, array $status, string $part = 'All')
+    private function employeePayments(object $run, array $employees, array $status, string|array $part = 'All')
     {
         return $this->db()->table('payroll_payments as pp')->join('payroll_results as r', 'r.id', '=', 'pp.result_id')->join('employees as e', 'e.id', '=', 'r.employee_id')
             ->where('pp.run_id', $run->id)->whereIn('pp.status', $status)->whereIn('r.employee_id', $employees)
-            ->when($part !== 'All', fn ($q) => $q->whereIn('pp.part', $part === 'Upah' ? ['Upah', 'All'] : ['Non Upah']));
+            ->when($part !== 'All', fn ($q) => $q->whereIn('pp.part', $this->partValues($part)));
     }
 
     /** Whether the run still has payments of the part with one of the statuses. */
     private function hasPayments(object $run, array $status, string $part): bool
     {
         return $this->db()->table('payroll_payments')->where('run_id', $run->id)->whereIn('status', $status)
-            ->when($part !== 'All', fn ($q) => $q->whereIn('part', $part === 'Upah' ? ['Upah', 'All'] : ['Non Upah']))->exists();
+            ->when($part !== 'All', fn ($q) => $q->whereIn('part', $this->partValues($part)))->exists();
     }
 
     /** The chosen employees of a run for a step of the transfer or payment: locked, inside the data access of the user. */
@@ -924,11 +1117,22 @@ class PayrollService
         return $this->withStatus($now);
     }
 
-    /** Payments of a part; Upah also takes the payments of before the parts (All). */
+    /** Payments of a part; the main type also takes the payments of before the parts (All). */
     private function payments(object $run, string $status, string $part = 'All')
     {
         return $this->db()->table('payroll_payments')->where('run_id', $run->id)->where('status', $status)
-            ->when($part !== 'All', fn ($q) => $q->whereIn('part', $part === 'Upah' ? ['Upah', 'All'] : ['Non Upah']));
+            ->when($part !== 'All', fn ($q) => $q->whereIn('part', $this->partValues($part)));
+    }
+
+    /** The stored values of one part or of several: the code of the wage type and its name (rows of before the master: "Non Upah"); the main type also All. */
+    public function partValues(string|array $part): array
+    {
+        $out = [];
+        foreach ((array) $part as $p) {
+            array_push($out, $p, WageType::name($p), ...($this->other($p) ? [] : ['All']));
+        }
+
+        return array_values(array_unique($out));
     }
 
     private function touch(object $run, object $user, array $values = [], bool $keepStatus = false): void

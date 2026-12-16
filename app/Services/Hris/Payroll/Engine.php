@@ -162,7 +162,7 @@ class Engine
      */
     private function nonWageUpload(string $code): bool
     {
-        return strcasecmp((string) $this->data->item($code, 'type'), 'Non Upah') === 0
+        return ! WageType::isMainValue((string) $this->data->item($code, 'type'))
             && (strcasecmp((string) $this->data->item($code, 'metode'), 'Editable') === 0 || $this->data->uploadReplaces($code));
     }
 
