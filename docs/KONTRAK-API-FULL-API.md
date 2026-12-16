@@ -203,7 +203,7 @@ Aplikasi lain tidak pernah menulis tabel HRIS langsung.
 
 | Method | Endpoint | Dari | Isi |
 |---|---|---|---|
-| POST | `/personal-data-changes` | ESS | `{employee_no, requested_by, changes:[{section, action: add\|edit\|delete, row_id, field, new_value}], attachments[]}` → `{number, status: "Open"}`. Data karyawan baru berubah setelah HR Approve dan Post. Endpoint `hris-ess/personal-data-changes` sudah ada. Layar edit profil di mobile adalah fitur terpisah, menunggu keputusan Evan. |
+| POST | `/personal-data-changes` | ESS | `{employee_no, requested_by, changes:[{section, action: add\|edit\|delete, row_id, field, new_value, row}], note?, attachments?: [{name, content}]}` → `{number, status: "Open"}`. `attachments` (sejak 16-12-2026): maksimal 3 file PDF/JPG/PNG, `content` = base64, batas ukuran per file ikut Personnel Policy (bawaan 2 MB); disimpan sebagai lampiran karyawan dan tampil di kolom Reason / Document. `GET ?employee_no=` memberi `documents` (nama file) per pengajuan. Data karyawan baru berubah setelah HR Approve dan Post. Dipakai mobile ESS menu PTKP change; layar edit profil lain di mobile belum ada. |
 | GET | `/personal-data-changes?employee_no=` | ESS | Status request karyawan itu |
 | POST | `/new-employees` | Portal rekrutmen | Kandidat yang diterima menjadi draf New Employee. Proses yang sama dengan `hris-bridge/new_employee_form` (`RecruitmentNewEmployee`). |
 | POST | `/offboarding/...` | ESS | Exit clearance dan exit interview. Sudah ada di `hris-ess`, bentuk tetap. |

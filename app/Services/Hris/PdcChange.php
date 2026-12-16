@@ -67,6 +67,7 @@ class PdcChange
                 }
             }
             $db->table('personal_data_changes')->where('id', $wait->id)->update(['changes_encrypted' => $this->seal($e->id, array_merge($have, $items)),
+                'document' => self::documents($wait->document, $document),
                 'reason' => mb_substr($wait->reason.(str_contains($wait->reason, $reason) ? '' : ' '.$reason), 0, 1000), 'version' => $wait->version + 1, 'updated_at' => HrisTime::now(), 'updated_by' => $me->id]);
 
             return (object) ['id' => $wait->id, 'number' => $wait->number];
@@ -78,6 +79,17 @@ class PdcChange
         $db->table('personal_data_changes')->where('id', $id)->update(['number' => $number]);
 
         return (object) ['id' => $id, 'number' => $number];
+    }
+
+    /** The documents of a request in one column, "name · size · #id | name · size · #id"; a long list keeps only the ids. */
+    public static function documents(?string ...$parts): ?string
+    {
+        $all = implode(' | ', array_filter($parts, fn ($p) => $p !== null && $p !== ''));
+        if (mb_strlen($all) > 255) {
+            $all = mb_substr(implode(' | ', array_map(fn ($p) => preg_match('/#\d+$/', $p, $m) ? 'file · '.$m[0] : $p, explode(' | ', $all))), 0, 255);
+        }
+
+        return $all === '' ? null : $all;
     }
 
     /** The key of the row an item adds or changes (EmployeeDetails::SAME), null for other items. */

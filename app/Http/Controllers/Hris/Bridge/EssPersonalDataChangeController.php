@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Hris\Bridge;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Hris\EmployeeRecordController;
 use App\Http\Controllers\Hris\HrisStop;
+use App\Services\Hris\AttachmentStore;
 use App\Services\Hris\AuditService;
 use App\Services\Hris\HrisTime;
 use App\Services\Hris\PdcChange;
@@ -33,7 +34,10 @@ class EssPersonalDataChangeController extends Controller
 
     private const BANK = ['bank_account', 'bank'];
 
-    public function __construct(private PdcChange $pdc, private AuditService $audit, private SensitiveData $sensitive)
+    /** the most files with one request */
+    private const FILES = 3;
+
+    public function __construct(private PdcChange $pdc, private AuditService $audit, private SensitiveData $sensitive, private AttachmentStore $files)
     {
     }
 
@@ -50,14 +54,19 @@ class EssPersonalDataChangeController extends Controller
             'changes.*.field' => ['nullable', 'string', 'max:50'],
             'changes.*.new_value' => ['nullable'],
             'changes.*.row' => ['nullable', 'array', 'max:30'],
+            // the proof of the change (a family card, a marriage certificate): PDF, JPG or PNG, kept as files of the employee (team Evan, 16-12-2026)
+            'attachments' => ['nullable', 'array', 'max:'.self::FILES],
+            'attachments.*.name' => ['required', 'string', 'max:200'],
+            'attachments.*.content' => ['required', 'string'],
         ]);
         if ($v->fails()) {
             return $this->error(422, 'INVALID', 'Check the fields.', $v->errors()->toArray());
         }
         $in = $v->validated();
         $app = (string) config('hris_bridge.service_app', 'api-employee-self-service');
+        $kept = [];
         try {
-            $out = DB::connection('hris')->transaction(function () use ($in, $app) {
+            $out = DB::connection('hris')->transaction(function () use ($in, $app, &$kept) {
                 $db = DB::connection('hris');
                 $e = $db->table('employees')->where('employee_no', $in['employee_no'])->lockForUpdate()->first();
                 if (! $e || $e->employment_status !== 'Active') {
@@ -159,16 +168,29 @@ class EssPersonalDataChangeController extends Controller
                 $user = $db->table('users')->where('employee_no', $in['requested_by'])->where('status', 'Active')->value('id');
                 $actor = (object) ['id' => $user, 'user_id' => 'ESS:'.$in['requested_by'], 'name' => 'ESS ('.$app.')'];
                 $note = trim((string) ($in['note'] ?? ''));
-                $r = $this->pdc->request($e, $items, $actor, 'Changed in ESS by '.$in['requested_by'].' (app '.$app.')'.($note === '' ? '.' : ': '.$note), HrisTime::today());
+                $document = null;
+                foreach ($in['attachments'] ?? [] as $f) {
+                    [$content, $type] = $this->files->checked($f['content']);
+                    $a = $this->files->save('employee', (int) $e->id, (int) $e->id, AttachmentStore::PDC, $f['name'], $content, $type, $user);
+                    $kept[] = $a->storage_key;
+                    $document = PdcChange::documents($document, self::document($f['name'], strlen($content), (int) $a->id));
+                }
+                $r = $this->pdc->request($e, $items, $actor, 'Changed in ESS by '.$in['requested_by'].' (app '.$app.')'.($note === '' ? '.' : ': '.$note), HrisTime::today(), $document);
                 $this->audit->add(['action' => 'Add', 'route' => PdcChange::MENU, 'record' => $r->number.' '.$e->employee_no,
                     'detail' => 'ESS '.$in['requested_by'].' via '.$app.': '.implode(', ', array_map(fn ($c) => $c['field'] === '__employee' ? $c['column'] : ($c['section'] ?? $c['kind']).' '.$c['op'], $items))], $actor);
 
                 return ['number' => $r->number, 'status' => $db->table('personal_data_changes')->where('id', $r->id)->value('status')];
             });
-        } catch (ValidationException $x) {
-            return $this->error(422, 'INVALID', 'Check the fields.', $x->errors());
-        } catch (HrisStop $x) {
-            return $this->error($x->status, $x->errorCode, $x->getMessage());
+        } catch (Throwable $x) {
+            // nothing is kept of a refused request, its files neither
+            array_map(AttachmentStore::forget(...), $kept);
+            if ($x instanceof ValidationException) {
+                return $this->error(422, 'INVALID', 'Check the fields.', $x->errors());
+            }
+            if ($x instanceof HrisStop) {
+                return $this->error($x->status, $x->errorCode, $x->getMessage());
+            }
+            throw $x;
         }
 
         return response()->json($out, 201, ['Cache-Control' => 'no-store']);
@@ -191,10 +213,27 @@ class EssPersonalDataChangeController extends Controller
             $items = json_decode((string) $this->sensitive->open('personal_data_change:'.$e->id, $r->changes_encrypted), true) ?: [];
 
             return ['number' => $r->number, 'status' => $r->status, 'request_date' => $r->request_date, 'effective_date' => $r->effective_date, 'reason' => $r->reason,
+                'documents' => self::documentNames($r->document),
                 'changes' => array_map(fn ($c) => in_array($c['field'], ['__employee', '__detail', '__row'], true) ? $this->pdc->shown($c)
                     : ($c['field'] === '__idcard' ? ['field' => '__idcard', 'type' => $c['type'] ?? '', 'from' => SensitiveData::mask(substr((string) $c['from'], -4), true), 'to' => SensitiveData::mask(substr((string) $c['to'], -4), true)]
                         : ['field' => $c['field'], 'from' => $c['from'], 'to' => $c['to']]), $items)];
         })->all()], 200, ['Cache-Control' => 'no-store']);
+    }
+
+    /** "name · size · #id", as the upload fields of the screens keep a file; a short name, so three files fit the column */
+    private static function document(string $name, int $size, int $id): string
+    {
+        $name = trim(preg_replace('/[\s·#]+/u', ' ', AttachmentStore::name($name)));
+        $ext = mb_strlen((string) pathinfo($name, PATHINFO_EXTENSION)) <= 4 ? '.'.pathinfo($name, PATHINFO_EXTENSION) : '';
+        $name = mb_strlen($name) > 45 ? mb_substr($name, 0, 45 - mb_strlen($ext)).$ext : $name;
+
+        return $name.' · '.($size >= 1048576 ? round($size / 1048576, 1).' MB' : max(1, (int) round($size / 1024)).' KB').' · #'.$id;
+    }
+
+    /** @return list<string> the names of the files of a request, without their ids */
+    private static function documentNames(?string $document): array
+    {
+        return array_values(array_filter(array_map(fn ($d) => trim(explode(' · ', $d)[0]), explode(' | ', (string) $document)), fn ($n) => $n !== ''));
     }
 
     private function error(int $status, string $code, string $message, array $fields = [])
