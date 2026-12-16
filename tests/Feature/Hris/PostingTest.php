@@ -186,6 +186,25 @@ class PostingTest extends HrisTestCase
         $add('I99', 'TKA')->assertStatus(422);
     }
 
+    public function test_salary_by_schedule_names_the_item_and_where_it_belongs(): void
+    {
+        // Biaya Hidup: by criteria, amount from the SK, not by schedule (the user, 16-12-2026)
+        $this->master('/komponen_gaji', 'I13', ['metode' => 'Items by Criteria']);
+        $this->master('/kriteria_gaji', 'I13', ['dari_sk' => 'Yes', 'jadwal' => 'No', 'start_date' => '2026-01-01', 'end_date' => '2999-12-31']);
+        $this->master('/komponen_gaji', 'I18', ['metode' => 'Items by Criteria']);
+        $this->master('/kriteria_gaji', 'I18', ['dari_sk' => 'Yes', 'jadwal' => 'Yes', 'start_date' => '2026-01-01', 'end_date' => '2999-12-31']);
+        $add = fn (string $item) => $this->add('/salary_by_schedule', ['kode_komponen_gaji' => $item, 'tanggal_awal' => '2026-11-01', 'tanggal_akhir' => '2026-12-31', 'interval_per_periode' => '1', 'upah_per_periode' => '5']);
+        $this->assertSame(['Name of I13 (I13) is paid by criteria with the amount from Individual Salary Changes (SK), not by schedule.'], $add('I13')->assertStatus(422)->json('errors.kode_komponen_gaji'));
+        $this->assertStringStartsWith('Name of I18 (I18) is paid by schedule from its Salary by Criteria', $add('I18')->assertStatus(422)->json('errors.kode_komponen_gaji.0'));
+        $this->assertSame(['Name of I08 (I08) is an item by criteria: its amount comes from Salary by Criteria, not by schedule.'], $add('I08')->assertStatus(422)->json('errors.kode_komponen_gaji'));
+        $this->assertSame(['Only salary items with method Items by Schedule can be used here; Name of I12 (I12) is not one.'], $add('I12')->assertStatus(422)->json('errors.kode_komponen_gaji'));
+        // a record saved before the master changed is refused on approval too
+        $id = $add('I17')->assertStatus(201)->json('data.id');
+        $this->master('/komponen_gaji', 'I17', ['metode' => 'Items by Criteria']);
+        $this->master('/kriteria_gaji', 'I17', ['dari_sk' => 'Yes', 'jadwal' => 'No', 'start_date' => '2026-01-01', 'end_date' => '2999-12-31']);
+        $this->api('POST', "transactions/$id/approve", ['version' => 1])->assertStatus(422)->assertJsonPath('errors.kode_komponen_gaji.0', 'Name of I17 (I17) is paid by criteria with the amount from Individual Salary Changes (SK), not by schedule.');
+    }
+
     public function test_a_loan_has_exact_amounts_and_follows_the_loan_policy(): void
     {
         $add = fn (array $x, string $no = 'E1') => $this->add('/employee_loan', $x + self::LOAN, $no);
