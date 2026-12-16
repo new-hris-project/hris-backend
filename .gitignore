@@ -21,3 +21,6 @@
 
 # full-api reports (local results)
 /database/full-api/*-report.tsv
+
+# full-api structure scripts (no data) are shared with both teams
+!/database/full-api/*.sql
