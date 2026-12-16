@@ -293,6 +293,9 @@ class ESSController extends BaseController
                     }
                 }
 
+                // the claim forms ask the diagnosis only for these types
+                $formatted['butuh_diagnosa'] = $item->needs_diagnosis();
+
                 return $formatted;
             })
         );
