@@ -200,6 +200,44 @@ class WageReport
         return $out;
     }
 
+    /**
+     * The order of the screen inside the groups (the user, 16-12-2026: the subtotals per company and payroll location stay
+     * when the user sorts by Employee ID, name or THP). Detail: the employees of every location in that order. Rekap: the
+     * locations of every company by code (nik), name (nama) or THP. The companies stay in the order of their codes; only
+     * the order "group" descending turns the companies and the locations around as well.
+     *
+     * @param  array<int, array{co:string, coName:string, locs:array}>  $G  from groups()
+     */
+    public static function order(array $G, string $tab, string $sort, bool $desc): array
+    {
+        $dir = $desc ? -1 : 1;
+        $thp = fn (array $emps) => array_sum(array_column($emps, 'thp'));
+        $emp = fn ($a, $b) => match ($sort) {
+            'nama' => self::text((string) $a['x']['nama'], (string) $b['x']['nama']),
+            'thp' => $a['thp'] <=> $b['thp'],
+            default => 0,
+        } * $dir ?: self::text((string) $a['x']['nik'], (string) $b['x']['nik']) * ($sort === 'nik' || $sort === 'group' ? $dir : 1);
+        $loc = fn ($a, $b) => $tab === 'rekap' ? (match ($sort) {
+            'nama' => self::text((string) $a['locName'], (string) $b['locName']),
+            'thp' => $thp($a['emps']) <=> $thp($b['emps']),
+            default => 0,
+        } * $dir ?: self::text($a['loc'], $b['loc']) * ($sort === 'nik' || $sort === 'group' ? $dir : 1))
+            : self::text($a['loc'], $b['loc']) * ($sort === 'group' ? $dir : 1);
+        foreach ($G as &$c) {
+            foreach ($c['locs'] as &$l) {
+                usort($l['emps'], $emp);
+            }
+            unset($l);
+            usort($c['locs'], $loc);
+        }
+        unset($c);
+        if ($sort === 'group' && $desc) {
+            $G = array_reverse($G);
+        }
+
+        return $G;
+    }
+
     /** a field of the month, else of the employee today (121-hris-pay-attr.js payEmp) */
     private function pick(array $x, string $field, string $today): string
     {

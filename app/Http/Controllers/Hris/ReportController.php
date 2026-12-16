@@ -133,6 +133,7 @@ class ReportController extends HrisController
             'cat' => ['nullable', 'string', 'max:100'],
             'tab' => ['nullable', 'in:rekap,detail'],
             'q' => ['nullable', 'string', 'max:100'],
+            'qby' => ['nullable', 'in:rekap,detail'],
             'sort' => ['nullable', 'in:group,nik,nama,thp'],
             'dir' => ['nullable', 'in:asc,desc'],
             'page' => ['nullable', 'integer', 'min:1'],
@@ -192,11 +193,14 @@ class ReportController extends HrisController
         foreach ($G0 as $g) {
             $coName[$g['co']] = $g['coName'];
         }
+        // the search means what it means on the tab where it was typed (qby): Excel reads Rekap and Detail of the same employees
+        $qby = $v['qby'] ?? $tab;
         if ($q !== '') {
-            $A = array_values(array_filter($A, fn ($r) => str_contains(mb_strtolower($tab === 'detail' ? $r['x']['nik'].' '.$r['x']['nama']
+            $A = array_values(array_filter($A, fn ($r) => str_contains(mb_strtolower($qby === 'detail' ? $r['x']['nik'].' '.$r['x']['nama']
                 : $r['co'].' '.($coName[$r['co']] ?? '').' '.$r['loc'].' '.$r['locName']), $q)));
         }
-        $G = $report->groups($A);
+        // the order works inside the groups, so the subtotals per company and payroll location stay (the user, 16-12-2026)
+        $G = \App\Services\Hris\WageReport::order($report->groups($A), $tab, $sort, $desc);
         $line = fn (array $X) => \App\Services\Hris\WageReport::line($D, $X);
 
         $list = [];
@@ -220,15 +224,6 @@ class ReportController extends HrisController
                         'subL' => $endL ? $line($l['emps']) : null, 'subC' => $endL && $li === count($c['locs']) - 1 ? $line($all) : null];
                 }
             }
-        }
-        // another order than the groups: a plain list, without the subtotals of the groups
-        if ($sort !== 'group') {
-            $key = $sort === 'nik' && $tab === 'rekap' ? 'loc' : ($sort === 'nama' && $tab === 'rekap' ? 'locName' : $sort);
-            usort($list, fn ($a, $b) => ($key === 'thp' ? $a['thp'] <=> $b['thp'] : \App\Services\Hris\WageReport::text((string) $a[$key], (string) $b[$key])) * ($desc ? -1 : 1));
-            $list = array_map(fn ($r) => array_replace($r, ['newC' => false, 'newL' => false, 'subL' => null, 'subC' => null]), $list);
-        } elseif ($desc) {
-            $list = array_reverse($list);
-            $list = array_map(fn ($r) => array_replace($r, ['newC' => false, 'newL' => false, 'subL' => null, 'subC' => null]), $list);
         }
         $total = count($list);
         $pages = max(1, (int) ceil($total / $size));

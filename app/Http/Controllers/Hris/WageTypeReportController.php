@@ -116,7 +116,8 @@ class WageTypeReportController extends ReportController
      */
     public function recap(Request $request)
     {
-        $v = $request->validate(['menu' => ['required', 'in:'.self::RECAP.','.self::FUND], 'type' => ['nullable', 'string', 'max:50'], 'tab' => ['nullable', 'in:rekap,detail']] + $this->common());
+        $v = $request->validate(['menu' => ['required', 'in:'.self::RECAP.','.self::FUND], 'type' => ['nullable', 'string', 'max:50'], 'tab' => ['nullable', 'in:rekap,detail'],
+            'qby' => ['nullable', 'in:rekap,detail'], 'sort' => ['nullable', 'in:group,nik,nama,thp'], 'dir' => ['nullable', 'in:asc,desc']] + $this->common());
         $this->may($request, $v['menu']);
         $me = $this->user($request);
         $R = app(PayrollRecap::class);
@@ -141,7 +142,7 @@ class WageTypeReportController extends ReportController
         } else {
             $tab = $v['tab'] ?? 'rekap';
             $D = $R->columns($type, $bi);
-            $L = $R->rows($D, $tab, (string) ($v['q'] ?? ''));
+            $L = $R->rows($D, $tab, (string) ($v['q'] ?? ''), $v['sort'] ?? 'group', ($v['dir'] ?? 'asc') === 'desc', $v['qby'] ?? null);
             $out = $base + ['tab' => $tab, 'inc' => $D['inc'], 'ded' => $D['ded'], 'employees' => count($D['all']), 'matched' => $L['matched'], 'untyped' => $D['untyped'],
                 'totals' => $L['totals']] + self::page($L['rows'], $this->size($v), (int) ($v['page'] ?? 1));
             $record = $period.' '.$type.' '.$tab.' page '.$out['page'].' of '.$out['pages'];

@@ -267,8 +267,10 @@ class PayrollRecap
     /**
      * Recap (one row per payroll location) or Detail (one row per employee) of the report: the rows in the order of the
      * groups with the group headers (newC/newL) and subtotals (subC/subL) on them, as ReportController::wage gives them.
+     * The order (Employee ID, name, THP) works inside the groups, so the subtotals stay (WageReport::order, the user 16-12-2026).
+     * $qby: the tab where the search was typed (Excel reads Recap and Detail of the same search); default the tab itself.
      */
-    public function rows(array $D, string $tab, string $q): array
+    public function rows(array $D, string $tab, string $q, string $sort = 'group', bool $desc = false, ?string $qby = null): array
     {
         $A = $D['all'];
         $G0 = $this->wage->groups($A);
@@ -278,12 +280,12 @@ class PayrollRecap
         }
         $q = mb_strtolower(trim($q));
         if ($q !== '') {
-            $A = array_values(array_filter($A, fn ($r) => str_contains(mb_strtolower($tab === 'detail' ? $r['x']['nik'].' '.$r['x']['nama']
+            $A = array_values(array_filter($A, fn ($r) => str_contains(mb_strtolower(($qby ?? $tab) === 'detail' ? $r['x']['nik'].' '.$r['x']['nama']
                 : $r['co'].' '.($coName[$r['co']] ?? '').' '.$r['loc'].' '.$r['locName']), $q)));
         }
         $line = fn (array $X) => WageReport::line($D, $X);
         $list = [];
-        foreach ($this->wage->groups($A) as $ci => $c) {
+        foreach (WageReport::order($this->wage->groups($A), $tab, $sort, $desc) as $ci => $c) {
             $all = array_merge(...array_map(fn ($l) => $l['emps'], $c['locs']));
             foreach ($c['locs'] as $li => $l) {
                 $lastL = $li === count($c['locs']) - 1;

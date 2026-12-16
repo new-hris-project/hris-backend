@@ -97,7 +97,38 @@ class WageReportTest extends HrisTestCase
         $this->assertSame([30, 1, 1], [$s['employees'], $s['matched'], $s['total']]);
         $this->assertEquals($s['rows'][0]['line'], $s['totals']);
         $this->assertSame('0030', $this->wage('tab=detail&size=25&sort=nik&dir=desc')['rows'][0]['nik']);
-        $this->assertSame('0001', $this->wage('tab=detail&size=25&sort=thp&dir=asc')['rows'][0]['nik']);
+        $this->assertSame('0021', $this->wage('tab=detail&size=25&sort=thp&dir=asc')['rows'][0]['nik']);
+
+        // another order works inside the groups: the subtotals per company and location stay (the user, 16-12-2026)
+        $grouped = $this->wage('tab=detail&size=100');
+        foreach (['sort=nik&dir=desc', 'sort=nama&dir=asc', 'sort=thp&dir=desc', 'sort=group&dir=desc'] as $o) {
+            $d = $this->wage('tab=detail&size=100&'.$o);
+            $this->assertCount(30, $d['rows'], $o);
+            $this->assertSame(3, count(array_filter(array_column($d['rows'], 'subL'))), $o);
+            $this->assertSame(2, count(array_filter(array_column($d['rows'], 'subC'))), $o);
+            $this->assertSame(3, count(array_filter(array_column($d['rows'], 'newL'))), $o);
+            $this->assertEquals($grouped['totals'], $d['totals'], $o);
+            $sub = array_values(array_filter(array_map(fn ($r) => $r['subC'] ? [$r['co'], $r['subC']] : null, $d['rows'])));
+            usort($sub, fn ($a, $b) => strcmp($a[0], $b[0]));
+            $this->assertEquals(array_values(array_filter(array_map(fn ($r) => $r['subC'] ? [$r['co'], $r['subC']] : null, $grouped['rows']))), $sub, $o);
+        }
+        $t = $this->wage('tab=detail&size=100&sort=thp&dir=desc')['rows'];
+        $this->assertSame(['J26', 'KP01', '0030', 1], [$t[0]['co'], $t[0]['loc'], $t[0]['nik'], $t[0]['i']]);
+        $this->assertSame(['O01', 'KP01', '0012'], [$t[10]['co'], $t[10]['loc'], $t[10]['nik']]);
+        $this->assertNotNull($t[9]['subC']);
+        $gd = $this->wage('tab=detail&size=100&sort=group&dir=desc')['rows'];
+        $this->assertSame([['O01', 'KP02', '0020'], ['J26', 'KP01', '0021']], [[$gd[0]['co'], $gd[0]['loc'], $gd[0]['nik']], [$gd[29]['co'], $gd[29]['loc'], $gd[29]['nik']]]);
+        $rt = $this->wage('tab=rekap&size=25&sort=thp&dir=desc')['rows'];
+        $this->assertSame([['J26', 'KP01'], ['O01', 'KP01'], ['O01', 'KP02']], array_map(fn ($r) => [$r['co'], $r['loc']], $rt));
+        $this->assertSame([true, false, true], [$rt[0]['subC'] !== null, $rt[1]['subC'] !== null, $rt[2]['subC'] !== null]);
+
+        // Excel: Rekap and Detail of what the search shows (the search typed on Detail), every page of it
+        $xd = $this->wage('tab=detail&size=5000&export=1&q=Person%20001&qby=detail');
+        $xr = $this->wage('tab=rekap&size=5000&export=1&q=Person%20001&qby=detail');
+        $this->assertSame([10, 10], [$xd['matched'], $xr['matched']]);
+        $this->assertSame([['O01', 'KP01', 3], ['O01', 'KP02', 7]], array_map(fn ($r) => [$r['co'], $r['loc'], $r['n']], $xr['rows']));
+        $this->assertEquals($xd['totals'], $xr['totals']);
+        $this->assertSame(0, $this->wage('tab=rekap&size=25&q=Person%20001')['matched']);
 
         // the category: business group G1 = company O01 only
         $c = $this->wage('tab=detail&size=50&cat=CAT1');
@@ -111,7 +142,7 @@ class WageReportTest extends HrisTestCase
         // Excel reads every row of the filter in pages of up to 5,000, written in the audit as Export
         $x = $this->wage('tab=detail&size=5000&export=1');
         $this->assertCount(30, $x['rows']);
-        $this->assertSame(1, $this->audit('Export', 'Success'));
+        $this->assertSame(3, $this->audit('Export', 'Success'));
 
         $nu = $this->api('GET', 'reports/wage?menu=/rpt_nonupah&period=2026-11&tab=detail&size=100')->assertOk()->json('data');
         $this->assertSame([['I13', 'I13 - Insentif']], $nu['inc']);

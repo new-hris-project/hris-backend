@@ -121,6 +121,29 @@ class WageTypeReportTest extends HrisTestCase
         $rk = $this->rep('menu=/rpt_wage_recap&tab=rekap&type='.$upah.'&size=25');
         $this->assertSame([['J26', 'KP01'], ['O01', 'KP01'], ['O01', 'KP02']], array_map(fn ($r) => [$r['co'], $r['loc']], $rk['rows']));
         $this->assertEquals($p1['totals'], $rk['totals']);
+        // another order works inside the groups: the subtotals per company and location stay (the user, 16-12-2026)
+        $base = $this->rep('menu=/rpt_wage_recap&tab=detail&type='.$upah.'&size=100');
+        $subs = fn (array $rows) => array_values(array_filter(array_map(fn ($r) => $r['subC'] ? [$r['co'], $r['subC']] : null, $rows)));
+        foreach (['sort=thp&dir=desc', 'sort=nama&dir=asc', 'sort=nik&dir=desc'] as $o) {
+            $d = $this->rep('menu=/rpt_wage_recap&tab=detail&type='.$upah.'&size=100&'.$o);
+            $this->assertSame(31, count($d['rows']), $o);
+            $this->assertEquals($subs($base['rows']), $subs($d['rows']), $o);
+            $this->assertSame(3, count(array_filter(array_column($d['rows'], 'subL'))), $o);
+            $this->assertEquals($base['totals'], $d['totals'], $o);
+        }
+        $t = $this->rep('menu=/rpt_wage_recap&tab=detail&type='.$upah.'&size=100&sort=thp&dir=desc')['rows'];
+        foreach ($t as $k => $r) {
+            // THP (the last amount) goes down inside every location
+            if ($k > 0 && ! $r['newL']) {
+                $this->assertLessThanOrEqual(end($t[$k - 1]['line']), end($r['line']));
+            }
+        }
+        // Excel: Recap and Detail of what the search typed on Detail shows
+        $one = $base['rows'][0]['nik'];
+        $xd = $this->rep('menu=/rpt_wage_recap&tab=detail&type='.$upah.'&size=5000&export=1&qby=detail&q='.$one);
+        $xr = $this->rep('menu=/rpt_wage_recap&tab=rekap&type='.$upah.'&size=5000&export=1&qby=detail&q='.$one);
+        $this->assertSame([1, 1, 1], [$xd['matched'], $xr['matched'], $xr['rows'][0]['n']]);
+        $this->assertEquals($xd['totals'], $xr['totals']);
         // Business Group and Region
         $g = $this->rep('menu=/rpt_wage_recap&tab=rekap&type='.$upah.'&grp=G1&size=25');
         $this->assertSame(['O01'], array_values(array_unique(array_column($g['rows'], 'co'))));
