@@ -589,7 +589,7 @@ class DinasTripFormatter
                     'issued_at' => $rp->issued_at,
                     'issued_by' => $rp->issued_by,
                     'nama_issued_by' => $rp->issued_by ? ($names[$rp->issued_by] ?? null) : null,
-                ];
+                ] + ($row instanceof TrnDinasTransportModel && DinasBookingService::direct_issue($row) ? $rp->only(DinasBookingRoundService::RENTAL_FIELDS) : []);
             })->values()->all(),
         ];
     }

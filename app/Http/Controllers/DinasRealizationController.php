@@ -142,7 +142,7 @@ class DinasRealizationController extends DinasOMController
                 }
                 // A partner hotel is issued before its price is known (the invoice follows): no realisation without a price.
                 if (array_key_exists('harga', $change) ? $change['harga'] === null : $rp->harga === null) {
-                    throw DinasRefusal::key('price_before_realisation', ['name' => $relation === 'hotel' ? ($rp->hotel->hotel?->nama ?? $rp->hotel->hotel_lainnya ?? 'hotel') : 'ticket']);
+                    throw DinasRefusal::key('price_before_realisation', ['name' => $relation === 'hotel' ? ($rp->hotel->hotel?->nama ?? $rp->hotel->hotel_lainnya ?? 'hotel') : (DinasBookingService::direct_issue($rp->transport) ? 'rental car' : 'ticket')]);
                 }
                 (new DinasBookingRoundService())->adjust_fees($rp->{$relation}, $rp, $rp->{$relation}->id_current_booking_round, $change, null, $nik);
             }
@@ -195,6 +195,7 @@ class DinasRealizationController extends DinasOMController
             'item_canceled' => (bool) $row?->canceled_at,
             $number => $rp->{$number},
             'harga' => $rp->harga,
+            'harga_tambahan' => $relation === 'transport' ? $rp->harga_tambahan : null,
             'biaya_reschedule' => $rp->biaya_reschedule,
             'biaya_refund' => $rp->biaya_refund,
             'harga_refund' => $rp->harga_refund,

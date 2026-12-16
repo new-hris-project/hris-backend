@@ -93,8 +93,30 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **attendance-penalty:** by ESS attendance code (days of the cut-off with that code), base item divided by a policy divisor (default 25) for every employee; paid attendance by attendance code (UAT 14-12-2026)
 - **dinas:** a rental car is issued directly, without Book and requester confirmation
 - **recruitment:** placement check before an Offering and psychotest report as PDF
+- **employees:** with no sort chosen, the employee list and search show active employees first (the user, 15-12-2026)
+- **job-profile:** Job Profile Criteria master - the job profile of a job title is a user-defined list of criteria
+- **payroll:** monthly salary opens month by month - a new month only after the bank transfer (Transferred or Paid) of the month before, no gap and no month before an open one; THR and bonus are not in this order (the user, 15-12-2026)
+- **terminated-salary:** GET payroll/terminated lists employees with a posted termination in the year of the month (also a later end date, payable=false), with search, tab open/res, page and limit, counts per tab and the status of only the listed rows (the user, 15-12-2026)
+- **payroll:** monthly salary goes back month by month - unpost, ungenerate and canceling the transfer or payment of a whole month only while no later month has results (the user, 15-12-2026)
 - **recruitment:** memberships by employee type, and a Magang needs its Not registered rule before VP HR
+- **current-salary:** salaries can be searched by status and ID or name, one page at a time (the user, 15-12-2026)
+- **ptkp-change:** no Reason in PTKP Changes; a PTKP changes only once a tax year (form, upload, approve/post) with a clear message
+- **upload:** server uploads through the forms - Personal Data Center, BPJS TK and BPJS Kesehatan Membership, Employee Bank Account, C&B Diary and PPh-21 Income Master; GET uploads/{target}/template and POST uploads/{target} need the Upload button of the menu; every row goes through the form's own action (same rules, Personal Data Change or Open for approval, audit), all rows checked, one problem = nothing saved, problems per sheet/row/column. C&B Diary: Reason mandatory, new type BPJS Kesehatan Template (payroll uses it in its months like BPJS TK Template), an overlap of the same type says to end the old row first (the user, 15-12-2026)
 - **business-trip:** send guarantee letters to partner hotels
+- **ptkp:** a PTKP counts from 1 January - a change entered during the year (PPh-21 Employee Define, PTKP Changes, ESS request) counts from the next January, once a tax year; the tax takes the PTKP in force on 1 January or the join date; ESS may send a PTKP change for HR approval
+- **reports:** Rekap & Detail Upah / Non Upah one page at a time from the server
+- **ptkp:** PTKP Changes refused while a new PTKP of the year waits as a Personal Data Change; a PTKP code is corrected only until a salary of its period is posted (migrated months too)
+- **upload:** Performance Allowance Rate (Exceptions) upload - template from the form (Employee ID, Period, TP Rate, IK Rate), saved through the form as Open, all or nothing, Upload button of the menu (the user, 15-12-2026)
+- **job-profile:** a Master list criteria uses an HRIS master and keeps its codes, one or several values
+- **job-profile:** Gender offers Male / Female only (empty = no requirement); Master List shows only people and job masters
+- **reports:** Salary Payment, Payroll Report TER and Final one page at a time from the server (reports/pay) with filters of business group, company, payroll location and employment type (several values each), KPP, one employee of the month with suggestions of that month; totals of the whole filter, Excel by pages; bank file rows in BankFile (the user, 16-12-2026)
+- **salary-by-schedule:** the transaction list filters by salary item (item_code), employee status (Active/Inactive) and schedule status (active = posted, started, not ended today; inactive = the rest); items=1 lists the items of the list in code order (the user, 16-12-2026)
+- **salary-by-schedule:** a refused item is named with where it belongs - an item by criteria with the amount from the SK (e.g. Biaya Hidup I13) is paid through Individual Salary Changes, not by schedule; checked on save, upload, approve and post (the user, 16-12-2026)
+- **wage-type-reports:** Employee Movement (+ EM Recap), Fund Request (Permintaan Dana) and Payroll Recap & Detail per wage type of Monthly Salary (reports/employee-movement, reports/wage-type) - columns by Salary Item Group in Report Order, filters Business Group / Region / Company / Payroll Location, server paging with totals of the whole filter, audit; the wage type comes from one resolver (WageTypes: Payroll\WageType when present, else item type with I30 = IK); a user with the old Rekap & Detail Upah / Non Upah right keeps access; migration fills the Report Order of the item groups from Rekap Payroll.xlsx (the user, 16-12-2026)
+- **audit-trail:** audit-logs checks the right per tab - All Activity needs /audit_trail, tab=cnb (C&B Diary) needs /trn_cnb_diary and reads only the diary menus and actions; feature test (the user, 16-12-2026)
+- **access:** at most 3 active users in all Administrator groups together
+- **wage-type:** Wage Type setup master (code, name, process Monthly Salary / THR & Bonus, tax category Regular / Irregular, payment order, default payment day) and payment per wage type
+- **business-trip:** record the rental car driver and drop the Guarantee Letter signature
 
 ### Changed
 
@@ -175,6 +197,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **business-trip:** upload the hotel voucher once, at Book
 - **pph:** the yearly gross up takes the larger exact PPh allowance, as ProInt and the tax sheet (column AM)
 - **business-trip:** add up the reschedule fees of a ticket or hotel
+- **wage-type:** Rekap & Detail Upah / Non Upah read the wage type codes as before (main and THR & Bonus types = Upah, NU and IK = Non Upah); the unpaid payment list names the wage type; test
 - **business-trip:** send emails after the answer and refuse late Medical decisions
 
 ### Other

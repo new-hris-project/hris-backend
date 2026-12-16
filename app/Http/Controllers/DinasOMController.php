@@ -637,10 +637,16 @@ class DinasOMController extends BaseController
 
             $this->jsonFalse($res);
         }
-        if (! is_scalar($harga) || ! preg_match('/^\d+$/', (string) $harga) || (float) $harga > 2147483647) {
+        // The price of a rental car is optional at Issue; it must be there before the realisation (the user, 16-12-2026).
+        $harga = $direct && ($harga === null || $harga === '') ? null : $harga;
+        if ($harga !== null && (! is_scalar($harga) || ! preg_match('/^\d+$/', (string) $harga) || (float) $harga > 2147483647)) {
             $res['message'] = 'Harga must be a whole number of at least 0!';
 
             $this->jsonFalse($res);
+        }
+        $harga = $harga === null ? null : (int) $harga;
+        if ($direct) {
+            $finance += $this->rental_fields($request);
         }
 
         [$row_passenger, $trip] = $this->answer_refusal(fn () => $this->find_row_passenger($class, $row_relation, $id, false));
@@ -649,7 +655,7 @@ class DinasOMController extends BaseController
                 throw DinasRefusal::key('partner_hotel_uses_gl');
             }
             $service->refuse_unless_issuable($trip, $row_passenger->{$row_relation}, $row_passenger);
-            (new DinasBookingRoundService())->refuse_unless_confirmed($row_passenger->{$row_relation}, $id_round, $offer_version, $row_passenger, (int) $harga);
+            (new DinasBookingRoundService())->refuse_unless_confirmed($row_passenger->{$row_relation}, $id_round, $offer_version, $row_passenger, $harga);
             $service->agent_pair($row_passenger->{$row_relation}, $kode_travel_agent, $travel_agent_text, false);
             if ($row_relation === 'transport') {
                 $service->provider_for_issue($row_passenger->transport, $operator_text, $kode_operator);
@@ -688,9 +694,12 @@ class DinasOMController extends BaseController
             if (! $payment) {
                 throw DinasRefusal::key('payment_method_required');
             }
+            if ($harga === null && $row_passenger->tanggal_realisasi !== null && ! $staged) {
+                throw DinasRefusal::key('price_before_realisation', ['name' => 'rental car']);
+            }
             $service->refuse_unless_issuable($trip, $row_passenger->{$row_relation}, $row_passenger);
-            (new DinasBookingRoundService())->refuse_unless_confirmed($row_passenger->{$row_relation}, $id_round, $offer_version, $row_passenger, (int) $harga);
-            $service->issue($row_passenger, $number_column, $number, (int) $harga, $path, $nik, $finance, $kode_travel_agent, $travel_agent_text, $operator_text, $kode_operator);
+            (new DinasBookingRoundService())->refuse_unless_confirmed($row_passenger->{$row_relation}, $id_round, $offer_version, $row_passenger, $harga);
+            $service->issue($row_passenger, $number_column, $number, $harga, $path, $nik, $finance, $kode_travel_agent, $travel_agent_text, $operator_text, $kode_operator);
             if (! $staged && $stored !== []) {
                 $round = (new DinasBookingRoundService())->current_round($row_passenger->{$row_relation});
                 if (! $round) {
@@ -709,6 +718,30 @@ class DinasOMController extends BaseController
         $this->jsonTrue($res);
     }
 
+    /**
+     * Car and driver of a rental car, free text: everything is required except the notes (the user, 16-12-2026).
+     *
+     * @return array<string, ?string>
+     */
+    private function rental_fields(Request $request): array
+    {
+        $fields = [];
+        foreach (['rental_tipe_mobil' => ['Car type', 100], 'rental_plat_nomor' => ['Car plate number', 30], 'rental_nama_driver' => ['Driver name', 100],
+            'rental_hp_driver' => ['Driver phone number', 50], 'rental_email' => ['Rental email', 100], 'rental_catatan' => ['Notes', 500]] as $column => [$label, $max]) {
+            $value = $request->input($column);
+            $value = is_scalar($value) ? trim((string) $value) : '';
+            if ($value === '' && $column !== 'rental_catatan') {
+                $this->jsonFalse(['message' => $label.' is required', 'field' => $column]);
+            }
+            if (mb_strlen($value) > $max) {
+                $this->jsonFalse(['message' => "$label may not be longer than $max characters", 'field' => $column]);
+            }
+            $fields[$column] = $value === '' ? null : $value;
+        }
+
+        return $fields;
+    }
+
     // A sent field replaces the value, '' clears it, an unsent field stays. At least one field is required.
     private function fee_passenger(Request $request, string $class, string $row_relation)
     {
@@ -717,7 +750,8 @@ class DinasOMController extends BaseController
         $input = $request->all();
 
         $changes = [];
-        foreach (['biaya_reschedule', 'biaya_refund', 'catatan_biaya'] as $column) {
+        // harga_tambahan: the additional price of an issued rental car (the user, 16-12-2026)
+        foreach (array_merge(['biaya_reschedule', 'biaya_refund', 'catatan_biaya'], $row_relation === 'transport' ? ['harga_tambahan'] : []) as $column) {
             if (! array_key_exists($column, $input)) {
                 continue;
             }
@@ -728,8 +762,8 @@ class DinasOMController extends BaseController
 
                 return $this->jsonFalse($res);
             }
-            if ($value !== null && $column !== 'catatan_biaya' && ! preg_match('/^\d+$/', (string) $value)) {
-                $res['message'] = ucfirst(str_replace('_', ' ', $column)).' must be a whole number of at least 0!';
+            if ($value !== null && $column !== 'catatan_biaya' && (! preg_match('/^\d+$/', (string) $value) || (float) $value > 2147483647)) {
+                $res['message'] = ($column === 'harga_tambahan' ? 'Additional price' : ucfirst(str_replace('_', ' ', $column))).' must be a whole number of at least 0!';
 
                 return $this->jsonFalse($res);
             }
@@ -752,10 +786,13 @@ class DinasOMController extends BaseController
         }
         $this->in_transaction(function () use ($class, $row_relation, $id, $changes, $nik, $id_round, $key) {
             [$row_passenger] = $this->find_row_passenger($class, $row_relation, $id, true, $id_round);
+            if (array_key_exists('harga_tambahan', $changes) && ! DinasBookingService::direct_issue($row_passenger->{$row_relation})) {
+                throw new DinasRefusal('Only a rental car has an additional price');
+            }
             (new DinasBookingRoundService())->adjust_fees($row_passenger->{$row_relation}, $row_passenger, $id_round, $changes, $key, $nik);
         }, 'Failed to save the fees');
 
-        $res['message'] = 'Fees saved successfully';
+        $res['message'] = array_key_exists('harga_tambahan', $changes) ? 'Additional price saved' : 'Fees saved successfully';
 
         return $this->jsonTrue($res);
     }

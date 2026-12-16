@@ -501,7 +501,8 @@ class DinasBookingService
 
     // $number_column: nomor_tiket (transport) or nomor_booking (hotel). $path null keeps the current file.
     // $kode_travel_agent / $travel_agent_text: the travel agent OM chose or typed at Issue (see agent_pair); empty keeps the one saved at Book.
-    public function issue(TrnDinasTransportPassengerModel|TrnDinasHotelPassengerModel $row_passenger, string $number_column, string $number, int $harga, ?string $path, string $by, array $finance = [], ?string $kode_travel_agent = null, ?string $travel_agent_text = null, ?string $operator_text = null, ?string $kode_operator = null): void
+    // $harga null: a rental car issued before its price is known; the realisation then asks for it (the user, 16-12-2026).
+    public function issue(TrnDinasTransportPassengerModel|TrnDinasHotelPassengerModel $row_passenger, string $number_column, string $number, ?int $harga, ?string $path, string $by, array $finance = [], ?string $kode_travel_agent = null, ?string $travel_agent_text = null, ?string $operator_text = null, ?string $kode_operator = null): void
     {
         $parent = $row_passenger instanceof TrnDinasTransportPassengerModel ? $row_passenger->transport : $row_passenger->hotel;
         if ((new DinasRescheduleService())->active($parent)) {

@@ -78,7 +78,7 @@ class DinasPurchaseReportController extends BaseController
         $res['current_page'] = $data->currentPage();
         $res['total'] = $data->total();
         $res['total_biaya'] = (int) (clone $query)->reorder()->sum("$table.harga")
-            + ($relation === 'hotel' ? (int) (clone $query)->reorder()->sum("$table.biaya_laundry") : 0);
+            + (int) (clone $query)->reorder()->sum($table.($relation === 'hotel' ? '.biaya_laundry' : '.harga_tambahan'));
 
         return $this->jsonTrue($res);
     }
@@ -117,7 +117,8 @@ class DinasPurchaseReportController extends BaseController
             'kelas_kepulangan' => $returns ? $class : null,
             'payment_method' => $rp->metode_pembayaran?->nama,
             'no_ticket' => $rp->nomor_tiket,
-            'biaya' => $rp->harga,
+            // the additional price of a rental car is part of its cost
+            'biaya' => $rp->harga === null ? null : (int) $rp->harga + (int) $rp->harga_tambahan,
             'tgl_realisasi' => $this->date($rp->tanggal_realisasi),
             'dept' => $who['dept'],
             'coa' => $rp->coa,

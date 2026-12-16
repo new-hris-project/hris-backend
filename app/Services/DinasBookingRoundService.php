@@ -128,6 +128,9 @@ class DinasBookingRoundService
     public const PASSENGER_FIELDS = ['harga', 'file_path', 'issued_at', 'issued_by', 'biaya_reschedule', 'biaya_refund',
         'catatan_biaya', 'kode_dinas_media', 'kode_dinas_metode_pembayaran', 'tanggal_realisasi', 'harga_refund'];
 
+    /** Car and driver of a rental car per passenger, typed at Issue (the user, 16-12-2026). rental_catatan is optional; harga_tambahan is the additional price, entered after the issue. */
+    public const RENTAL_FIELDS = ['rental_tipe_mobil', 'rental_plat_nomor', 'rental_nama_driver', 'rental_hp_driver', 'rental_email', 'rental_catatan', 'harga_tambahan'];
+
     public function row_fields($row): array
     {
         return array_merge(['booking_file_path', 'booking_at', 'booking_by', 'canceled_at', 'canceled_by', 'canceled_reason'],
@@ -136,7 +139,7 @@ class DinasBookingRoundService
 
     public function passenger_fields($row): array
     {
-        return array_merge(self::PASSENGER_FIELDS, $row instanceof TrnDinasTransportModel ? ['nomor_tiket', 'kode_dinas_kelas_maskapai', 'coa'] : ['nomor_booking', 'biaya_laundry']);
+        return array_merge(self::PASSENGER_FIELDS, $row instanceof TrnDinasTransportModel ? [...self::RENTAL_FIELDS, 'nomor_tiket', 'kode_dinas_kelas_maskapai', 'coa'] : ['nomor_booking', 'biaya_laundry']);
     }
 
     public function current_round($row): ?TrnDinasBookingRoundModel
@@ -369,7 +372,7 @@ class DinasBookingRoundService
         return $round;
     }
 
-    public function refuse_unless_confirmed(TrnDinasTransportModel|TrnDinasHotelModel $row, mixed $id, mixed $version, TrnDinasTransportPassengerModel|TrnDinasHotelPassengerModel $passenger, int $price): void
+    public function refuse_unless_confirmed(TrnDinasTransportModel|TrnDinasHotelModel $row, mixed $id, mixed $version, TrnDinasTransportPassengerModel|TrnDinasHotelPassengerModel $passenger, ?int $price): void
     {
         (new DinasRescheduleService())->refuse_unless_issuable($row);
         (new DinasRowChangeRequestService())->refuse_if_pending($row);
