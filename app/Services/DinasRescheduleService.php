@@ -358,7 +358,8 @@ class DinasRescheduleService
             if ($link->tanggal_realisasi !== null && ! array_key_exists('tanggal_realisasi', $replacement->issued_values)) {
                 $link->tanggal_realisasi = null;
             }
-            $link->biaya_reschedule = $request->biaya_reschedule; // the fee OM set at process applies to every passenger on this ticket
+            // the fee OM set at process applies to every passenger on this ticket; a second reschedule adds to the first
+            $link->biaya_reschedule = (int) $link->biaya_reschedule + (int) $request->biaya_reschedule;
             (new DinasBookingService())->recompute_harga_refund($link);
             $link->save();
         }

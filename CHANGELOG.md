@@ -174,6 +174,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **recruitment:** placement check follows the memberships by employee type
 - **business-trip:** upload the hotel voucher once, at Book
 - **pph:** the yearly gross up takes the larger exact PPh allowance, as ProInt and the tax sheet (column AM)
+- **business-trip:** add up the reschedule fees of a ticket or hotel
 
 ### Other
 
