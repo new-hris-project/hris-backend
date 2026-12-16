@@ -51,7 +51,7 @@ class WageReport
             $name = (string) ($d['nama'] ?? $r->name ?? '');
             switch ($r->collection) {
                 case '/komponen_gaji':
-                    $this->items[$k] ??= ['kode' => $k, 'nama' => $name, 'iod' => (string) ($d['iod'] ?? ''), 'type' => (string) ($d['type'] ?? ''), 'cat' => (string) ($d['kode_kategori'] ?? '')];
+                    $this->items[$k] ??= ['kode' => $k, 'nama' => $name, 'iod' => (string) ($d['iod'] ?? ''), 'type' => self::kind((string) ($d['type'] ?? '')), 'cat' => (string) ($d['kode_kategori'] ?? '')];
                     if ($on) {
                         $this->active[] = $this->items[$k];
                     }
@@ -88,6 +88,16 @@ class WageReport
             'companies' => $this->companies,
             'locations' => $this->locations,
         };
+    }
+
+    /**
+     * The column kind of a salary item in Rekap & Detail Upah / Non Upah: the code of its Wage Type (master /wage_type, the user
+     * 16-12-2026) read as before the master: the main type and THR & Bonus types are Upah, every other type of the Monthly Salary
+     * (Non Upah, IK) is Non Upah, so these two reports show the same numbers as before.
+     */
+    private static function kind(string $type): string
+    {
+        return $type === '' || \App\Services\Hris\Payroll\WageType::code($type) === null ? $type : (\App\Services\Hris\Payroll\WageType::isMainValue($type) ? 'Upah' : 'Non Upah');
     }
 
     /** The active report categories [{kode, nama, grp, reg, jlg}]. */

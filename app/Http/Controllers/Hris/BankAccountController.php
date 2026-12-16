@@ -81,7 +81,7 @@ class BankAccountController extends HrisController
             $all = $acc[$p->employee_id] ?? collect();
             $now = $all->contains(fn ($a) => $a->is_active && $a->effective_from <= $today && ($a->effective_to === null || $a->effective_to >= $today));
 
-            return ['id' => $p->id, 'version' => $p->version, 'employee_no' => $p->employee_no, 'full_name' => $p->full_name, 'part' => $p->part, 'status' => $p->status,
+            return ['id' => $p->id, 'version' => $p->version, 'employee_no' => $p->employee_no, 'full_name' => $p->full_name, 'part' => $p->part === 'All' ? 'All' : \App\Services\Hris\Payroll\WageType::name($p->part), 'status' => $p->status,
                 'amount' => $this->vault->open(SalaryVault::purpose('payroll_payments.amount', $p->employee_id), $p->amount_encrypted),
                 'reason' => isset($clear[$p->employee_id]) ? 'Exit clearance not complete (salary held)' : ($all->count() ? 'Account inactive (salary held)' : 'No bank account'),
                 'can_pay' => $now && ! isset($clear[$p->employee_id])];

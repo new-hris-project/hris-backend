@@ -84,5 +84,8 @@ class WageTypeTest extends HrisTestCase
         $this->assertSame([false, false, true, true], [WageType::isMain('I81'), WageType::isMain('I30'), WageType::isMain('T01'), WageType::isMain('ZZ')]);
         $this->assertTrue(WageType::isMainValue('Upah'));
         $this->assertFalse(WageType::isMainValue('Non Upah'));
+        // Rekap & Detail Upah / Non Upah read the codes as before: Upah = the main type and THR & Bonus types, Non Upah = NU and IK
+        $kind = new \ReflectionMethod(\App\Services\Hris\WageReport::class, 'kind');
+        $this->assertSame(['Upah', 'Non Upah', 'Non Upah', 'Upah', 'Upah', 'Non Upah', '', 'XX'], array_map(fn ($v) => $kind->invoke(null, $v), ['UPAH', 'NU', 'IK', 'THR', 'BONUS', 'Non Upah', '', 'XX']));
     }
 }
