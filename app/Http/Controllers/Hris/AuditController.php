@@ -16,10 +16,22 @@ class AuditController extends HrisController
         parent::__construct($sessions, $audit, $access);
     }
 
-    /** Newest first; the next page starts before the last id of this page. */
+    /** the C&B Diary tab of Audit Trail: the postings of salary and job changes (the user, 16-12-2026) */
+    public const DIARY_ROUTES = ['/employee_movement', '/trn_personal_salary', '/ScreenSalaryAdjustment', '/new_employee'];
+
+    public const DIARY_ACTIONS = ['Post', 'Unpost', 'Approve', 'Unapprove', 'Cancel', 'Reject', 'Add', 'Upload'];
+
+    /**
+     * Newest first; the next page starts before the last id of this page.
+     * One menu Audit Trail with two tabs, each with its own right in User Access (the user, 16-12-2026):
+     * All Activity needs /audit_trail; tab=cnb (C&B Diary) needs /trn_cnb_diary and reads only the diary menus and actions.
+     */
     public function index(Request $request)
     {
+        $cnb = $request->query('tab') === 'cnb';
+        $this->allow($request, $cnb ? '/trn_cnb_diary' : '/audit_trail', [$cnb ? '/trn_cnb_diary' : '/audit_trail']);
         $v = $request->validate([
+            'tab' => ['nullable', 'in:all,cnb'],
             'before_id' => ['nullable', 'integer', 'min:1'],
             'action' => ['nullable', 'string', 'max:50'],
             'record' => ['nullable', 'string', 'max:255'],
@@ -31,6 +43,12 @@ class AuditController extends HrisController
             'search' => ['nullable', 'string', 'max:100'],
             'search_routes' => ['nullable', 'string', 'max:500'],
         ]);
+        if ($cnb) {
+            // the server decides what the diary is, not the screen: only its menus and its actions
+            $asked = array_filter(explode(',', (string) ($v['routes'] ?? '')));
+            $v['routes'] = implode(',', $asked === [] ? self::DIARY_ROUTES : (array_intersect($asked, self::DIARY_ROUTES) ?: ['-']));
+            $v['actions'] = implode(',', self::DIARY_ACTIONS);
+        }
         $salary = $this->access->canOpen($this->user($request), $this->schema->menus(config('hris_employee.salary_menu'))['open']);
         $like = fn (string $x) => addcslashes($x, '%_\\');
         $query = $this->db()->table('audit_logs')

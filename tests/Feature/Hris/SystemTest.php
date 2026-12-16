@@ -54,4 +54,40 @@ class SystemTest extends HrisTestCase
         $this->signIn('admin1')->assertOk();
         $this->api('GET', 'audit-logs?routes=/employee_movement,/ScreenSalaryAdjustment')->assertOk()->assertJsonCount(0, 'data');
     }
+
+    /** one menu Audit Trail, two tabs: All Activity needs /audit_trail, C&B Diary needs /trn_cnb_diary (the user, 16-12-2026) */
+    public function test_each_tab_of_the_audit_trail_has_its_own_right(): void
+    {
+        $this->account('cnb1', $this->group('CNB', 'Ordinary', ['/trn_cnb_diary' => []]));
+        $this->account('aud1', $this->group('AUD', 'Ordinary', ['/audit_trail' => []]));
+        $this->account('none1', $this->group('NONE', 'Ordinary', ['/new_employee' => []]));
+        \Illuminate\Support\Facades\DB::connection('hris')->transaction(function () {
+            $a = app(\App\Services\Hris\AuditService::class);
+            $a->add(['action' => 'Post', 'route' => '/employee_movement', 'record' => 'PCN-T1']);
+            $a->add(['action' => 'Edit', 'route' => '/employee_movement', 'record' => 'PCN-T2']);
+            $a->add(['action' => 'Save', 'route' => '/user_access', 'record' => 'USER-T3']);
+            $a->add(['action' => 'Approve', 'route' => '/trn_personal_salary', 'record' => 'PS-T4']);
+        });
+        $records = fn ($r) => collect($r->assertOk()->json('data.rows'))->pluck('record')->filter(fn ($x) => str_contains((string) $x, '-T'))->sort()->values()->all();
+
+        // a C&B Diary user reads only the diary: its menus and actions, whatever the screen asks
+        $this->signIn('cnb1')->assertOk();
+        $this->api('GET', 'audit-logs')->assertStatus(403)->assertJsonPath('code', 'NO_ACCESS');
+        $this->api('GET', 'audit-logs?tab=all&page=1')->assertStatus(403);
+        $this->assertSame(['PCN-T1', 'PS-T4'], $records($this->api('GET', 'audit-logs?tab=cnb&page=1&limit=50')));
+        $this->assertSame([], $records($this->api('GET', 'audit-logs?tab=cnb&page=1&routes=/user_access')));
+        $this->assertSame(['PCN-T1'], $records($this->api('GET', 'audit-logs?tab=cnb&page=1&routes=/employee_movement,/user_access&actions=Edit,Save')));
+        $this->assertSame(['PCN-T1', 'PS-T4'], $records($this->api('GET', 'audit-logs?tab=cnb&page=1&actions=Save')));
+
+        // an Audit Trail user reads all activity, but not the C&B Diary tab without its right
+        $this->signIn('aud1')->assertOk();
+        $this->assertSame(['PCN-T1', 'PCN-T2', 'PS-T4', 'USER-T3'], $records($this->api('GET', 'audit-logs?page=1&limit=50')));
+        $this->api('GET', 'audit-logs?tab=cnb&page=1')->assertStatus(403);
+        $this->assertTrue(collect($this->api('GET', 'audit-logs?limit=50')->json('data'))->contains(fn ($x) => $x['action'] === 'Access' && $x['result'] === 'Denied' && $x['route'] === '/audit_trail'));
+
+        // without either right both tabs are refused
+        $this->signIn('none1')->assertOk();
+        $this->api('GET', 'audit-logs')->assertStatus(403);
+        $this->api('GET', 'audit-logs?tab=cnb')->assertStatus(403);
+    }
 }

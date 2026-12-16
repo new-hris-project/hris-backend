@@ -73,7 +73,8 @@ Route::middleware('hris.session')->group(function () {
     Route::post('auth/2fa/disable', [AuthController::class, 'twoFactorDisable']);
     Route::post('auth/logout', [AuthController::class, 'logout']);
 
-    Route::get('audit-logs', [AuditController::class, 'index'])->middleware('hris.access:/audit_trail');
+    // Audit Trail: All Activity needs /audit_trail, the C&B Diary tab (tab=cnb) needs /trn_cnb_diary; AuditController checks them
+    Route::get('audit-logs', [AuditController::class, 'index']);
 
     Route::middleware(['hris.uat:only', 'hris.access:admin'])->group(function () {
         Route::get('uat/state', [UatController::class, 'state']);
