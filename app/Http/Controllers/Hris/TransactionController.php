@@ -88,6 +88,11 @@ class TransactionController extends HrisController
             'page' => ['nullable', 'integer', 'between:1,100000'],
             'limit' => ['nullable', 'integer', 'between:1,250'],
             'counts' => ['nullable', 'in:1'],
+            // Salary by Schedule (the user, 16-12-2026): one salary item, the employee status and the schedule status; items=1 adds the choice list of the items
+            'item_code' => ['nullable', 'string', 'max:50'],
+            'employee_status' => ['nullable', 'in:Active,Inactive'],
+            'schedule_status' => ['nullable', 'in:active,inactive'],
+            'items' => ['nullable', 'in:1'],
         ]);
         [$s] = $this->known($v['type']);
         // the Award, Violation and Termination tabs of the Personal Data Center read the records of one employee with the
@@ -100,7 +105,10 @@ class TransactionController extends HrisController
             ->when($v['date_from'] ?? null, fn ($q, $x) => $q->where('transactions.transaction_date', '>=', $x))
             ->when($v['date_to'] ?? null, fn ($q, $x) => $q->where('transactions.transaction_date', '<=', $x))
             // the records of one employee (for example in self service): exact and indexed, much lighter than a search
-            ->when($v['employee_no'] ?? null, fn ($q, $x) => $q->whereIn('employees.employee_no', explode(',', $x)));
+            ->when($v['employee_no'] ?? null, fn ($q, $x) => $q->whereIn('employees.employee_no', explode(',', $x)))
+            ->when($v['item_code'] ?? null, fn ($q, $x) => $q->whereExists(fn ($l) => $l->from('transaction_lines')->whereColumn('transaction_lines.transaction_id', 'transactions.id')->where('transaction_lines.item_code', $x)))
+            ->when($v['employee_status'] ?? null, fn ($q, $x) => $q->where('employees.employment_status', $x));
+        self::scheduleStatus($q, $v['schedule_status'] ?? null);
         if (($v['search'] ?? '') !== '') {
             $like = '%'.addcslashes($v['search'], '%_\\').'%';
             // also the code and the name of the master in reason_code, e.g. the loan type of a loan ("motor" finds L03 PINJAMAN MOTOR; UAT 09-12-2026)
@@ -138,7 +146,31 @@ class TransactionController extends HrisController
             });
         }
 
-        return $this->ok(['total' => $total, 'rows' => $rows] + ($counts ? ['counts' => $counts] : []));
+        return $this->ok(['total' => $total, 'rows' => $rows] + ($counts ? ['counts' => $counts] : []) + (isset($v['items']) ? ['items' => $this->itemsOf($request, $v['type'])] : []));
+    }
+
+    /** A schedule in force today: posted, started and not ended (the user, 16-12-2026); not active = every other record (ended, not started, not posted). */
+    private static function scheduleStatus($q, ?string $status): void
+    {
+        $today = HrisTime::today();
+        if ($status === 'active') {
+            $q->where('transactions.status', 'Posted')->where('transactions.effective_date', '<=', $today)
+                ->where(fn ($w) => $w->whereNull('transactions.effective_to')->orWhere('transactions.effective_to', '>=', $today));
+        } elseif ($status === 'inactive') {
+            $q->where(fn ($w) => $w->where('transactions.status', '<>', 'Posted')->orWhereNull('transactions.effective_date')
+                ->orWhere('transactions.effective_date', '>', $today)->orWhere('transactions.effective_to', '<', $today));
+        }
+    }
+
+    /** The salary items of a list with lines (Salary by Schedule): the items its records use and the active items of the method "Items by Schedule", in the order of the item codes of the master. */
+    private function itemsOf(Request $request, string $type): array
+    {
+        $used = $this->scope->transactions($this->user($request))->where('transactions.type', $type)->join('transaction_lines as tl', 'tl.transaction_id', '=', 'transactions.id')
+            ->whereNotNull('tl.item_code')->distinct()->pluck('tl.item_code')->map(fn ($c) => strtoupper((string) $c))->flip();
+
+        return $this->db()->table('master_records')->where('collection', '/komponen_gaji')->where('status', '<>', 'Deleted')->orderBy('record_key')->get(['record_key', 'name', 'status', 'data'])
+            ->filter(fn ($m) => $used->has(strtoupper($m->record_key)) || ($m->status === 'Active' && (json_decode((string) $m->data, true)['metode'] ?? '') === 'Items by Schedule'))
+            ->map(fn ($m) => ['code' => $m->record_key, 'name' => (string) ($m->name ?? $m->record_key), 'status' => $m->status])->values()->all();
     }
 
     /** The latest BPJS Kesehatan, BPJS Ketenagakerjaan, PTKP, KPP and PPh template record of an employee: ended (it has an end date) and the end date. */
