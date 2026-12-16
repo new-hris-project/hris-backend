@@ -2,14 +2,16 @@
 
 namespace App\Http\Controllers\Hris;
 
+use App\Services\Hris\AdministratorLimit;
 use App\Services\Hris\HrisTime;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 class SecurityController extends HrisController
 {
     public function show()
     {
-        return $this->ok($this->read(false));
+        return $this->ok($this->read(false) + ['admins_now' => app(AdministratorLimit::class)->byGroup()]);
     }
 
     public function update(Request $request)
@@ -27,15 +29,23 @@ class SecurityController extends HrisController
             'lockmin' => ['sometimes', 'integer', 'between:1,1440'],
             'weak' => ['sometimes', 'array', 'max:500'],
             'weak.*' => ['string', 'min:1', 'max:64'],
+            // the most active users of all Administrator groups together (the user, 16-12-2026)
+            'admins' => ['sometimes', 'integer', 'between:1,20'],
         ]);
         $me = $this->user($request);
 
         return $this->ok($this->atomic(function () use ($v, $me) {
+            $this->lockAdministrators();
             $old = $this->read(true);
             $was = $old['value'];
+            $admins = (int) ($v['admins'] ?? $was['admins']);
+            $now = app(AdministratorLimit::class)->count();
+            if ($admins !== (int) $was['admins'] && $admins < $now) {
+                throw ValidationException::withMessages(['admins' => ["The maximum cannot be below the $now active Administrator users now. Make users inactive or move them to another group first."]]);
+            }
             $new = ['min' => (int) $v['min'], 'complex' => $v['complex'], 'lock' => (int) $v['lock'], 'exp' => (int) $v['exp'], 'sess' => (int) $v['sess'],
                 'hist' => (int) ($v['hist'] ?? $was['hist']), 'warn' => (int) ($v['warn'] ?? $was['warn']), 'lockmin' => (int) ($v['lockmin'] ?? $was['lockmin']),
-                'weak' => array_key_exists('weak', $v) ? array_values(array_unique(array_filter(array_map(fn ($w) => mb_strtolower(trim($w)), $v['weak'])))) : $was['weak']];
+                'weak' => array_key_exists('weak', $v) ? array_values(array_unique(array_filter(array_map(fn ($w) => mb_strtolower(trim($w)), $v['weak'])))) : $was['weak'], 'admins' => $admins];
             $n = $this->db()->table('settings')->where('setting_key', 'security')->where('version', $v['version'])
                 ->update(['value' => json_encode($new), 'version' => $v['version'] + 1, 'updated_at' => HrisTime::now(), 'updated_by' => $me->id]);
             if ($n !== 1) {

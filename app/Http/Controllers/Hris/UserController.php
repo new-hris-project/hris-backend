@@ -71,11 +71,14 @@ class UserController extends HrisController
         $password = $this->passwords->oneTime();
         $row = $this->atomic(function () use ($v, $me, $password) {
             $this->lockAdministrators();
+            $limit = app(\App\Services\Hris\AdministratorLimit::class);
+            $before = $limit->snapshot();
             $this->group($v['group_id'], $me);
             $id = $this->db()->table('users')->insertGetId(['status' => 'Open'] + $this->limited($me, $this->values($v), null) + [
                 'user_id' => $v['user_id'], 'password_hash' => $this->passwords->hash($password), 'must_change_password' => true,
                 'created_at' => HrisTime::now(), 'created_by' => $me->id,
             ]);
+            $limit->check($before);
             $row = $this->row($id);
             $this->audit->add(['action' => 'Add', 'route' => '/user_manager', 'record' => $v['user_id'], 'after' => $row], $me);
 
@@ -95,6 +98,8 @@ class UserController extends HrisController
             $this->lockAdministrators();
             $old = $this->row((int) $id);
             $this->mine($me, $old);
+            $limit = app(\App\Services\Hris\AdministratorLimit::class);
+            $before = $limit->snapshot();
             $group = $this->group($v['group_id'], $me);
             if ($v['status'] === 'Open' && $old['status'] !== 'Open') {
                 throw new HrisStop(422, 'STATUS', 'An activated user goes back to Inactive, not to Open.');
@@ -115,6 +120,7 @@ class UserController extends HrisController
             }
             $this->saveVersion('users', $old['id'], $v['version'], $values, $me);
             $this->keepAnAdministrator();
+            $limit->check($before);
             if ($v['status'] !== 'Active') {
                 $this->sessions->endAll($old['id']);
             }

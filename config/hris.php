@@ -57,7 +57,7 @@ return [
     // account is locked, password lifetime in days (0 = no limit), minutes without activity
     // hist = a new password differs from the last hist passwords; warn = days before the expiry a warning shows; lockmin = minutes of a lock;
     // weak = passwords HR calls weak (Blue: Weak Password), refused besides the built-in list
-    'security_default' => ['min' => 8, 'complex' => 'Yes', 'lock' => 5, 'exp' => 90, 'sess' => 30, 'hist' => 5, 'warn' => 14, 'lockmin' => 15, 'weak' => []],
+    'security_default' => ['min' => 8, 'complex' => 'Yes', 'lock' => 5, 'exp' => 90, 'sess' => 30, 'hist' => 5, 'warn' => 14, 'lockmin' => 15, 'weak' => [], 'admins' => 3],
 
     // what HRIS uses when a setting of a policy was never saved
     'policy_default' => [

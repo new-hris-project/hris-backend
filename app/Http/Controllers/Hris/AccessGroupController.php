@@ -45,6 +45,8 @@ class AccessGroupController extends HrisController
 
         return $this->ok($this->atomic(function () use ($v, $me, $id) {
             $this->lockAdministrators();
+            $limit = app(\App\Services\Hris\AdministratorLimit::class);
+            $before = $limit->snapshot();
             $old = $this->row((int) $id);
             if ($v['status'] !== 'Active' && ($old['is_core'] || $old['id'] === (int) $me->group_id)) {
                 throw new HrisStop(422, 'GROUP', $old['is_core'] ? 'A core group stays active.' : 'You cannot make your own group inactive.');
@@ -53,6 +55,7 @@ class AccessGroupController extends HrisController
             $this->saveVersion('access_groups', $old['id'], $v['version'], $this->values($v), $me);
             $this->rights($old['id'], $v);
             $this->keepAnAdministrator();
+            $limit->check($before, 'status');
             if ($v['status'] !== 'Active') {
                 $this->sessions->endGroup($old['id']);
             }
