@@ -9,6 +9,7 @@ use App\Models\TrnDinasHotelModel;
 use App\Models\TrnDinasNewModel;
 use App\Models\TrnDinasRescheduleRequestModel;
 use App\Models\TrnDinasTransportModel;
+use App\Support\AfterResponse;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -17,7 +18,8 @@ use Throwable;
 
 /**
  * Delivery runs after commit and cannot roll back a booking or requester edit. Every event is also stored for the inbox
- * (DinasInboxService); its key makes a retry or a repeated call insert nothing.
+ * (DinasInboxService); its key makes a retry or a repeated call insert nothing. The emails and pushes themselves go out after the
+ * answer to the screen (AfterResponse), so a button does not wait for the mail server.
  */
 class DinasNotificationService
 {
@@ -275,9 +277,11 @@ class DinasNotificationService
             // One event per submission: the newest pending log row names it, and a retry of the email reuses the same key.
             (new DinasInboxService())->record('changed:'.$id.':'.$ids->max(), $id, 'changed', 'om', null,
                 'The requester changed the trip', 'Review the change log before booking or issuing');
-            if ($this->send($this->om_niks(), 'Business trip changed', 'The requester changed business trip '.$id.'. Review its change log before booking or issuing.')) {
-                TrnDinasChangeLogModel::whereIn('id', $ids)->update(['notification_pending' => false]);
-            }
+            AfterResponse::run(function () use ($id, $ids): void {
+                if ($this->deliver($this->om_niks(), 'Business trip changed', 'The requester changed business trip '.$id.'. Review its change log before booking or issuing.')) {
+                    TrnDinasChangeLogModel::whereIn('id', $ids)->update(['notification_pending' => false]);
+                }
+            });
         });
     }
 
@@ -345,6 +349,11 @@ class DinasNotificationService
      */
     private function push(array $niks, string $title, string $body, string $id): void
     {
+        AfterResponse::run(fn () => $this->deliver_push($niks, $title, $body, $id));
+    }
+
+    private function deliver_push(array $niks, string $title, string $body, string $id): void
+    {
         try {
             // full-api (12-12-2026): the devices and Firebase belong to the ESS side; HRIS asks api-ess (hris/push) to send it
             $niks = array_values(array_unique(array_filter(array_map('strval', $niks), fn ($n) => $n !== '')));
@@ -356,8 +365,14 @@ class DinasNotificationService
         }
     }
 
+    /** The email goes out after the answer to the screen; a failure is only logged. */
+    private function send(array $niks, string $subject, string $message): void
+    {
+        AfterResponse::run(fn () => $this->deliver($niks, $subject, $message));
+    }
+
     /** One failing address never blocks the others. False only when every delivery failed, so the caller can retry later. */
-    private function send(array $niks, string $subject, string $message): bool
+    private function deliver(array $niks, string $subject, string $message): bool
     {
         return (new HRISEmailService())->send($niks, $subject, $message, [], ['source' => 'dinas']);
     }

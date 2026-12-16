@@ -1171,6 +1171,12 @@ class ESSController extends BaseController
             return $this->jsonFalse($res);
         }
 
+        // the screen shows the decision only after the superior approved (16-12-2026)
+        if (! $trn_medical->approved_superior_at) {
+            $res['message'] = 'Medical is still waiting for the superior';
+            return $this->jsonFalse($res);
+        }
+
         // klaim dari saldo template: aturan dicek ulang (mis. anak sudah menikah sejak submit), gagal = approve diblokir dengan alasannya, klaim tidak otomatis ditolak
         $batas_klaim = $this->cek_ulang_klaim_template($trn_medical, $template, $reason);
         if ($template && $batas_klaim === null) {
@@ -1229,6 +1235,21 @@ class ESSController extends BaseController
         $trn_medical = TrnMedicalModel::where('id', $id)->first();
         if (!$trn_medical) {
             $res['message'] = 'Medical not found';
+            return $this->jsonFalse($res);
+        }
+
+        // a screen that is not up to date must not reject a claim that is already decided: its balance was given back (16-12-2026)
+        if ($this->medical_is_closed($trn_medical)) {
+            $res['message'] = 'Medical has been canceled or rejected';
+            return $this->jsonFalse($res);
+        }
+        if ($trn_medical->approved_hrd_at) {
+            $res['message'] = 'Medical has already been approved';
+            return $this->jsonFalse($res);
+        }
+        // the screen shows the decision only after the superior approved (16-12-2026)
+        if (! $trn_medical->approved_superior_at) {
+            $res['message'] = 'Medical is still waiting for the superior';
             return $this->jsonFalse($res);
         }
 

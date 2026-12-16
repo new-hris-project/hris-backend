@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\ApprovalEmailService;
 use App\Services\DinasProviderService;
 use App\Models\TrnCandidateModel;
 
@@ -334,6 +335,9 @@ class DinasOMCreateController extends DinasOMController
             }
             (new DinasActivitySync())->sync($trip, $user);
         }, 'Failed to create business trip');
+
+        // after commit: the superior gets the same request as for a trip the employee submits (16-12-2026: nobody told them before)
+        (new ApprovalEmailService())->send_dinas_superior($id ?? '');
 
         $res['message'] = 'Business trip created';
         $res['data'] = (new DinasTripFormatter())->detail(TrnDinasNewModel::with(DinasTripFormatter::DETAIL_WITH)->find($id));
