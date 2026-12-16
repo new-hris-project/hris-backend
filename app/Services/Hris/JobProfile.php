@@ -31,12 +31,15 @@ class JobProfile
     /**
      * The masters a "Master list" criteria can use (the user, 15-12-2026: "jika yang kita sudah ada master, pakai master kita"):
      * every HRIS master of the schema with a code and a name, not a list typed here. Lists of dates, of a company, of other
-     * apps' setups and the links between masters (/trn_...) are left out. SchemaService gives these as the choices of the
-     * field master_list, so the form and the server offer the same list.
+     * apps' setups and the links between masters (/trn_...) are left out, and so are the masters of payroll, tax, BPJS, loans
+     * and the system (OTHER: the words of their codes and titles; the user, 15-12-2026: only people and job masters).
+     * SchemaService gives these as the choices of the field master_list, so the form and the server offer the same list.
      *
      * @param  array<string, array>  $collections
      * @return string[]
      */
+    public const OTHER = '~gaji|salary|pph|tax|kpp|bpjs|pinjaman|loan|bank|report|pcn|changes|award|pelanggaran|violation|peringatan|terminasi|termination|building|room|id_card|other_|family|kecamatan|district|rating|education_result~i';
+
     public static function masters(array $collections): array
     {
         $out = [];
@@ -44,7 +47,7 @@ class JobProfile
             $f = $c['fields'] ?? [];
             if ($name === self::CRITERIA || ($c['key'] ?? []) !== ['kode'] || ($c['name'] ?? null) !== 'nama' || ! empty($c['company'])
                 || array_intersect(['start_date', 'tanggal_efektif', 'effective_date'], array_keys($f))
-                || preg_match('~^/(ess_|recruitment|cnb_setting|trn_)~', $name)) {
+                || preg_match('~^/(ess_|recruitment|cnb_setting|trn_)~', $name) || preg_match(self::OTHER, $name.' '.($c['title'] ?? ''))) {
                 continue;
             }
             $out[$name] = (string) ($c['title'] ?? $name);
@@ -65,7 +68,7 @@ class JobProfile
         'JS_SKILL' => ['js_skill', 'Job Requirement — skills', 'Job Specification', 'Long Text', '', '', ''],
         'JS_CERT' => ['js_cert', 'Certification / License', 'Job Specification', 'Text', '', '', ''],
         'JS_AGE' => ['js_age', 'Age Range', 'Job Specification', 'Text', '', '', ''],
-        'JS_GENDER' => ['js_gender', 'Gender', 'Job Specification', 'Choice list', "Any\nMale\nFemale", '', ''],
+        'JS_GENDER' => ['js_gender', 'Gender', 'Job Specification', 'Choice list', "Male\nFemale", '', ''],
     ];
 
     /** the old fields of the job profile (not in the form any more, still read from records that were not saved again) */

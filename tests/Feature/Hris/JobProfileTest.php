@@ -47,7 +47,7 @@ class JobProfileTest extends HrisTestCase
         $rows = app(JobProfile::class)->criteria();
         $this->assertSame(array_keys(JobProfile::START), array_column($rows, 'code'));
         $this->assertSame(['Main Job', 'Job Description', 'Authority'], array_column(array_slice($rows, 0, 3), 'name'));
-        $this->assertSame(['Any', 'Male', 'Female'], $rows[9]['choices']);
+        $this->assertSame(['Male', 'Female'], $rows[9]['choices']);
         // the migration adds them once
         (require base_path('database/migrations/hris/2026_12_15_000250_job_profile_criteria.php'))->up();
         $this->assertSame(10, DB::connection('hris')->table('master_records')->where('collection', JobProfile::CRITERIA)->count());
@@ -82,7 +82,7 @@ class JobProfileTest extends HrisTestCase
         $jt(['JS_CERT' => str_repeat('x', 256)])->assertStatus(422);
         $this->add('/posisi', ['kode' => 'JT1', 'nama' => 'Analyst', 'kode_tingkat_jabatan' => 'L1', 'js_edu' => 'DIPLOMA'])->assertStatus(422)->assertJsonPath('errors.js_edu.0', 'This field is not known.');
         // a master criteria keeps the code of the master value
-        $r = $jt(['JS_EDU' => 'EDU05', 'JS_EXP' => '3', 'JS_GENDER' => 'Any', 'DRIVE' => 'Yes', 'JD_PURPOSE' => "Line 1\nLine 2"])->assertStatus(201)->json('data');
+        $r = $jt(['JS_EDU' => 'EDU05', 'JS_EXP' => '3', 'JS_GENDER' => 'Male', 'DRIVE' => 'Yes', 'JD_PURPOSE' => "Line 1\nLine 2"])->assertStatus(201)->json('data');
         $v = json_decode($r['data']['criteria'], true);
         $this->assertSame('EDU05', $v['JS_EDU']);
         $this->assertSame('3', $v['JS_EXP']);
@@ -151,7 +151,7 @@ class JobProfileTest extends HrisTestCase
         foreach (['/jenjang_pendidikan', '/agama', '/tingkat_jabatan', '/skill_group', '/language', '/institusi_pendidikan'] as $m) {
             $this->assertContains($m, $masters);
         }
-        foreach ([JobProfile::CRITERIA, '/ess_shift', '/trn_posisi', '/umr', '/template_gaji'] as $m) {
+        foreach ([JobProfile::CRITERIA, '/ess_shift', '/trn_posisi', '/umr', '/template_gaji', '/komponen_gaji', '/kpp', '/bank', '/tipe_pinjaman', '/npp_bpjs_tk', '/report_category', '/pcn_type'] as $m) {
             $this->assertNotContains($m, $masters);
         }
         $this->raw('/skill_group', 'SG1', ['kode' => 'SG1', 'nama' => 'Welding']);
@@ -215,5 +215,36 @@ class JobProfileTest extends HrisTestCase
         $m->up();
         $this->assertStringContainsString('JS_EDU: 0 mapped to a code, 2 already a code, 1 not in the master', ob_get_clean());
         $this->assertSame(2, (int) $get($a)->version);
+    }
+
+    public function test_gender_offers_male_or_female_and_the_migration_empties_any(): void
+    {
+        $this->admin();
+        $this->seedJobProfile();
+        $g = DB::connection('hris')->table('master_records')->where('collection', JobProfile::CRITERIA)->where('record_key', 'JS_GENDER');
+        // a database set up before: the criteria still has Any
+        $d = json_decode($g->value('data'), true);
+        $g->update(['data' => json_encode(['choices' => "Any\nMale\nFemale"] + $d)]);
+        $a = $this->raw('/posisi', 'JT1', ['kode' => 'JT1', 'nama' => 'A', 'kode_tingkat_jabatan' => 'L1', 'js_gender' => 'Any', 'js_exp' => '2']);
+        $b = $this->raw('/posisi', 'JT2', ['kode' => 'JT2', 'nama' => 'B', 'kode_tingkat_jabatan' => 'L1', 'criteria' => json_encode(['JS_GENDER' => 'Any', 'JS_AGE' => '20 - 30'])]);
+        $c = $this->raw('/posisi', 'JT3', ['kode' => 'JT3', 'nama' => 'C', 'kode_tingkat_jabatan' => 'L1', 'js_gender' => 'Female']);
+        $m = require base_path('database/migrations/hris/2026_12_15_000270_job_profile_gender_no_any.php');
+        ob_start();
+        $m->up();
+        $this->assertStringContainsString('JS_GENDER: 2 job title(s) with Any made empty', ob_get_clean());
+        $this->assertSame(['Male', 'Female'], collect(app(JobProfile::class)->criteria())->firstWhere('code', 'JS_GENDER')['choices']);
+        $get = fn (int $id) => DB::connection('hris')->table('master_records')->find($id);
+        $va = JobProfile::values(json_decode($get($a)->data, true));
+        $this->assertSame(['', '2'], [$va['JS_GENDER'], $va['JS_EXP']]);
+        $vb = JobProfile::values(json_decode($get($b)->data, true));
+        $this->assertSame(['', '20 - 30'], [$vb['JS_GENDER'], $vb['JS_AGE']]);
+        $this->assertSame('Female', JobProfile::values(json_decode($get($c)->data, true))['JS_GENDER']);
+        $this->assertSame(1, (int) $get($c)->version);
+        // Any is not a choice any more; empty is no requirement
+        $this->add('/posisi', ['kode' => 'JT9', 'nama' => 'X', 'kode_tingkat_jabatan' => 'L1', 'criteria' => json_encode(['JS_GENDER' => 'Any'])])->assertStatus(422);
+        $this->add('/posisi', ['kode' => 'JT9', 'nama' => 'X', 'kode_tingkat_jabatan' => 'L1', 'criteria' => json_encode(['JS_GENDER' => ''])])->assertStatus(201);
+        ob_start();
+        $m->up();
+        $this->assertSame('', ob_get_clean());
     }
 }
