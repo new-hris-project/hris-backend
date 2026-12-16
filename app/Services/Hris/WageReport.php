@@ -80,6 +80,16 @@ class WageReport
         }
     }
 
+    /** the masters read once: items, companies [nama, grp], payroll locations [nama, reg] */
+    public function master(string $which): array
+    {
+        return match ($which) {
+            'items' => $this->items,
+            'companies' => $this->companies,
+            'locations' => $this->locations,
+        };
+    }
+
     /** The active report categories [{kode, nama, grp, reg, jlg}]. */
     public static function categories(): array
     {
@@ -233,8 +243,13 @@ class WageReport
         return floor($v + 0.5);
     }
 
-    /** 37-reports3.js payLines (income and deduction lines) and 37k-uat2.js upVals: the amounts per column of one row */
-    private function values(array $x, string $kind): array
+    /**
+     * 37-reports3.js payLines: the income and deduction lines [code, amount] of one row, before they are put into the columns
+     * of a report (also used by PayrollRecap for the reports per wage type).
+     *
+     * @return array{0: array<int, array{0:string, 1:float}>, 1: array<int, array{0:string, 1:float}>}
+     */
+    public function lines(array $x): array
     {
         $c = $x['calc'] ?? [];
         $n = fn ($v) => is_numeric($v) ? (float) $v : 0.0;
@@ -273,6 +288,13 @@ class WageReport
         $ded = [['D03', $jhtE], ['D04', ! empty($c['dt']) ? 0.0 : $n($c['pph'] ?? 0)], ['D05', $risk], ['D06', $n($c['kesE'] ?? 0)], ['D07', $n($c['kesC'] ?? 0)], ['D08', $jpE],
             ...$this->loans($c, $n), ...$neg];
 
+        return [$inc, $ded];
+    }
+
+    /** 37-reports3.js payLines and 37k-uat2.js upVals: the amounts per column of one row */
+    private function values(array $x, string $kind): array
+    {
+        [$inc, $ded] = $this->lines($x);
         $v = [];
         $o = ['oi' => 0.0, 'od' => 0.0];
         foreach ([[$inc, 1], [$ded, -1]] as [$L, $side]) {

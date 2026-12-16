@@ -84,7 +84,7 @@ return [
 
     // the menus of payroll data (Payroll, PPh 21, BPJS, Loan): a user with Payroll = No does not get them (User Access as in Crystal)
     'payroll_menus' => ['/payroll_process', '/bonus_thr', '/payroll_closing', '/payroll_compare', '/ess_medical_claims', '/current_salary', '/trn_personal_salary',
-        '/ScreenSalaryAdjustment', '/salary_slip', '/salary_analysis', '/rpt_upah', '/rpt_nonupah', '/rpt_salary_payment', '/report_ter', '/report_final', '/thr_analysis', '/trn_cnb_diary',
+        '/ScreenSalaryAdjustment', '/salary_slip', '/salary_analysis', '/rpt_upah', '/rpt_nonupah', '/rpt_employee_movement', '/rpt_fund_request', '/rpt_wage_recap', '/rpt_salary_payment', '/report_ter', '/report_final', '/thr_analysis', '/trn_cnb_diary',
         '/payroll_rule_check', '/policy_payroll', '/group_komponen_gaji', '/komponen_gaji', '/kategori_komponen_gaji', '/template_gaji', '/labor_cost_setup', '/kriteria_gaji',
         '/salary_by_schedule', '/tp_rate_annual', '/bpc_rate', '/thr_setup', '/umr', '/employee_bank_account', '/cnb_exception',
         '/pph_21', '/pph_income_master', '/pph_correction', '/pph_display_monthly', '/pph_display_annual', '/pph_ptkp_changes', '/ptkp_change', '/employee_ptkp', '/employee_last_spt',
