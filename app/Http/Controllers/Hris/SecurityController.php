@@ -29,7 +29,7 @@ class SecurityController extends HrisController
             'lockmin' => ['sometimes', 'integer', 'between:1,1440'],
             'weak' => ['sometimes', 'array', 'max:500'],
             'weak.*' => ['string', 'min:1', 'max:64'],
-            // the most active users of all Administrator groups together (the user, 16-12-2026)
+            // the most active users of all Administrator and Company Administrator groups together (the user, 16-12-2026)
             'admins' => ['sometimes', 'integer', 'between:1,20'],
         ]);
         $me = $this->user($request);
@@ -41,7 +41,7 @@ class SecurityController extends HrisController
             $admins = (int) ($v['admins'] ?? $was['admins']);
             $now = app(AdministratorLimit::class)->count();
             if ($admins !== (int) $was['admins'] && $admins < $now) {
-                throw ValidationException::withMessages(['admins' => ["The maximum cannot be below the $now active Administrator users now. Make users inactive or move them to another group first."]]);
+                throw ValidationException::withMessages(['admins' => ["The maximum cannot be below the $now active Administrator and Company Administrator users now. Make users inactive or move them to another group first."]]);
             }
             $new = ['min' => (int) $v['min'], 'complex' => $v['complex'], 'lock' => (int) $v['lock'], 'exp' => (int) $v['exp'], 'sess' => (int) $v['sess'],
                 'hist' => (int) ($v['hist'] ?? $was['hist']), 'warn' => (int) ($v['warn'] ?? $was['warn']), 'lockmin' => (int) ($v['lockmin'] ?? $was['lockmin']),

@@ -131,7 +131,8 @@ abstract class HrisController
     /** Locked first by every change of accounts and groups, so two changes cannot remove the last Administrator together. */
     protected function lockAdministrators(): void
     {
-        $this->db()->table('access_groups')->where('type', 'Administrator')->orderBy('id')->lockForUpdate()->pluck('id');
+        // Company Administrator groups too: they count in the Administrator limit (the user, 16-12-2026)
+        $this->db()->table('access_groups')->whereIn('type', ['Administrator', 'Company Administrator'])->orderBy('id')->lockForUpdate()->pluck('id');
     }
 
     protected function keepAnAdministrator(): void
