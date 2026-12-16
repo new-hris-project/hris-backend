@@ -41,7 +41,7 @@ class BankFile
     {
         return ['p.*', 'r.employee_id', 'e.employee_no', 'e.full_name', 'e.join_date', 'r.join_date as r_join', 'r.company_code', 'r.department_code', 'r.job_title_code',
             'r.job_level_code', 'r.physical_location_code', 'r.payroll_location_code', 'e.company_code as e_company', 'e.department_code as e_department', 'e.job_title_code as e_title',
-            'e.job_level_code as e_level', 'e.physical_location_code as e_location'];
+            'e.job_level_code as e_level', 'e.payroll_location_code as e_pay_location'];
     }
 
     /** The amount of one payment. */
@@ -79,9 +79,10 @@ class BankFile
             'account' => $p->method === 'Transfer' ? $this->sensitive->open('employee:bank_account', $p->account_encrypted) : null, 'account_holder' => $p->account_holder,
             'amount' => $this->amount($p),
             'part' => $p->part === 'All' ? 'All' : WageType::name($p->part), 'payment_date' => $p->payment_date, 'account_type' => $p->method === 'Cash' ? 'CASH' : ($types[$p->employee_id.'|'.$p->account_hash] ?? null),
-            // a result of before HRIS may not have the job; then the job of the employee is shown
+            // a result of before HRIS may not have the job; then the job of the employee is shown. The location is the PAYROLL location of the
+            // month, never the physical one (the user, 16-12-2026): the same as the Location filter (LOCATION)
             'company_code' => $p->company_code ?: $p->e_company, 'department_code' => $p->department_code ?: $p->e_department, 'job_title_code' => $p->job_title_code ?: $p->e_title,
-            'job_level_code' => $p->job_level_code ?: $p->e_level, 'location_code' => $p->physical_location_code ?: $p->e_location, 'join_date' => $p->r_join ?: $p->join_date, 'template' => $template[$p->employee_id] ?? null,
+            'job_level_code' => $p->job_level_code ?: $p->e_level, 'location_code' => $p->payroll_location_code ?: $p->e_pay_location, 'join_date' => $p->r_join ?: $p->join_date, 'template' => $template[$p->employee_id] ?? null,
             'decision_no' => $decisions[$p->employee_id]->number ?? null, 'decision_date' => $decisions[$p->employee_id]->effective_date ?? null,
             'decision_end' => $decisions[$p->employee_id]->effective_to ?? null, 'updated_at' => $p->updated_at ?? $p->created_at, 'updated_by' => $users[$p->updated_by ?? 0] ?? null])->values();
     }

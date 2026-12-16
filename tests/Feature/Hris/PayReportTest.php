@@ -44,7 +44,7 @@ class PayReportTest extends HrisTestCase
             [$co, $loc] = $i <= 12 ? ['O01', 'KP01'] : ($i <= 20 ? ['K10', 'KP02'] : ['J26', 'KP01']);
             $type = $i % 2 ? 'PMN' : 'KON';
             $id = $db->table('employees')->insertGetId(['employee_no' => $no, 'full_name' => "Person $no", 'employment_status' => 'Active', 'company_code' => $co, 'department_code' => 'D1',
-                'job_title_code' => 'J1', 'job_level_code' => 'C1', 'employee_type_code' => $type, 'physical_location_code' => $loc, 'payroll_location_code' => $loc, 'join_date' => '2025-01-01',
+                'job_title_code' => 'J1', 'job_level_code' => 'C1', 'employee_type_code' => $type, 'physical_location_code' => 'PHY', 'payroll_location_code' => 'KPX', 'join_date' => '2025-01-01',
                 'created_at' => $now]);
             $db->table('employee_assignments')->insert(['employee_id' => $id, 'type' => 'KPP', 'code' => $i <= 15 ? 'K1' : 'K2', 'effective_from' => '2025-01-01', 'is_active' => true, 'created_at' => $now]);
             $totals = ['basic' => (string) (5000000 + $i * 1000), 'allow' => '200000', 'gross' => (string) (5200000 + $i * 1000), 'bruto' => (string) (5300000 + $i * 1000),
@@ -53,7 +53,8 @@ class PayReportTest extends HrisTestCase
             foreach ($i === 31 ? [$oct] : [$nov, $oct] as $run) {
                 foreach (['Posted', 'Replaced'] as $k => $status) {
                     $r = $db->table('payroll_results')->insertGetId(['run_id' => $run, 'employee_id' => $id, 'revision' => $k + 1, 'status' => $status, 'company_code' => $co,
-                        'payroll_location_code' => $loc, 'physical_location_code' => $loc, 'employee_type_code' => $type, 'job_level_code' => 'C1', 'join_date' => '2025-01-01',
+                        // the physical location and today's payroll location of the employee differ: the reports take the payroll location of the month
+                        'payroll_location_code' => $loc, 'physical_location_code' => 'PHY', 'employee_type_code' => $type, 'job_level_code' => 'C1', 'join_date' => '2025-01-01',
                         'totals_encrypted' => $pay->sealTotals($id, $totals), 'created_at' => $now]);
                     if ($run !== $nov || $status !== 'Posted') {
                         continue;
@@ -135,6 +136,11 @@ class PayReportTest extends HrisTestCase
         $this->assertSame(15, $n('types=KON,PMN&locs=KP02,KP01&cos=O01,K10,J26&kpp=K1'));
         $this->assertSame(6, $n('cos=O01&types=PMN'));
         $this->assertSame(0, $n('cos=J26&locs=KP02'));
+        // never the physical location nor today's payroll location of the employee (the user, 16-12-2026)
+        $this->assertSame(0, $n('locs=PHY'));
+        $this->assertSame(0, $n('locs=KPX'));
+        $this->assertSame(0, $this->rep('/rpt_salary_payment', 'part=Upah&size=25&locs=PHY')['total']);
+        $this->assertSame(8, $this->rep('/rpt_salary_payment', 'part=Upah&size=25&locs=KP02')['total']);
         $one = $this->rep('/report_ter', 'size=25&cos=O01&emp=0007');
         $this->assertSame([1, '0007'], [$one['total'], $one['rows'][0]['nik']]);
         $this->assertEquals(['bruto' => 5307000, 'pph' => 10007], $one['totals']);
