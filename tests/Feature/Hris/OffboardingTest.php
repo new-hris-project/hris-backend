@@ -186,37 +186,31 @@ class OffboardingTest extends HrisTestCase
      * the direct superior fills the completion date; the interview is answered by the employee and the HRD PIC; a reason
      * that needs no exit interview makes none.
      */
-    /** HRIS 3200 has no managers yet: the superiors that ESS approves with (mst_biodata) count as the direct superior too (the user, 05-12-2026) */
-    public function test_the_direct_superior_also_comes_from_ess(): void
+    /** the HRIS manager and the manager of that manager count as the direct superior (as superior_1 / superior_2 of the API v1) */
+    public function test_the_direct_superior_is_the_manager_or_the_manager_above(): void
     {
-        $schema = \Illuminate\Support\Facades\Schema::connection('hris');
-        $schema->dropIfExists('mst_biodata');
-        $schema->create('mst_biodata', function ($t) {
-            $t->string('nik')->primary();
-            $t->string('nik_superior_01')->nullable();
-            $t->string('nik_superior_02')->nullable();
-        });
-        try {
-            $db = DB::connection('hris');
-            $id = fn (string $no) => $db->table('employees')->where('employee_no', $this->person($no))->first();
-            [$l, $s1, $s2, $o] = [$id('L9'), $id('S1'), $id('S2'), $id('O9')];
-            $db->table('mst_biodata')->insert(['nik' => 'L9', 'nik_superior_01' => 'S1', 'nik_superior_02' => 'S2']);
-            config(['hris_bridge.enabled' => true, 'hris_bridge.users_connection' => 'hris']);
-            \App\Services\Hris\DirectSuperior::forget();
-            $is = fn ($x) => \App\Services\Hris\DirectSuperior::is($x, $l);
-            $this->assertSame([true, true, false, false], [$is($s1), $is($s2), $is($o), \App\Services\Hris\DirectSuperior::is($l, $l)]);
-            $this->assertSame('Person S1', \App\Services\Hris\DirectSuperior::name($l));
-            $this->assertTrue(app(\App\Services\Hris\OffboardingTasks::class)->isPic($s2, ['pic_type' => 'Direct superior', 'pic' => ''], $l));
-            // the HRIS manager counts too, and without the bridge only the HRIS manager
-            $db->table('employees')->where('id', $l->id)->update(['manager_employee_id' => $o->id]);
-            $l = $db->table('employees')->where('id', $l->id)->first();
-            config(['hris_bridge.enabled' => false]);
-            \App\Services\Hris\DirectSuperior::forget();
-            $this->assertSame([false, true, 'Person O9'], [\App\Services\Hris\DirectSuperior::is($s1, $l), \App\Services\Hris\DirectSuperior::is($o, $l), \App\Services\Hris\DirectSuperior::name($l)]);
-        } finally {
-            $schema->dropIfExists('mst_biodata');
-            \App\Services\Hris\DirectSuperior::forget();
-        }
+        \App\Services\Hris\DirectSuperior::forget();
+        $db = DB::connection('hris');
+        $id = fn (string $no) => $db->table('employees')->where('employee_no', $this->person($no))->first();
+        $up = function (string $no, ?string $boss) use ($db) {
+            $db->table('employees')->where('employee_no', $no)->update(['manager_employee_id' => $boss ? $db->table('employees')->where('employee_no', $boss)->value('id') : null]);
+        };
+        [$s1, $s2, $o] = [$id('S1'), $id('S2'), $id('O9')];
+        $id('L9');
+        $up('S2', 'O9');
+        $up('S1', 'S2');
+        $up('L9', 'S1');
+        $l = $db->table('employees')->where('employee_no', 'L9')->first();
+        $is = fn ($x) => \App\Services\Hris\DirectSuperior::is($x, $l);
+        // the third one up is no direct superior, nor is the employee
+        $this->assertSame([true, true, false, false], [$is($s1), $is($s2), $is($o), $is($l)]);
+        $this->assertSame('Person S1', \App\Services\Hris\DirectSuperior::name($l));
+        $this->assertTrue(app(\App\Services\Hris\OffboardingTasks::class)->isPic($s2, ['pic_type' => 'Direct superior', 'pic' => ''], $l));
+        // no manager in HRIS: nobody
+        $up('L9', null);
+        $l = $db->table('employees')->where('employee_no', 'L9')->first();
+        $this->assertSame([false, false, ''], [\App\Services\Hris\DirectSuperior::is($s1, $l), \App\Services\Hris\DirectSuperior::is($s2, $l), \App\Services\Hris\DirectSuperior::name($l)]);
+        \App\Services\Hris\DirectSuperior::forget();
     }
 
     public function test_ess_tasks_of_the_exit_clearance_and_the_interview(): void

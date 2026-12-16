@@ -27,9 +27,7 @@ class EssFaceCardTest extends HrisTestCase
             $t->timestamp('expires_at')->nullable();
         });
         $this->key = random_bytes(32);
-        // the ESS superiors table is not in the test database: only the HRIS manager counts here
-        config(['hris_bridge.enabled' => true, 'hris_bridge.users_connection' => 'hris', 'hris_bridge.users_key' => 'base64:'.base64_encode($this->key),
-            'hris_bridge.superiors_table' => 'no_such_table']);
+        config(['hris_bridge.enabled' => true, 'hris_bridge.users_connection' => 'hris', 'hris_bridge.users_key' => 'base64:'.base64_encode($this->key)]);
     }
 
     protected function tearDown(): void

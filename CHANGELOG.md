@@ -201,6 +201,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **business-trip:** add up the reschedule fees of a ticket or hotel
 - **wage-type:** Rekap & Detail Upah / Non Upah read the wage type codes as before (main and THR & Bonus types = Upah, NU and IK = Non Upah); the unpaid payment list names the wage type; test
 - **business-trip:** send emails after the answer and refuse late Medical decisions
+- **offboarding:** read the superiors from the HRIS employees
 
 ### Other
 

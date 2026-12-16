@@ -12,8 +12,6 @@ return [
     'users_key' => env('HRIS_BRIDGE_USERS_KEY'),
     // its token table: personal_access_token (singular) in hr_master_2026
     'users_table' => env('HRIS_BRIDGE_USERS_TABLE', 'personal_access_token'),
-    // the direct superiors of ESS (nik_superior_01 / _02), read through the same connection (the user, 05-12-2026)
-    'superiors_table' => env('HRIS_BRIDGE_SUPERIORS_TABLE', 'mst_biodata'),
     // the app name HR signs in with in api-users-new
     'hr_app' => 'hris_web',
     // the app name an employee signs in with in api-users-new (ESS mobile); its NIK must be an employee of HRIS
