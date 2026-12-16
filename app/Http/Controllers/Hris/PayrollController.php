@@ -333,42 +333,10 @@ class PayrollController extends HrisController
             if ($part === 'Non Upah' ? $run->nu_payment_date === null : $run->status !== 'Paid') {
                 throw new HrisStop(409, 'STATUS', 'Confirm the payment first. The bank file is made after the payment.');
             }
-            $banks = $this->db()->table('master_records')->where('collection', '/bank')->pluck('name', 'record_key');
-            $rows = $this->db()->table('payroll_payments as p')->join('payroll_results as r', 'r.id', '=', 'p.result_id')->join('employees as e', 'e.id', '=', 'r.employee_id')
-                ->where('p.run_id', $run->id)->where('p.status', 'Paid')->whereIn('p.part', $part === 'Non Upah' ? ['Non Upah'] : ['Upah', 'All'])
-                ->when($request->query('employees'), fn ($q, $x) => $q->whereIn('r.employee_id', array_map('intval', array_slice(explode(',', (string) $x), 0, 1000))))->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'))
-                ->orderBy('e.employee_no')->get(['p.*', 'r.employee_id', 'e.employee_no', 'e.full_name', 'e.join_date', 'r.join_date as r_join', 'r.company_code', 'r.department_code', 'r.job_title_code',
-                    'r.job_level_code', 'r.physical_location_code', 'r.payroll_location_code', 'e.company_code as e_company', 'e.department_code as e_department', 'e.job_title_code as e_title',
-                    'e.job_level_code as e_level', 'e.physical_location_code as e_location']);
-            // for the Salary Payment report: the account type, the salary decision in force and who confirmed the payment
-            $ids = $rows->pluck('employee_id')->unique()->values()->all();
-            $end = date('Y-m-t', strtotime($run->period.'-01'));
-            $types = $this->db()->table('employee_bank_accounts')->whereIn('employee_id', $ids)->whereNotNull('account_hash')->get(['employee_id', 'account_hash', 'account_type'])
-                ->mapWithKeys(fn ($a) => [$a->employee_id.'|'.$a->account_hash => $a->account_type]);
-            $decisions = $this->db()->table('transactions')->whereIn('type', ['/trn_personal_salary', config('hris_new_employee.type')])->where('status', 'Posted')
-                ->whereIn('employee_id', $ids)->where('effective_date', '<=', $end)->orderBy('effective_date')->orderBy('id')->get(['employee_id', 'number', 'effective_date', 'effective_to', 'id'])->keyBy('employee_id');
-            // a Mass Salary Changes SK counts as the salary decision of each of its employees (the user, 11-12-2026)
-            foreach ($this->db()->table('transactions as t')->join('transaction_employees as m', 'm.transaction_id', '=', 't.id')->where('t.type', \App\Services\Hris\SalaryService::MASS)
-                ->where('t.status', 'Posted')->whereIn('m.employee_id', $ids)->where('t.effective_date', '<=', $end)
-                ->get(['m.employee_id', 't.number', 't.effective_date', 't.effective_to', 't.id']) as $m) {
-                $d = $decisions[$m->employee_id] ?? null;
-                if ($d === null || [(string) $m->effective_date, (int) $m->id] > [(string) $d->effective_date, (int) $d->id]) {
-                    $decisions[$m->employee_id] = $m;
-                }
-            }
-            $template = $this->db()->table('employee_assignments')->where('type', 'SALARY_TEMPLATE')->where('is_active', true)->whereIn('employee_id', $ids)
-                ->where(fn ($q) => $q->whereNull('effective_from')->orWhere('effective_from', '<=', $end))->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $end))
-                ->orderBy('effective_from')->orderBy('id')->pluck('code', 'employee_id');
-            $users = $this->db()->table('users')->whereIn('id', $rows->pluck('updated_by')->filter()->unique())->pluck('name', 'id');
-            $rows = $rows->map(fn ($p) => ['employee_no' => $p->employee_no, 'full_name' => $p->full_name, 'method' => $p->method, 'bank_code' => $p->bank_code, 'bank' => $banks[$p->bank_code] ?? null,
-                'account' => $p->method === 'Transfer' ? $this->sensitive->open('employee:bank_account', $p->account_encrypted) : null, 'account_holder' => $p->account_holder,
-                'amount' => $this->vault->open(SalaryVault::purpose('payroll_payments.amount', $p->employee_id), $p->amount_encrypted),
-                'part' => $p->part, 'payment_date' => $p->payment_date, 'account_type' => $p->method === 'Cash' ? 'CASH' : ($types[$p->employee_id.'|'.$p->account_hash] ?? null),
-                // a result of before HRIS may not have the job; then the job of the employee is shown
-                'company_code' => $p->company_code ?: $p->e_company, 'department_code' => $p->department_code ?: $p->e_department, 'job_title_code' => $p->job_title_code ?: $p->e_title,
-                'job_level_code' => $p->job_level_code ?: $p->e_level, 'location_code' => $p->physical_location_code ?: $p->e_location, 'join_date' => $p->r_join ?: $p->join_date, 'template' => $template[$p->employee_id] ?? null,
-                'decision_no' => $decisions[$p->employee_id]->number ?? null, 'decision_date' => $decisions[$p->employee_id]->effective_date ?? null,
-                'decision_end' => $decisions[$p->employee_id]->effective_to ?? null, 'updated_at' => $p->updated_at ?? $p->created_at, 'updated_by' => $users[$p->updated_by ?? 0] ?? null]);
+            // the accounts that were used, the account type, the salary decision in force and who confirmed the payment (BankFile)
+            $file = app(\App\Services\Hris\Payroll\BankFile::class);
+            $rows = $file->details($run, $file->query($run, $part, $this->scope->employees($this->user($request))->select('employees.id'))
+                ->when($request->query('employees'), fn ($q, $x) => $q->whereIn('r.employee_id', array_map('intval', array_slice(explode(',', (string) $x), 0, 1000))))->get(\App\Services\Hris\Payroll\BankFile::columns()));
             $this->log($me, 'Export', $run, 'Bank file'.($part === 'All' ? '' : ' '.$part).', '.count($rows).' row(s)');
 
             return $rows;

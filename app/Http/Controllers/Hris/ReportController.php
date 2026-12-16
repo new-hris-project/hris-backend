@@ -21,11 +21,11 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class ReportController extends HrisController
 {
-    private const NAMES = ['company_code' => '/perusahaan', 'payroll_location_code' => '/lokasi', 'physical_location_code' => '/lokasi', 'department_code' => '/department',
+    protected const NAMES = ['company_code' => '/perusahaan', 'payroll_location_code' => '/lokasi', 'physical_location_code' => '/lokasi', 'department_code' => '/department',
         'job_title_code' => '/posisi', 'job_level_code' => '/tingkat_jabatan', 'employee_type_code' => '/tipe_karyawan'];
 
-    public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private EmployeeScope $scope,
-        private SchemaService $schema, private PayrollService $payroll)
+    public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, protected EmployeeScope $scope,
+        protected SchemaService $schema, protected PayrollService $payroll)
     {
         parent::__construct($sessions, $audit, $access);
     }
@@ -290,7 +290,7 @@ class ReportController extends HrisController
     }
 
     /** A large answer goes compressed when the browser accepts it (a month of payroll is a few MB of JSON). */
-    private function packed(Request $request, JsonResponse $response): Response
+    protected function packed(Request $request, JsonResponse $response): Response
     {
         $body = (string) $response->getContent();
         if (strlen($body) < 20000 || ! str_contains((string) $request->headers->get('Accept-Encoding'), 'gzip') || ! function_exists('gzencode')) {
@@ -349,7 +349,7 @@ class ReportController extends HrisController
             'kode_cost_center' => (string) $r->cost_center_code] + ['nik' => $r->employee_no, 'nama' => $r->full_name, 'is_posted' => $r->status === 'Posted' ? 'Yes' : 'No'];
     }
 
-    private function salary(object $run, object $r, array $names, array $items, bool $slip = false): array
+    protected function salary(object $run, object $r, array $names, array $items, bool $slip = false): array
     {
         $calc = $this->payroll->totals($r);
         // the lines of the slip [item, kind, amount] as the slip shows them, to compare with another payroll

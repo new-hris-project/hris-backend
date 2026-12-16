@@ -47,6 +47,27 @@ class ReportData
     }
 
     /** Records of an employee, from the oldest. */
+    /**
+     * The KPP of each employee as the report screens took it from the list of /employee_kpp (curRow: the record with the
+     * latest start date, the later one of the list on the same date), for a report filtered on the server.
+     *
+     * @param  array<int, string>  $no  employee id => Employee ID
+     * @return array<string, string> Employee ID => KPP code
+     */
+    public function kpp(array $no): array
+    {
+        $best = [];
+        foreach ($this->assignments($no, 'KPP', fn ($r) => ['mapped_kpp' => $r->code, 'start_date' => $r->effective_from]) as $r) {
+            $s = (string) $r['start_date'];
+            $b = $best[$r['nik']] ?? null;
+            if ($b === null || $s >= $b[0]) {
+                $best[$r['nik']] = [$s, (string) $r['mapped_kpp']];
+            }
+        }
+
+        return array_map(fn ($b) => $b[1], $best);
+    }
+
     private function assignments(array $no, string $type, callable $map): array
     {
         $out = [];

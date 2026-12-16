@@ -155,6 +155,8 @@ Route::middleware('hris.session')->group(function () {
         Route::get('reports/data', [ReportController::class, 'data']);
         // Rekap & Detail Upah / Non Upah one page at a time, made on the server (the user, 15-12-2026)
         Route::get('reports/wage', [ReportController::class, 'wage']);
+        // Salary Payment, Payroll Report TER and Final one page at a time with their filters, made on the server (the user, 16-12-2026)
+        Route::get('reports/pay', [\App\Http\Controllers\Hris\PayReportController::class, 'index']);
 
         // the rights are those of the employee or the transaction
         Route::get('attachments', [AttachmentController::class, 'index']);
