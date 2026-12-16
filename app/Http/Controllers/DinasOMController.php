@@ -500,6 +500,8 @@ class DinasOMController extends BaseController
         $this->answer_refusal(fn () => $service->refuse_unless_om($nik));
         $files = $this->upload_list($request);
         if (! $is_transport) {
+            // The order date of a hotel is the day it is booked (the user, 15-12-2026); an older client may still send one.
+            $tanggal_pesan = $tanggal_pesan === '' ? Carbon::today()->toDateString() : $tanggal_pesan;
             $date = DateTime::createFromFormat('!Y-m-d', $tanggal_pesan);
             if (! $date || $date->format('Y-m-d') !== $tanggal_pesan) {
                 $res['message'] = 'Tanggal pesan is required (YYYY-MM-DD)!';
@@ -515,6 +517,11 @@ class DinasOMController extends BaseController
 
         // Guards before the upload (replace_trn_file exits on a bad file), and again on the locked trip inside the transaction.
         [$row, $trip] = $this->answer_refusal(fn () => $this->find_row($class, $id, false));
+        $this->answer_refusal(function () use ($row): void {
+            if (DinasBookingService::partner_hotel($row)) {
+                throw DinasRefusal::key('partner_hotel_uses_gl');
+            }
+        });
         if ((new DinasRescheduleService())->active($row)) {
             // The offer snapshot keeps the first file path; every file is also recorded on the round, like Book.
             $stored = $this->store_upload_list($files, $trip->id, TrnDinasFileModel::OWNER_ROUND, $is_transport ? 'booked_dinas_transport_file' : 'booked_dinas_hotel_file');
@@ -536,6 +543,9 @@ class DinasOMController extends BaseController
             $service->refuse_unless_bookable($trip, $row);
             if ($row->booking_at || $row->canceled_at) {
                 throw DinasRefusal::key('round_already_booked');
+            }
+            if (DinasBookingService::direct_issue($row)) {
+                throw DinasRefusal::key('rental_has_no_book_step');
             }
             if ($is_transport) {
                 $service->fill_booking_locations($row, $location_input);
@@ -597,7 +607,8 @@ class DinasOMController extends BaseController
         $id = $request->input('id', '');
         $id_round = $request->all()['id_round'] ?? '';
         $offer_version = $request->all()['offer_version'] ?? '';
-        $number = $request->input($number_column, '');
+        // An empty number reaches here as null (ConvertEmptyStringsToNull); it is optional for a rental car.
+        $number = $request->input($number_column) ?? '';
         if (! is_string($number) || ! is_scalar($id)) {
             $this->jsonFalse(['message' => 'Passenger id and ticket number must be scalar values']);
         }
@@ -609,7 +620,10 @@ class DinasOMController extends BaseController
         $travel_agent_text = $request->input('travel_agent_text');
         // Provider typed at Issue (Bus, Train, Ship, Taxi); the airplane keeps its Book-time airline and ignores it.
         $operator_text = $request->input('operator_text');
-        foreach (['kode_travel_agent' => $kode_travel_agent, 'travel_agent_text' => $travel_agent_text, 'operator_text' => $operator_text] as $key => $value) {
+        // Provider picked from the master at Issue: a rental car only (no Book step, UAT OM 15-12-2026); file and number are optional for it.
+        $kode_operator = $request->input('kode_operator');
+        $direct = $row_relation === 'transport' && DinasBookingService::direct_issue(TrnDinasTransportPassengerModel::with('transport')->find($id)?->transport);
+        foreach (['kode_travel_agent' => $kode_travel_agent, 'travel_agent_text' => $travel_agent_text, 'operator_text' => $operator_text, 'kode_operator' => $kode_operator] as $key => $value) {
             if ($value !== null && ! is_string($value)) {
                 $this->jsonFalse(['message' => $key.' must be text']);
             }
@@ -618,7 +632,7 @@ class DinasOMController extends BaseController
 
         $this->answer_refusal(fn () => $service->refuse_unless_om($nik));
         $finance = $this->answer_refusal(fn () => $service->finance_changes($request->all(), $row_relation === 'transport'));
-        if ($number === '') {
+        if ($number === '' && ! $direct) {
             $res['message'] = ucfirst(str_replace('_', ' ', $number_column)).' is required!';
 
             $this->jsonFalse($res);
@@ -630,12 +644,15 @@ class DinasOMController extends BaseController
         }
 
         [$row_passenger, $trip] = $this->answer_refusal(fn () => $this->find_row_passenger($class, $row_relation, $id, false));
-        $this->answer_refusal(function () use ($service, $trip, $row_passenger, $row_relation, $id_round, $offer_version, $harga, $kode_travel_agent, $travel_agent_text, $operator_text) {
+        $this->answer_refusal(function () use ($service, $trip, $row_passenger, $row_relation, $id_round, $offer_version, $harga, $kode_travel_agent, $travel_agent_text, $operator_text, $kode_operator) {
+            if (DinasBookingService::partner_hotel($row_passenger->{$row_relation})) {
+                throw DinasRefusal::key('partner_hotel_uses_gl');
+            }
             $service->refuse_unless_issuable($trip, $row_passenger->{$row_relation}, $row_passenger);
             (new DinasBookingRoundService())->refuse_unless_confirmed($row_passenger->{$row_relation}, $id_round, $offer_version, $row_passenger, (int) $harga);
             $service->agent_pair($row_passenger->{$row_relation}, $kode_travel_agent, $travel_agent_text, false);
             if ($row_relation === 'transport') {
-                $service->provider_text_for($row_passenger->transport, $operator_text);
+                $service->provider_for_issue($row_passenger->transport, $operator_text, $kode_operator);
             }
         });
         if ($file !== null && ! is_string($file)) {
@@ -647,7 +664,8 @@ class DinasOMController extends BaseController
         }
         // `files` ([{file, file_name}]) or the old single `file`. No file at all keeps the ticket the passenger already has.
         $files = $request->input('files') !== null || ! in_array($file, ['', null], true) ? $this->upload_list($request) : [];
-        if ($files === [] && ! $row_passenger->file_path) {
+        // A hotel has no file here: its voucher is uploaded at Book, where a partner hotel gets its Guarantee Letter (the user, 15-12-2026).
+        if ($files === [] && ! $row_passenger->file_path && ! $direct && $row_relation === 'transport') {
             $res['message'] = 'File is required!';
 
             $this->jsonFalse($res);
@@ -664,7 +682,7 @@ class DinasOMController extends BaseController
         // New files are added to the old ones. The old path column stays the first file, so it is only set when empty (or staged).
         $path = $stored === [] || ($row_passenger->file_path && ! $staged) ? null : $stored[0]['path'];
 
-        $this->in_transaction(function () use ($class, $row_relation, $id, $service, $number_column, $number, $harga, $path, $stored, $staged, $owner_type, $nik, $finance, $id_round, $offer_version, $kode_travel_agent, $travel_agent_text, $operator_text) {
+        $this->in_transaction(function () use ($class, $row_relation, $id, $service, $number_column, $number, $harga, $path, $stored, $staged, $owner_type, $nik, $finance, $id_round, $offer_version, $kode_travel_agent, $travel_agent_text, $operator_text, $kode_operator) {
             [$row_passenger, $trip] = $this->find_row_passenger($class, $row_relation, $id, true);
             $payment = array_key_exists('kode_dinas_metode_pembayaran', $finance) ? $finance['kode_dinas_metode_pembayaran'] : $row_passenger->kode_dinas_metode_pembayaran;
             if (! $payment) {
@@ -672,7 +690,7 @@ class DinasOMController extends BaseController
             }
             $service->refuse_unless_issuable($trip, $row_passenger->{$row_relation}, $row_passenger);
             (new DinasBookingRoundService())->refuse_unless_confirmed($row_passenger->{$row_relation}, $id_round, $offer_version, $row_passenger, (int) $harga);
-            $service->issue($row_passenger, $number_column, $number, (int) $harga, $path, $nik, $finance, $kode_travel_agent, $travel_agent_text, $operator_text);
+            $service->issue($row_passenger, $number_column, $number, (int) $harga, $path, $nik, $finance, $kode_travel_agent, $travel_agent_text, $operator_text, $kode_operator);
             if (! $staged && $stored !== []) {
                 $round = (new DinasBookingRoundService())->current_round($row_passenger->{$row_relation});
                 if (! $round) {
@@ -686,7 +704,7 @@ class DinasOMController extends BaseController
             app(DinasNotificationService::class)->issued($trip->id, $row_relation, (int) $row_passenger->{$row_relation}->id);
         }, 'Failed to issue');
 
-        $res['message'] = ($row_relation === 'transport' ? 'Ticket' : 'Hotel booking').' issued successfully';
+        $res['message'] = ($direct ? 'Rental car' : ($row_relation === 'transport' ? 'Ticket' : 'Hotel booking')).' issued successfully';
 
         $this->jsonTrue($res);
     }

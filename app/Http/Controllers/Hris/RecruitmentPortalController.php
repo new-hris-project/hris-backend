@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Hris;
 
+use App\Services\Hris\Recruitment\PsikotesReportPdf;
 use App\Services\Hris\RecruitmentAccess;
 use App\Services\Hris\RecruitmentPortal;
 use Illuminate\Http\Request;
@@ -110,6 +111,35 @@ class RecruitmentPortalController extends HrisController
 
     /** role => [menu, button]: MCU letter = the Recruitment Manager (Approve of Recruitment Process), contract letter = the VP HR */
     private const SIGNER_RIGHT = ['mcu' => ['/recruitment_process', 'Approve'], 'contract' => ['/recruitment_cnb_approval', 'Approve']];
+
+    /**
+     * GET recruitment-psikotes-report/{candidate}?attempt=: the psikotes report (Integrity Check, PAPI, CFIT) as one PDF, laid out as
+     * the report of the old app (UAT 14-12-2026). Read with the same right as the psikotes of the candidate on the process screens.
+     */
+    public function psikotesReport(Request $request, RecruitmentPortal $portal, RecruitmentAccess $rights, PsikotesReportPdf $report, string $candidate)
+    {
+        $this->allow($request, '/recruitment_process', (array) (config('hris_portal.paths')['candidates'] ?? []));
+        $user = $this->user($request);
+        $nik = (string) ($user->employee_no ?? '');
+        if ($nik === '') {
+            return $this->fail(422, 'NO_NIK', 'Your HRIS user has no employee number, so the recruitment portal cannot know you.');
+        }
+        $attempt = (string) $request->query('attempt', '');
+        $query = preg_match('/^[0-9]{1,10}$/', $attempt) ? ['attempt' => $attempt] : [];
+        $data = [];
+        foreach (['papi' => 'scores/papi', 'cfit' => 'scores/cfit', 'images' => 'images'] as $k => $p) {
+            [$status, $body] = $portal->call('GET', "candidates/$candidate/psikotes/$p", $query, [], $nik, $rights->keys($user));
+            $data[$k] = $status < 400 && is_array($body['data'] ?? null) ? $body['data'] : null;
+        }
+        if ($data['papi'] === null && $data['cfit'] === null) {
+            return $this->fail(404, 'NO_RESULT', 'This attempt has no PAPI or CFIT result yet.');
+        }
+        $name = trim((string) ($data['cfit']['nama'] ?? $data['papi']['nama'] ?? $candidate));
+        $file = preg_replace('/[^A-Za-z0-9 ._-]/', '', 'Psikotes '.$name) ?: 'Psikotes';
+
+        return response($report->build($data['papi'], $data['cfit'], $data['images'], $file), 200, ['Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="'.$file.'.pdf"', 'X-Content-Type-Options' => 'nosniff', 'Cache-Control' => 'no-store']);
+    }
 
     /** GET recruitment-signers/{role}: who may sign the MCU letter (mcu) or the contract letter (contract), by name */
     public function signers(Request $request, string $role)

@@ -8,3 +8,5 @@ use Illuminate\Support\Facades\Route;
 Route::post('new_employee_form_validation_stage_{stage}', [RecruitmentBridgeController::class, 'stage'])->whereIn('stage', ['1', '2']);
 Route::post('new_employee_form', [RecruitmentBridgeController::class, 'store']);
 Route::get('new_employee/{id}', [RecruitmentBridgeController::class, 'show']);
+// the placement of a C&B proposal, checked before the candidate agrees (the user, 15-12-2026)
+Route::post('recruitment_placement_check', [RecruitmentBridgeController::class, 'placement']);

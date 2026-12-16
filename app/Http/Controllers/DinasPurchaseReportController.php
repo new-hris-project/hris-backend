@@ -70,9 +70,10 @@ class DinasPurchaseReportController extends BaseController
         $lines = collect($data->items());
         $people = $this->people($lines->flatMap(fn ($rp) => [$rp->passenger?->nik, $rp->{$relation}?->leg?->dinas?->created_by]));
 
+        $laundry = $relation === 'hotel' ? (new \App\Services\DinasGlService())->laundry_labels($lines->pluck('hotel')) : [];
         $res['data'] = $lines->map(fn ($rp) => $relation === 'transport'
             ? $this->ticket_line($rp, $people)
-            : $this->hotel_line($rp, $people))->values()->all();
+            : $this->hotel_line($rp, $people, $laundry[$rp->id_hotel] ?? 'Personal Charge'))->values()->all();
         $res['total_page'] = $data->lastPage();
         $res['current_page'] = $data->currentPage();
         $res['total'] = $data->total();
@@ -126,7 +127,7 @@ class DinasPurchaseReportController extends BaseController
     }
 
     /** One row of sheet Hotel (per guest; HRIS does not record which guest sleeps in which room). */
-    private function hotel_line($rp, Collection $people): array
+    private function hotel_line($rp, Collection $people, string $laundry): array
     {
         $row = $rp->hotel;
         $trip = $row?->leg?->dinas;
@@ -164,8 +165,8 @@ class DinasPurchaseReportController extends BaseController
             'laundry' => $rp->biaya_laundry,
             'total' => $rp->harga === null ? null : (int) $rp->harga + (int) $rp->biaya_laundry,
             'tgl_realisasi' => $this->date($rp->tanggal_realisasi),
-            // aturan Excel: menginap ≥ 3 malam ditanggung perusahaan
-            'cover_laundry' => ($nights ?? 0) >= 3 ? 'Company Charge' : 'Personal Charge',
+            // pilihan di Guarantee Letter; tanpa GL: aturan Excel, menginap ≥ 3 malam ditanggung perusahaan
+            'cover_laundry' => $laundry,
             'dept' => $who['dept'],
             'keterangan' => $rp->catatan_biaya,
         ];

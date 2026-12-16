@@ -234,7 +234,8 @@ class DinasTripFormatter
     private function row_state(TrnDinasTransportModel|TrnDinasHotelModel $row): string
     {
         if (! $row->booking_at) {
-            return 'not_booked';
+            // a rental car has no Book step
+            return DinasBookingService::direct_issue($row) ? 'accepted_awaiting_issue' : 'not_booked';
         }
         $status = $row->current_round?->confirmation_status ?? 'legacy_exempt';
         if ($status === 'pending') {
@@ -437,6 +438,7 @@ class DinasTripFormatter
                     'kode_hotel' => $row->kode_hotel,
                     'nama_hotel' => $row->hotel?->nama ?? $row->hotel_lainnya,
                     'hotel_lainnya' => $row->hotel_lainnya,
+                    'hotel_kerja_sama' => DinasBookingService::partner_hotel($row), // booked by Guarantee Letter, else by voucher
                     'kode_room_type_requested' => $row->kode_room_type_requested,
                     'nama_room_type_requested' => $row->room_type_requested?->nama,
                     'breakfast_requested' => $row->breakfast_requested === null ? null : (int) $row->breakfast_requested,
@@ -638,9 +640,14 @@ class DinasTripFormatter
         // Book: a plain unbooked row, or a reschedule the OM has accepted and not booked yet (same rules as DinasOMController::book).
         $bookable = $open && ! $frozen && $this->actor_is_om && $trip->approved_final_at !== null
             && ($reschedule ? $reschedule->status === 'booking' : ! $row->booking_at && ! $row->canceled_at);
+        // a partner hotel is booked by its Guarantee Letter: no Book, no answer of the requester, no Issue
+        $partner = DinasBookingService::partner_hotel($row);
+        $letter = $partner && $open && ! $row->canceled_at && ! $frozen && ! $supplier_pending && ! $round?->canceled_at && $this->actor_is_om && $trip->approved_final_at !== null;
+        // a rental car skips Book: an unbooked one is issued at once
+        $direct = $bookable && ! $reschedule && DinasBookingService::direct_issue($row);
 
         return [
-            'can_book' => $bookable,
+            'can_book' => $bookable && ! $direct && ! $partner,
             'can_request_reschedule' => $open && $booked && ! $frozen && ! $supplier_pending && ! $reschedule
                 && ! $row->rejected_reschedule && $live_passengers->isNotEmpty() && $live_passengers->every(fn ($p) => $p->issued_at !== null)
                 && $trip->created_by === $this->actor && $trip->approved_final_at !== null && ! $trip->finished_at,
@@ -651,11 +658,16 @@ class DinasTripFormatter
             // While a trip cancellation is waiting for OM, OM may still answer the supplier requests that belong to it.
             'can_complete_booking_cancellation' => $this->actor_is_om && $supplier_pending
                 && (! $frozen || (int) $round->pending_cancellation->id_cancellation === (int) $trip->pending_cancellation->id),
-            'can_confirm' => $open && $booked && ! $frozen && ! $supplier_pending && ! $pending_change && (! $reschedule || $reschedule->status === 'waiting_confirmation') && $round->confirmation_status === 'pending'
+            'can_confirm' => ! $partner && $open && $booked && ! $frozen && ! $supplier_pending && ! $pending_change && (! $reschedule || $reschedule->status === 'waiting_confirmation') && $round->confirmation_status === 'pending'
                 && $live_passengers->isNotEmpty()
                 && (new DinasBookingRoundService())->may_confirm($trip, (string) $this->actor),
-            'can_issue' => $open && $booked && ! $frozen && ! $supplier_pending && ! $pending_change && (! $reschedule || $reschedule->status === 'issuing') && $this->actor_is_om && $trip->approved_final_at !== null
-                && in_array($round->confirmation_status, ['confirmed', 'legacy_exempt'], true),
+            'can_issue' => ! $partner && ($direct || ($open && $booked && ! $frozen && ! $supplier_pending && ! $pending_change && (! $reschedule || $reschedule->status === 'issuing') && $this->actor_is_om && $trip->approved_final_at !== null
+                && in_array($round->confirmation_status, ['confirmed', 'legacy_exempt'], true))),
+            // send = the first letter (or the one with the new dates of a reschedule), resend = again for a booked hotel
+            'can_send_gl' => $letter && ($reschedule ? $reschedule->status === 'booking' : ! $issued),
+            'can_resend_gl' => $letter && $issued && ! $reschedule,
+            // the price comes from the hotel's invoice; after the realisation it changes there
+            'can_set_price' => $partner && $this->actor_is_om && $issued && ! $reschedule && $row->passengers->contains(fn ($p) => $p->issued_at !== null && $p->tanggal_realisasi === null),
             'can_rebook' => $open && $round && $round->canceled_at !== null && ! $frozen && ! $supplier_pending
                 && $this->actor_is_om && $trip->approved_final_at !== null,
             'denial_reason' => $frozen ? 'Dinas cancellation is pending' : ($supplier_pending ? 'Supplier cancellation is pending'

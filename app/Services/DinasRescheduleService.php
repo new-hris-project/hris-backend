@@ -147,9 +147,27 @@ class DinasRescheduleService
         if (! $available) {
             $this->decision_event($request, 'reschedule_unavailable', $reason, $by);
             app(DinasNotificationService::class)->reschedule_unavailable((string) $request->id_dinas, (int) $request->id, $reason);
+        } elseif (DinasBookingService::direct_issue($row = $request->booking())) {
+            $this->open_direct($row, $request, $by);
         }
 
         return $request;
+    }
+
+    // A rental car has no Book step: once OM says the new schedule is available, the replacement is issued at once.
+    private function open_direct(TrnDinasTransportModel $row, TrnDinasRescheduleRequestModel $request, string $by): void
+    {
+        (new DinasBookingService())->refuse_unless_bookable($row->leg->dinas, $row);
+        $this->dates($row, $request->requested_values);
+        $rounds = new DinasBookingRoundService();
+        $round = $rounds->expected($row, $request->id_round, $request->offer_version);
+        $rounds->refuse_if_booking_pending($row);
+        $rounds->event($row, $round, 'reschedule_offer_archived', $by);
+        $offer = $request->requested_values + ['booking_at' => Carbon::now()->toDateTimeString(), 'booking_by' => $by,
+            'kode_operator' => $row->kode_operator, 'operator_text' => $row->operator_text];
+        $round->forceFill(['offer_version' => $round->offer_version + 1, 'confirmation_status' => 'legacy_exempt', 'confirmed_at' => null,
+            'confirmed_by' => null, 'confirmation_note' => null, 'updated_by' => $by])->save();
+        $request->forceFill(['offer' => $offer, 'offer_version' => $round->offer_version, 'status' => 'issuing'])->save();
     }
 
     public function book(TrnDinasTransportModel|TrnDinasHotelModel $row, string $path, array $input, string $by): void
@@ -219,6 +237,38 @@ class DinasRescheduleService
         $rounds->event($row, $round, 'reschedule_offer', $by, snapshot: ['offer' => $offer, 'id_request' => $request->id, 'biaya_reschedule' => $request->biaya_reschedule]);
     }
 
+    /**
+     * The new schedule of a partner hotel: OM sent the Guarantee Letter with the new dates, so the replacement is done at once, without
+     * the requester's answer. The new stay is a new purchase: price and invoice start empty again.
+     */
+    public function complete_by_gl(TrnDinasHotelModel $row, string $path, string $by): TrnDinasBookingRoundModel
+    {
+        $booking = new DinasBookingService();
+        $booking->refuse_unless_om($by);
+        $booking->refuse_unless_bookable($row->leg->dinas, $row);
+        $request = $this->active($row);
+        if (! $request || $request->status !== 'booking') {
+            throw DinasRefusal::key('reschedule_not_ready_for_booking');
+        }
+        $this->dates($row, $request->requested_values);
+        $rounds = new DinasBookingRoundService();
+        $round = $rounds->expected($row, $request->id_round, $request->offer_version);
+        $rounds->refuse_if_booking_pending($row);
+        $rounds->event($row, $round, 'reschedule_offer_archived', $by);
+        $round->forceFill(['offer_version' => $round->offer_version + 1, 'confirmation_status' => 'legacy_exempt', 'confirmed_at' => null,
+            'confirmed_by' => null, 'confirmation_note' => null, 'updated_by' => $by])->save();
+        $offer = $request->requested_values + ['booking_file_path' => $path, 'booking_at' => Carbon::now()->toDateTimeString(), 'booking_by' => $by,
+            'tanggal_pesan' => Carbon::today()->toDateString(), 'kode_travel_agent' => null, 'travel_agent_text' => null, 'kode_dinas_media' => null];
+        $request->forceFill(['offer' => $offer, 'offer_version' => $round->offer_version, 'status' => 'issuing', 'updated_by' => $by])->save();
+        foreach ($request->items as $item) {
+            $item->issued_values = ['nomor_booking' => null, 'harga' => null, 'kode_dinas_metode_pembayaran' => null,
+                'issued_at' => Carbon::now()->toDateTimeString(), 'issued_by' => $by, 'updated_by' => $by];
+            $item->save();
+        }
+
+        return $this->apply_replacement($row, $request, $by);
+    }
+
     public function confirm(TrnDinasTransportModel|TrnDinasHotelModel $row, TrnDinasBookingRoundModel $round, bool $accept, ?string $reason, string $by): TrnDinasBookingRoundModel
     {
         $trip = $row->leg->dinas;
@@ -253,17 +303,21 @@ class DinasRescheduleService
         }
     }
 
-    public function stage_issue(TrnDinasTransportPassengerModel|TrnDinasHotelPassengerModel $passenger, string $column, string $number, int $price, ?string $path, string $by, array $finance, ?string $kode_travel_agent = null, ?string $travel_agent_text = null, ?string $operator_text = null): void
+    public function stage_issue(TrnDinasTransportPassengerModel|TrnDinasHotelPassengerModel $passenger, string $column, string $number, int $price, ?string $path, string $by, array $finance, ?string $kode_travel_agent = null, ?string $travel_agent_text = null, ?string $operator_text = null, ?string $kode_operator = null): void
     {
         (new DinasBookingService())->refuse_unless_om($by);
         $row = $passenger instanceof TrnDinasTransportPassengerModel ? $passenger->transport : $passenger->hotel;
         $this->refuse_unless_issuable($row);
         $request = $this->active($row);
-        if (! $request || ! $path || $price < 0 || trim($number) === '') {
+        // a rental car: file and number are optional; without a new file the passenger keeps the current one
+        $direct = DinasBookingService::direct_issue($row);
+        // a hotel: no file, the voucher came with the new offer
+        $file_missing = ! $path && $row instanceof TrnDinasTransportModel;
+        if (! $request || $price < 0 || (! $direct && ($file_missing || trim($number) === ''))) {
             throw DinasRefusal::key('reschedule_issue_needs_ticket_file_price');
         }
         $item = $request->items()->where('id_passenger_link', $passenger->id)->firstOrFail();
-        $item->issued_values = $finance + [$column => $number, 'harga' => $price, 'file_path' => $path,
+        $item->issued_values = $finance + [$column => $number === '' ? null : $number, 'harga' => $price] + ($path ? ['file_path' => $path] : []) + [
             'issued_at' => Carbon::now()->toDateTimeString(), 'issued_by' => $by, 'updated_by' => $by];
         $item->save();
         if (($kode_travel_agent ?? '') !== '' || trim($travel_agent_text ?? '') !== '') {
@@ -271,14 +325,19 @@ class DinasRescheduleService
             [$agent_code, $agent_text] = (new DinasBookingService())->agent_pair($row, $kode_travel_agent, $travel_agent_text, false);
             $request->forceFill(['offer' => ['kode_travel_agent' => $agent_code, 'travel_agent_text' => $agent_text] + ($request->offer ?? [])])->save();
         }
-        $provider = $row instanceof TrnDinasTransportModel ? (new DinasBookingService())->provider_text_for($row, $operator_text) : null;
+        $provider = $row instanceof TrnDinasTransportModel ? (new DinasBookingService())->provider_for_issue($row, $operator_text, $kode_operator) : null;
         if ($provider !== null) {
-            $request->forceFill(['offer' => ['operator_text' => $provider, 'kode_operator' => null] + ($request->offer ?? [])])->save();
+            $request->forceFill(['offer' => ['kode_operator' => $provider[0], 'operator_text' => $provider[1]] + ($request->offer ?? [])])->save();
         }
         if ($request->items()->whereNull('issued_values')->exists()) {
             return;
         }
-        // Commit all replacement values together; the original ticket remains live until now.
+        $this->apply_replacement($row, $request, $by);
+    }
+
+    // Commit all replacement values together; the original ticket remains live until now.
+    private function apply_replacement(TrnDinasTransportModel|TrnDinasHotelModel $row, TrnDinasRescheduleRequestModel $request, string $by): TrnDinasBookingRoundModel
+    {
         $offer = $request->offer;
         $rooms = $offer['rooms'] ?? [];
         unset($offer['rooms']);
@@ -299,7 +358,8 @@ class DinasRescheduleService
             if ($link->tanggal_realisasi !== null && ! array_key_exists('tanggal_realisasi', $replacement->issued_values)) {
                 $link->tanggal_realisasi = null;
             }
-            $link->biaya_reschedule = $request->biaya_reschedule; // the fee OM set at process applies to every passenger on this ticket
+            // the fee OM set at process applies to every passenger on this ticket; a second reschedule adds to the first
+            $link->biaya_reschedule = (int) $link->biaya_reschedule + (int) $request->biaya_reschedule;
             (new DinasBookingService())->recompute_harga_refund($link);
             $link->save();
         }
@@ -312,5 +372,7 @@ class DinasRescheduleService
         $round->save();
         $request->forceFill(['status' => 'issued', 'pending_key' => null, 'updated_by' => $by])->save();
         $rounds->event($row, $round, 'reschedule_issued', $by);
+
+        return $round;
     }
 }

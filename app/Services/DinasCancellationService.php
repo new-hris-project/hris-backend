@@ -373,7 +373,7 @@ class DinasCancellationService
             }
             throw DinasRefusal::key('trip_cancellation_already_requested');
         }
-        $requester = BiodataModel::on($trip->getConnectionName())->where('nik', $by)->first();
+        $requester = BiodataModel::where('nik', $by)->first();
         $superior = $this->cancellation_approver($requester);
         if (! $superior || $superior === $by) {
             throw DinasRefusal::key('requester_superior_missing');

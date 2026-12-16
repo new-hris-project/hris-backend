@@ -75,6 +75,9 @@ class DinasLifecycleController extends DinasOMController
 
         $this->mutate_booking($request, $class, function (TrnDinasTransportModel|TrnDinasHotelModel $row, TrnDinasNewModel $trip, array $input, string $by) use ($path, $stored, $booking, $order_date): TrnDinasBookingRoundModel {
             $booking->refuse_unless_bookable($trip, $row);
+            if (DinasBookingService::partner_hotel($row)) {
+                throw DinasRefusal::key('partner_hotel_uses_gl');
+            }
             $rounds = new DinasBookingRoundService();
             $round = $rounds->expected($row, $input['id_round'] ?? '', $input['offer_version'] ?? '');
             $rounds->refuse_offer_change($row);

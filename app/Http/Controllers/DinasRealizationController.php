@@ -73,7 +73,8 @@ class DinasRealizationController extends DinasOMController
             ->orderBy("$table.id");
 
         $data = $query->paginate($limit, ['*'], 'page', $page);
-        $res['data'] = collect($data->items())->map(fn ($rp) => $this->line($rp, $relation, $number))->values()->all();
+        $laundry = $relation === 'hotel' ? (new \App\Services\DinasGlService())->laundry_labels(collect($data->items())->pluck('hotel')) : [];
+        $res['data'] = collect($data->items())->map(fn ($rp) => $this->line($rp, $relation, $number) + ($relation === 'hotel' ? ['cover_laundry' => $laundry[$rp->id_hotel] ?? null] : []))->values()->all();
         $res['total_page'] = $data->lastPage();
         $res['current_page'] = $data->currentPage();
         $res['total'] = $data->total();
@@ -138,6 +139,10 @@ class DinasRealizationController extends DinasOMController
                 [$rp] = $this->find_row_passenger($class, $relation, $id, true);
                 if (! $rp->issued_at) {
                     throw DinasRefusal::key('fee_needs_issued_item');
+                }
+                // A partner hotel is issued before its price is known (the invoice follows): no realisation without a price.
+                if (array_key_exists('harga', $change) ? $change['harga'] === null : $rp->harga === null) {
+                    throw DinasRefusal::key('price_before_realisation', ['name' => $relation === 'hotel' ? ($rp->hotel->hotel?->nama ?? $rp->hotel->hotel_lainnya ?? 'hotel') : 'ticket']);
                 }
                 (new DinasBookingRoundService())->adjust_fees($rp->{$relation}, $rp, $rp->{$relation}->id_current_booking_round, $change, null, $nik);
             }

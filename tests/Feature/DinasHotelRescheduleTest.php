@@ -48,7 +48,7 @@ class DinasHotelRescheduleTest extends DinasDatabaseTestCase
         $this->assertSame('STANDARD', DB::table('trn_dinas_hotel_room')->value('kode_room_type'));
         $this->assertSame('NEW', $request->fresh()->offer['kode_dinas_media']);
         (new DinasBookingRoundService())->confirm($hotel, $round->id, 2, true, null, 'EMP');
-        (new DinasBookingService())->issue($link, 'nomor_booking', 'NEW-BOOKING', 500, 'new-ticket.pdf', 'OM');
+        (new DinasBookingService())->issue($link, 'nomor_booking', 'NEW-BOOKING', 500, null, 'OM'); // no file: the voucher came with the new offer
         $this->assertSame('NEW', $hotel->fresh()->kode_dinas_media);
         $this->assertSame('2026-11-06', $hotel->fresh()->tanggal_pesan);
         $this->assertSame('DELUXE', DB::table('trn_dinas_hotel_room')->value('kode_room_type'));

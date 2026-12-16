@@ -183,4 +183,21 @@ class DinasRescheduleTest extends DinasDatabaseTestCase
         $this->assertEquals(40, $first->fresh()->biaya_reschedule);
         $this->assertEquals(40, $second->fresh()->biaya_reschedule);
     }
+
+    /** A second reschedule adds its fee to the first one; a fee of 0 leaves the total as it is. */
+    public function test_reschedule_fees_of_one_ticket_add_up(): void
+    {
+        [$row, $passenger, $round] = $this->issuedTransport();
+        $row->leg->dinas->forceFill(['kode_candidate' => 'CANDIDATE'])->save(); // no superior step: straight to OM
+        $service = new DinasRescheduleService();
+        foreach ([[50, '2027-01-02 09:00:00', 50], [100, '2027-01-03 09:00:00', 150], [0, '2027-01-04 09:00:00', 150]] as [$fee, $date, $total]) {
+            $request = $service->request($row->fresh(), ['id_round' => $round->id, 'departure_at' => $date, 'reason' => 'Meeting moved'], 'EMP');
+            $service->process_available($request, true, 'Available', $fee, 'OM');
+            $service->book($row->fresh(), 'replacement-booking.pdf', [], 'OM');
+            (new DinasBookingRoundService())->confirm($row->fresh(), $round->id, $round->fresh()->offer_version, true, null, 'EMP');
+            (new DinasBookingService())->issue($passenger->fresh(), 'nomor_tiket', 'NEW', 100, 'new.pdf', 'OM');
+            $this->assertEquals($total, $passenger->fresh()->biaya_reschedule);
+            $this->assertSame($fee, $request->fresh()->biaya_reschedule);
+        }
+    }
 }

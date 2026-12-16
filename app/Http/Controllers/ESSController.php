@@ -140,10 +140,10 @@ class ESSController extends BaseController
                 $q->where("kode", "LIKE", "%" . $input["text"] . "%")
                     ->orWhere("nama", "LIKE", "%" . $input["text"] . "%")
                     ->orWhere("kode_kota", "LIKE", "%" . $input["text"] . "%")
-                    ->orWhereIn("kode_kota", ProvinsiModel::where('nama', 'LIKE', '%' . $input["text"] . '%')->select('kode'));
+                    ->orWhereIn("kode_kota", ProvinsiModel::where('nama', 'LIKE', '%' . $input["text"] . '%')->pluck('kode'));
 
                 foreach (['kota', 'kota.provinsi', 'from_jabatan', 'to_jabatan', 'stars'] as $relation) {
-                    $q->orWhereHas($relation, fn($r) => $r->where('nama', 'LIKE', '%' . $input["text"] . '%'));
+                    $q->orWhereHrisHas($relation, fn($r) => $r->where('nama', 'LIKE', '%' . $input["text"] . '%'));
                 }
             });
         })->paginate($input["limit"] ?? 10);
@@ -1171,6 +1171,12 @@ class ESSController extends BaseController
             return $this->jsonFalse($res);
         }
 
+        // the screen shows the decision only after the superior approved (16-12-2026)
+        if (! $trn_medical->approved_superior_at) {
+            $res['message'] = 'Medical is still waiting for the superior';
+            return $this->jsonFalse($res);
+        }
+
         // klaim dari saldo template: aturan dicek ulang (mis. anak sudah menikah sejak submit), gagal = approve diblokir dengan alasannya, klaim tidak otomatis ditolak
         $batas_klaim = $this->cek_ulang_klaim_template($trn_medical, $template, $reason);
         if ($template && $batas_klaim === null) {
@@ -1229,6 +1235,21 @@ class ESSController extends BaseController
         $trn_medical = TrnMedicalModel::where('id', $id)->first();
         if (!$trn_medical) {
             $res['message'] = 'Medical not found';
+            return $this->jsonFalse($res);
+        }
+
+        // a screen that is not up to date must not reject a claim that is already decided: its balance was given back (16-12-2026)
+        if ($this->medical_is_closed($trn_medical)) {
+            $res['message'] = 'Medical has been canceled or rejected';
+            return $this->jsonFalse($res);
+        }
+        if ($trn_medical->approved_hrd_at) {
+            $res['message'] = 'Medical has already been approved';
+            return $this->jsonFalse($res);
+        }
+        // the screen shows the decision only after the superior approved (16-12-2026)
+        if (! $trn_medical->approved_superior_at) {
+            $res['message'] = 'Medical is still waiting for the superior';
             return $this->jsonFalse($res);
         }
 
@@ -1512,7 +1533,8 @@ class ESSController extends BaseController
 
             $tetap = collect($rows)->pluck('id')->filter()->all();
             foreach ($existing as $id_detail => $line) {
-                if (!in_array($id_detail, $tetap, true)) {
+                // keyBy turns a numeric id into an int key: compare as text, or every kept line was deleted (only the new lines stayed, 15-12-2026)
+                if (!in_array((string)$id_detail, $tetap, true)) {
                     $line->delete();
                 }
             }
@@ -2048,7 +2070,7 @@ class ESSController extends BaseController
                     $q->orWhere($column, 'LIKE', '%' . $input['text'] . '%');
                 }
                 foreach ($text_relations as $relation) {
-                    $q->orWhereHas($relation, fn($r) => $r->where('nama', 'LIKE', '%' . $input['text'] . '%'));
+                    $q->orWhereHrisHas($relation, fn($r) => $r->where('nama', 'LIKE', '%' . $input['text'] . '%'));
                 }
             });
         })->when(isset($input['active']), function ($query) use ($input) {

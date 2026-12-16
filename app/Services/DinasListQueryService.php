@@ -4,6 +4,7 @@
 
 namespace App\Services;
 
+use App\Models\TrnDinasTransportModel;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -95,6 +96,17 @@ class DinasListQueryService
             $state = fn (Builder $row): Builder => $this->row_state($row, self::QUEUE_STATE[$queue]);
         }
 
+        return $this->open_with($trip, $state);
+    }
+
+    /** Approved, open trips with a transport or hotel nobody arranged yet: not booked, or a rental car that is not issued. */
+    public function not_arranged(Builder $trip): Builder
+    {
+        return $this->open_with($trip, fn (Builder $row): Builder => $this->row_state($row, 'not_arranged'));
+    }
+
+    private function open_with(Builder $trip, \Closure $state): Builder
+    {
         return $trip->whereNotNull('approved_final_at')->whereNull('canceled_at')->whereNull('rejected_at')->whereNull('finished_at')
             ->where(fn (Builder $q): Builder => $q->whereHas('transports', $state)->orWhereHas('hotels', $state));
     }
@@ -118,9 +130,26 @@ class DinasListQueryService
     {
         $table = $row->getModel()->getTable();
         $row->whereNull($table.'.canceled_at');
+        // a rental car has no Book step: not booked yet = ready to issue
+        $rental = $row->getModel() instanceof TrnDinasTransportModel;
         if ($state === 'not_booked') {
+            return $row->whereNull($table.'.booking_at')->when($rental, fn (Builder $q): Builder => $q
+                ->where(fn (Builder $w): Builder => $w->whereNull($table.'.kode_transport_type')->orWhere($table.'.kode_transport_type', '!=', 'RENTAL')));
+        }
+        if ($state === 'not_arranged') {
             return $row->whereNull($table.'.booking_at');
         }
+        if ($state === 'accepted_awaiting_issue' && $rental) {
+            return $row->where(fn (Builder $q): Builder => $q
+                ->where(fn (Builder $w): Builder => $w->whereNull($table.'.booking_at')->where($table.'.kode_transport_type', 'RENTAL'))
+                ->orWhere(fn (Builder $w): Builder => $this->booked_state($w, $table, $state)));
+        }
+
+        return $this->booked_state($row, $table, $state);
+    }
+
+    private function booked_state(Builder $row, string $table, string $state): Builder
+    {
         $row->whereNotNull($table.'.booking_at');
         $round = fn (string ...$status): \Closure => fn (Builder $q): Builder => $q->whereHas('current_round', fn (Builder $r): Builder => $r->whereIn('confirmation_status', $status));
         if ($state === 'waiting_acceptance') {

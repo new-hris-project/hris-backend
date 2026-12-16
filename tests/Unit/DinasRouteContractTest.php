@@ -36,6 +36,8 @@ class DinasRouteContractTest extends TestCase
             'PATCH book_dinas_transport' => $a.'book',
             'PATCH replace_dinas_hotel_offer' => $a.'book',
             'PATCH generate_gl_dinas_hotel' => $a.'book',
+            'POST dinas_hotel_gl_send' => $a.'book',
+            'PATCH dinas_hotel_price' => $a.'issue',
             'PATCH issued_dinas_hotel_passenger' => $a.'issue',
             'PATCH dinas_transport_passenger_fee' => $a.'issue',
             'DELETE dinas_transport' => $a.'cancel',

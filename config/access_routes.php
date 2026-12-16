@@ -699,6 +699,11 @@ $routes = [
     'PATCH book_dinas_transport' => 'hris_web.om.ess_transport_accommodation.book',
     'PATCH book_dinas_hotel' => 'hris_web.om.ess_transport_accommodation.book',
     'PATCH assign_dinas_hotel_rooms' => 'hris_web.om.ess_transport_accommodation.create_room',
+    // partner hotels (15-12-2026): the Guarantee Letter books the hotel, the price follows from its invoice
+    'GET dinas_hotel_gl' => 'hris_web.om.ess_transport_accommodation.book',
+    'POST dinas_hotel_gl_preview' => 'hris_web.om.ess_transport_accommodation.book',
+    'POST dinas_hotel_gl_send' => 'hris_web.om.ess_transport_accommodation.book',
+    'PATCH dinas_hotel_price' => 'hris_web.om.ess_transport_accommodation.issue',
     'PATCH generate_gl_dinas_hotel' => 'hris_web.om.ess_transport_accommodation.book',
     'PATCH issued_dinas_transport_passenger' => 'hris_web.om.ess_transport_accommodation.issue',
     'PATCH issued_dinas_hotel_passenger' => 'hris_web.om.ess_transport_accommodation.issue',

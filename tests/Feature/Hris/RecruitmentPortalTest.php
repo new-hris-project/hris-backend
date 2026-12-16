@@ -127,11 +127,13 @@ class RecruitmentPortalTest extends HrisTestCase
             $this->api('PUT', 'recruitment-portal/candidates/CAND1/detail', ['jenis_kelamin' => 'P'])->assertOk();
             $this->api('POST', 'recruitment-portal/candidates/CAND1/families', ['nama' => 'Ayah'])->assertOk();
             $this->api('DELETE', 'recruitment-portal/candidates/CAND1/references/4')->assertOk();
+            $this->api('PUT', 'recruitment-portal/document-administrations/1/documents/2/data', ['data' => ['no_kk' => '1']])->assertOk();
         }
         $this->signIn('see')->assertOk();
         $this->api('GET', 'recruitment-portal/candidates/CAND1/detail')->assertOk();
         $this->api('PUT', 'recruitment-portal/candidates/CAND1/detail', ['jenis_kelamin' => 'P'])->assertStatus(403);
         $this->api('PUT', 'recruitment-portal/candidates/CAND1/trainings/2', ['subjek' => 'x'])->assertStatus(403);
+        $this->api('PUT', 'recruitment-portal/document-administrations/1/documents/2/data', ['data' => ['no_kk' => '1']])->assertStatus(403);
         // the CPDC right does not reach the steps of the process
         $this->signIn('pdc')->assertOk();
         $this->api('POST', 'recruitment-portal/candidates/CAND1/steps/screening/result', ['hasil' => 'passed'])->assertStatus(403);
