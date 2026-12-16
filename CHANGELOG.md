@@ -118,6 +118,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **wage-type:** Wage Type setup master (code, name, process Monthly Salary / THR & Bonus, tax category Regular / Irregular, payment order, default payment day) and payment per wage type
 - **business-trip:** record the rental car driver and drop the Guarantee Letter signature
 - **medical:** ask the diagnosis only for outpatient and inpatient claims
+- **business-trip:** Guarantee Letter number with the company code and the month of the request
 
 ### Changed
 

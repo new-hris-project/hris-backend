@@ -157,7 +157,7 @@ return [
     'dinas_hotel_room_type_not_offered' => 'The hotel does not offer this room type!',
     'dinas_room_flag_invalid' => ':field must be 0 or 1!',
     'dinas_rebook_before_new_gl' => 'Use rebook before generating another GL',
-    'dinas_company_initials_missing' => 'The company of this dinas has no initials, please ask HR',
+    'dinas_gl_company_missing' => 'The company of this dinas is not in the Company master, please ask HR',
     'dinas_gl_counter_missing' => 'Hotel GL counter has not been initialized',
     'dinas_arrival_time_invalid' => 'Arrival time must be a valid date and time after departure (YYYY-MM-DD HH:MM:SS)',
     'dinas_round_already_booked' => 'This round has already been booked; use rebook after supplier cancellation',

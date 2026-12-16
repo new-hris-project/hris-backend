@@ -157,7 +157,7 @@ return [
     'dinas_hotel_room_type_not_offered' => 'Hotel tidak menyediakan tipe kamar ini!',
     'dinas_room_flag_invalid' => ':field harus 0 atau 1!',
     'dinas_rebook_before_new_gl' => 'Gunakan pemesanan ulang sebelum membuat GL lagi',
-    'dinas_company_initials_missing' => 'Perusahaan pada dinas ini belum memiliki inisial, silakan hubungi HR',
+    'dinas_gl_company_missing' => 'Perusahaan pada dinas ini tidak ada di master Perusahaan, silakan hubungi HR',
     'dinas_gl_counter_missing' => 'Penghitung GL hotel belum diinisialisasi',
     'dinas_arrival_time_invalid' => 'Waktu tiba harus tanggal dan jam yang valid setelah keberangkatan (YYYY-MM-DD HH:MM:SS)',
     'dinas_round_already_booked' => 'Putaran ini sudah dipesan; gunakan pemesanan ulang setelah pembatalan supplier',

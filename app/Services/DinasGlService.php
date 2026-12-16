@@ -179,8 +179,8 @@ class DinasGlService
             ?? self::LAUNDRY[$row->check_in && $row->check_out && Carbon::parse($row->check_in)->diffInDays(Carbon::parse($row->check_out)) >= 3 ? 'company' : 'personal'])->all();
     }
 
-    /** Everything the letter prints. $gl = the checked form. $no_gl null = preview before the number exists. */
-    public function letter(TrnDinasHotelModel $row, TrnDinasNewModel $trip, string $nik, array $gl, ?string $no_gl, int $revision): array
+    /** Everything the letter prints. $gl = the checked form. A preview before the number exists has "(nomor urut)" in its place. */
+    public function letter(TrnDinasHotelModel $row, TrnDinasNewModel $trip, string $nik, array $gl, string $no_gl, int $revision): array
     {
         $letterhead = $this->letterhead($trip->kode_perusahaan);
         if ($letterhead === null) {
@@ -214,7 +214,7 @@ class DinasGlService
             }
         };
         $pdf->SetCreator('HRIS');
-        $pdf->SetTitle('Guarantee Letter Hotel'.($d['no_gl'] ? ' '.$d['no_gl'] : ''));
+        $pdf->SetTitle('Guarantee Letter Hotel'.' '.$d['no_gl']);
         $pdf->setPrintHeader(false);
         $pdf->setPrintFooter(false);
         $pdf->SetMargins(22, 14, 22);
@@ -243,7 +243,7 @@ class DinasGlService
             $pdf->SetFont('helvetica', '', 10);
         };
         $pdf->SetFont('helvetica', '', 10);
-        $line('Nomor', ($d['no_gl'] ?? '(dibuat saat dikirim)').($d['revisi'] > 0 ? '  (Revisi '.$d['revisi'].')' : ''));
+        $line('Nomor', $d['no_gl'].($d['revisi'] > 0 ? '  (Revisi '.$d['revisi'].')' : ''));
         $line('Perihal', 'Guarantee Letter Hotel');
         $pdf->Ln(4);
         $text('Kepada Yth,');

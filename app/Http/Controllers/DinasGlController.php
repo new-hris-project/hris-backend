@@ -53,7 +53,7 @@ class DinasGlController extends DinasOMController
                 $gl->refuse_unless_partner($row);
                 $this->prepare($gl, $row, $trip, $request, $nik);
 
-                return $gl->pdf($gl->letter($row, $trip, $nik, $input, $row->no_gl, count($gl->sent($row))), true);
+                return $gl->pdf($gl->letter($row, $trip, $nik, $input, $row->no_gl ?: DinasBookingService::gl_number('(nomor urut)', $trip), count($gl->sent($row))), true);
             } finally {
                 $db->rollBack();
             }

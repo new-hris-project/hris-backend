@@ -319,6 +319,8 @@ Hitungan awal SQL mentah (11-12-2026, perkiraan dengan grep):
 
 ## 9. Dampak ke tim Evan
 
+**AI rekan: sesudah `git pull`, baca `docs/PENAMBAHAN-FIELD-TIM-EVAN.md`.** Isinya daftar kolom baru, file SQL yang harus dijalankan, dan cara mengeceknya.
+
 - Time Management (commit HRIS 11-12: `TimeManagementController`, `Services/Hris/TimeManagement/*`, tabel `daily_*`) ~~membaca `ess_transaction.trn_shift` langsung~~. **Selesai 12-12-2026 (tim Evan):** shift, aktivitas dan Change Shift lewat api-ess `hris/time_masters`, `hris/time_rows`, `hris/shift_change` (`EssTimeData`); respons sama persis.
 - Semua FK lintas database di database tim Evan dibuang (bagian 2.3), termasuk `ess_transaction` → `ess_master`. Aplikasi harus mengecek NIK dan kode sendiri saat menyimpan.
 - `ess_master_api.generate_nik2` membaca `mst_biodata`, yang tidak ada di `ess_master`. Function ini sudah tidak bisa jalan di database lama juga. Perlu dicek apakah masih dipakai.
@@ -340,7 +342,8 @@ Hitungan awal SQL mentah (11-12-2026, perkiraan dengan grep):
 - 16-12-2026 (tim Evan): skrip struktur `database/full-api/10-*.sql` sampai `70-*.sql` sekarang ada di git (sebelumnya diabaikan `.gitignore`), diperbarui dari database `_api` yang berjalan, dan hanya membuat tabel yang belum ada. Cek tabel/kolom yang kurang: `database/full-api/check-structure.php` (hanya membaca). Panduan: `docs/PANDUAN-STRUKTUR-DATABASE-ESS-16-12-2026.md`, DISKUSI 54. File SQL harus jalan di MySQL 8.4 dan MariaDB.
 - 16-12-2026 (tim Evan): email dan push api-ess dan portal dikirim sesudah jawaban (`App\Support\AfterResponse` di masing-masing aplikasi); tombol Leave/Recruitment di HRIS ikut cepat. Server lokal `artisan serve` pakai `PHP_CLI_SERVER_WORKERS=4 --no-reload`. Detail: `hris-web-frontend/docs/QA-KECEPATAN-TOMBOL-MODUL-LAIN-16-12-2026.md`, DISKUSI 55.
 - 16-12-2026 (tim Evan): **7 kolom baru di `ess_transaction_api.trn_dinas_transport_passenger`**: 6 `rental_*` (data mobil dan driver, form Issue) dan `harga_tambahan` (Additional price). Jalankan `hris-ess-recruitment/api-employee-self-service/database/sql/2026_12_16_rental_car_driver.sql` (lokal rekan dan production) sebelum memakai kode ini. Detail: `hris-web-frontend/docs/QA-FORM-ISSUE-RENTAL-CAR-16-12-2026.md`, DISKUSI 57.
-- Aturan: setiap kolom/tabel baru tim Evan punya file SQL di `api-employee-self-service/database/sql/` dan dicatat di bagian ini.
+- 16-12-2026 (tim Evan): nomor Guarantee Letter = `<urut>/<kode perusahaan>-OM/<bulan romawi>/<tahun>`, bulan dan tahun dari tanggal trip diajukan. Skema tidak berubah. Detail: `hris-web-frontend/docs/QA-FORMAT-NOMOR-GL-16-12-2026.md`.
+- Aturan: setiap kolom/tabel baru tim Evan punya file SQL di `api-employee-self-service/database/sql/` dan dicatat di `docs/PENAMBAHAN-FIELD-TIM-EVAN.md` dan di bagian ini.
 - _Ditambah setiap ada perubahan yang menyentuh modul tim Evan._
 
 ---
