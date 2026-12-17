@@ -135,7 +135,7 @@ class PostingTest extends HrisTestCase
     public function test_other_income_takes_editable_items_and_one_performance_allowance(): void
     {
         $add = fn (string $item, string $period = '2026-11', string $no = 'E1') => $this->add('/ScreenSalaryAdjustment', ['periode' => $period, 'kode_komponen_gaji' => $item, 'upah' => '5'], $no);
-        $this->assertSame('I99 is not an Editable item: use Individual Salary Changes.', $add('I99')->assertStatus(422)->json('errors.kode_komponen_gaji.0'));
+        $this->assertSame('I99 is an Individual item: change it with Individual Salary Changes.', $add('I99')->assertStatus(422)->json('errors.kode_komponen_gaji.0'));
         $this->assertSame('I15 is not an Editable item: it is calculated by Leave Travel Allowance.', $add('I15')->assertStatus(422)->json('errors.kode_komponen_gaji.0'));
         $add('I08')->assertStatus(422);
         $add('I12')->assertStatus(201);
@@ -162,7 +162,7 @@ class PostingTest extends HrisTestCase
         $this->master('/komponen_gaji', 'D99', ['metode' => 'Individual', 'iod' => 'Deduction']);
         $this->employee('R1', ['employment_status' => 'Inactive', 'resign_date' => '2026-10-26']);
         $add = fn (string $item) => $this->add('/ScreenSalaryAdjustment', ['periode' => '2026-11', 'kode_komponen_gaji' => $item, 'upah' => '250000'], 'R1');
-        $this->assertSame('D99 is not an Editable item: use Individual Salary Changes.', $add('D99')->assertStatus(422)->json('errors.kode_komponen_gaji.0'));
+        $this->assertSame('D99 is an Individual item: change it with Individual Salary Changes.', $add('D99')->assertStatus(422)->json('errors.kode_komponen_gaji.0'));
         // someone who left is paid only after Monthly Salary Terminated Employee put him in the month (a wrong employee ID; the user, 12-12-2026)
         $this->assertStringContainsString('Monthly Salary Terminated Employee', $add('D97')->assertStatus(422)->json('errors.periode.0'));
         $r1 = DB::connection('hris')->table('employees')->where('employee_no', 'R1')->first();

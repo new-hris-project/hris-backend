@@ -16,8 +16,6 @@ class OtherIncomeModule extends Module
         $item = $this->master('/komponen_gaji', $code) ?? [];
         $method = (string) ($item['metode'] ?? '');
         $tp = $code === $this->policies->value('pay', 'tp_code');
-        // an Individual item with Monthly Upload Replaces = Yes: the upload replaces the current amount of that month (the user, 13-12-2026)
-        $replaces = strcasecmp($method, 'Individual') === 0 && ($item['upload_replaces'] ?? '') === 'Yes' && (string) ($item['sistem'] ?? '') === '';
         // an item calculated by THR (T01, T04 ...): the amount of the THR month replaces the formula of THR & Bonus for this employee, 0 =
         // no THR (the user, 13-12-2026: "diupload nol saja tanpa merubah setup THR"); the monthly payroll never pays it (Engine::monthly)
         $thr = strcasecmp((string) ($item['sistem'] ?? ''), 'THR') === 0;
@@ -28,8 +26,13 @@ class OtherIncomeModule extends Module
         if ($thr) {
             return [];
         }
-        if ($method !== 'Editable' && ! $tp && ! $replaces) {
+        // only Editable items, THR items and the performance allowance (the user, O-30, 17-12-2026): an Individual item is never
+        // uploaded, also not with Monthly Upload Replaces = Yes (retired; Other Income posted before keeps replacing, PayrollData)
+        if ($method !== 'Editable' && ! $tp) {
             $system = (string) ($item['sistem'] ?? '');
+            if ($system === '' && strcasecmp($method, 'Individual') === 0) {
+                return ['kode_komponen_gaji' => "$code is an Individual item: change it with Individual Salary Changes."];
+            }
             $use = $system !== '' ? ": it is calculated by $system" : (isset(self::WHERE[$method]) ? ': use '.self::WHERE[$method] : '');
 
             return ['kode_komponen_gaji' => "$code is not an Editable item$use."];

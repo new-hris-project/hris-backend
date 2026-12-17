@@ -210,8 +210,14 @@ class PayrollTest extends HrisTestCase
         $run = $this->generate()->assertOk()->json('data.id');
         $this->assertSame(2000000, $item($run));
         $this->act($run, 'ungenerate')->assertOk();
-        // cut this month: the upload is paid instead, the decision keeps the current 2.000.000 for the next months
+        // O-30 (17-12-2026): an Individual item is no longer uploaded, also not with Monthly Upload Replaces = Yes
+        $this->api('POST', 'transactions', ['type' => '/ScreenSalaryAdjustment', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
+            'data' => ['periode' => '2026-11', 'kode_komponen_gaji' => 'I32', 'upah' => '1500000']])->assertStatus(422)
+            ->assertJsonPath('errors.kode_komponen_gaji.0', 'I32 is an Individual item: change it with Individual Salary Changes.');
+        // an upload posted before keeps replacing it: the decision keeps the current 2.000.000 for the next months
+        $this->master('/komponen_gaji', 'I32', ['metode' => 'Editable', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No', 'type' => 'Non Upah']);
         $this->income(DB::connection('hris')->table('employees')->where('employee_no', 'E1')->value('id'), '1500000', 'I32');
+        $this->master('/komponen_gaji', 'I32', ['metode' => 'Individual', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No', 'type' => 'Non Upah', 'upload_replaces' => 'Yes']);
         $this->assertSame(1500000, $item($this->generate()->assertOk()->json('data.id')));
         $this->assertSame(2000000, $item($this->generate('2026-12')->assertOk()->json('data.id')));
         // the THR tax of the month takes the month without its upload items (the user, 13-12-2026: "Ya, tanpa upload")
