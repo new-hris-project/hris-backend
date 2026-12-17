@@ -315,6 +315,8 @@ Route::middleware('hris.session')->group(function () {
         Route::where(['id' => '[0-9]+', 'record' => '[0-9]+', 'kind' => '[A-Z_]+'])->group(function () {
             Route::get('employees/{id}/records/{kind}', [EmployeeRecordController::class, 'index']);
             Route::get('employees/{id}/records/{kind}/months', [EmployeeRecordController::class, 'months']);
+            // what a waiting Personal Data Change changes in PPh-21 Employee Define (UAT 16-12-2026)
+            Route::get('employees/{id}/records-pending', [EmployeeRecordController::class, 'pending']);
             // the BU / NPP and template of a BPJS membership by the mapping (UAT 13-12-2026)
             Route::get('employees/{id}/records/{kind}/mapping', [EmployeeRecordController::class, 'mapping']);
             Route::post('employees/{id}/records/{kind}', [EmployeeRecordController::class, 'store']);

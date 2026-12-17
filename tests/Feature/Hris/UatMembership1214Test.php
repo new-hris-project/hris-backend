@@ -46,7 +46,7 @@ class UatMembership1214Test extends HrisTestCase
         $health = $this->record($emp, 'BPJS_HEALTH', ['is_member' => true, 'code' => 'BK1', 'effective_to' => '2026-11-30']);
         $tk = $this->record($emp, 'BPJS_EMPLOYMENT', ['is_member' => true, 'effective_to' => '2026-11-30']);
         $u = "employees/$emp/records";
-        $msg = 'This employee is inactive. Only the PPh Method End Date can be changed.';
+        $msg = 'This employee is inactive. Only the PPh End Date can be changed.';
         $this->api('POST', "$u/PTKP", ['data' => ['code' => 'K/0', 'effective_from' => '2026-12-01']])->assertStatus(409)->assertJsonPath('code', 'INACTIVE')->assertJsonPath('message', $msg);
         $this->api('PUT', "$u/PTKP/$ptkp", ['version' => 1, 'is_active' => true, 'data' => ['code' => 'K/0']])->assertStatus(409)->assertJsonPath('code', 'INACTIVE');
         $this->api('POST', "$u/LINK_PAYROLL", ['data' => ['code' => 'Yes', 'effective_from' => '2026-12-01']])->assertStatus(409)->assertJsonPath('code', 'INACTIVE');

@@ -216,6 +216,28 @@ class EmployeeRecordController extends HrisController
     }
 
     /**
+     * What the waiting Personal Data Change of the employee changes in PPh-21 Employee Define (UAT 16-12-2026: a saved PPh End
+     * Date looked lost while it waited for approval): {number, status, rows: [{kind, op, row_id, data}], fields: {column: to}}.
+     */
+    public function pending(Request $request, string $id)
+    {
+        $this->may($request, 'PPH_TEMPLATE');
+        $e = $this->employee($request, (int) $id);
+        $w = $this->db()->table('personal_data_changes')->where('employee_id', $e->id)->whereIn('status', ['Open', 'Approved'])->orderByDesc('id')->first();
+        $rows = [];
+        $fields = [];
+        foreach ($w ? (json_decode((string) $this->sensitive->open('personal_data_change:'.$e->id, $w->changes_encrypted), true) ?: []) : [] as $c) {
+            if (($c['field'] ?? '') === '__row' && in_array($c['kind'] ?? '', ['PTKP', 'PPH_TEMPLATE', 'KPP', 'LINK_PAYROLL'], true)) {
+                $rows[] = ['kind' => $c['kind'], 'op' => $c['op'], 'row_id' => $c['row_id'] ?? null, 'data' => $c['data'] ?? []];
+            } elseif (($c['field'] ?? '') === '__employee' && in_array($c['column'] ?? '', ['ktp_as_npwp', 'tax_number'], true)) {
+                $fields[$c['column']] = $c['to'];
+            }
+        }
+
+        return $this->ok(['number' => $w?->number, 'status' => $w?->status, 'rows' => $rows, 'fields' => (object) $fields]);
+    }
+
+    /**
      * The record of each month of a year by the rule of the payroll (PayrollData::pick: the last record that starts on or
      * before the last day of the month), with the salary result of that month (UAT 09-12-2026).
      */
@@ -504,7 +526,7 @@ class EmployeeRecordController extends HrisController
             }
         }
         throw new HrisStop(409, 'INACTIVE', str_starts_with($kind, 'BPJS_') ? 'This employee is inactive. The BPJS membership cannot be changed.'
-            : 'This employee is inactive. Only the PPh Method End Date can be changed.');
+            : 'This employee is inactive. Only the PPh End Date can be changed.');
     }
 
     private function notPrepared(object $e, object $old): void

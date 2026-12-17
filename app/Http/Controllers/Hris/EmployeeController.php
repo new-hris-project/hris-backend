@@ -29,7 +29,7 @@ class EmployeeController extends HrisController
 
     private const MORE = ['previous_employee_no', 'grade_code', 'cost_center_code', 'homebase_code', 'point_of_hire_code', 'start_date', 'contract_start', 'contract_end',
         'termination_code', 'gender', 'birth_date', 'birth_place', 'marital_status_code', 'religion_code', 'ethnicity_code', 'nationality_code', 'blood_type',
-        'work_email', 'personal_email', 'phone_1', 'phone_2', 'home_phone', 'id_card_address', 'domicile_address', 'postal_code'];
+        'work_email', 'personal_email', 'phone_1', 'phone_2', 'home_phone', 'id_card_address', 'domicile_address', 'postal_code', 'tax_address'];
 
     private const NAMES = ['company_code' => '/perusahaan', 'department_code' => '/department', 'job_title_code' => '/posisi', 'job_level_code' => '/tingkat_jabatan',
         'employee_type_code' => '/tipe_karyawan', 'physical_location_code' => '/lokasi', 'payroll_location_code' => '/lokasi',

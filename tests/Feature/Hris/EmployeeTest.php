@@ -262,7 +262,8 @@ class EmployeeTest extends HrisTestCase
         $this->posted($put(['birth_place' => 'Kota'], 2));
         $this->assertSame('1234', DB::connection('hris')->table('employees')->where('id', $id)->value('tax_number_last4'));
         $this->api('POST', "employees/$id/reveal")->assertOk()->assertJsonPath('data.value', '01.234.567.8-901.234');
-        $r = $this->posted($put(['tax_number' => ''], 3));
+        // an NPWP is cleared together with KTP as NPWP = Yes (KTP as NPWP = No needs an NPWP, UAT 16-12-2026)
+        $r = $this->posted($put(['tax_number' => '', 'ktp_as_npwp' => 'Yes'], 3));
         $this->assertSame('••••1234', collect($this->shown($r))->firstWhere('field', 'tax_number')['from']);
         $this->assertNull($this->fresh($id)['employee']['tax_number']);
         $all = json_encode([DB::connection('hris')->table('employees')->get(), DB::connection('hris')->table('audit_logs')->get(), DB::connection('hris')->table('personal_data_changes')->get()]);

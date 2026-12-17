@@ -137,6 +137,12 @@ class PdcChange
         if (array_key_exists('nationality_code', $data) || array_key_exists('is_foreign_worker', $data)) {
             $data['is_foreign_worker'] = Nationality::isForeign($data['nationality_code'] ?? '', ($data['is_foreign_worker'] ?? $old['is_foreign_worker']) === 'Yes') ? 'Yes' : 'No';
         }
+        // KTP as NPWP = No: the employee has an own NPWP (e.g. an expatriate) that is filled (UAT 16-12-2026); checked when either changes
+        $npwp0 = (string) ($this->sensitive->open('employee:tax_number', $e->tax_number_encrypted) ?? '');
+        $npwp = array_key_exists('tax_number', $data) ? (string) $data['tax_number'] : $npwp0;
+        if (($data['ktp_as_npwp'] ?? '') === 'No' && $npwp === '' && ($old['ktp_as_npwp'] !== 'No' || $npwp0 !== '')) {
+            throw ValidationException::withMessages(['tax_number' => ['Fill the NPWP: KTP as NPWP is No.']]);
+        }
         $items = [];
         foreach ($data as $k => $to) {
             $from = $k === 'tax_number' ? (string) ($this->sensitive->open('employee:tax_number', $e->tax_number_encrypted) ?? '') : (string) ($old[$k] ?? '');
