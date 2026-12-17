@@ -38,6 +38,7 @@ use App\Models\TemplateMedicalModel;
 use App\Models\Compat\TingkatJabatanModel;
 use App\Models\Compat\TipeKaryawanModel;
 use App\Models\TrnIzinDetailModel;
+use App\Models\TrnMedicalDetailModel;
 use App\Models\TrnMedicalModel;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -2076,7 +2077,11 @@ class ESSInputController extends BaseController
     {
         return match ($master) {
             'activity' => [ActivityModel::class, 'Activity', 'kode', [[TrnIzinDetailModel::class, 'kode_activity', 'trn_izin_detail']], null],
-            'expense' => [ExpenseModel::class, 'Expense', 'kode', [[TemplateMedicalExpenseModel::class, 'kode_expense', 'mst_template_medical_expense']], null],
+            // claims point at it without a foreign key in the _api databases: deleting it would leave them without the expense name
+            'expense' => [ExpenseModel::class, 'Expense', 'kode', [
+                [TemplateMedicalExpenseModel::class, 'kode_expense', 'mst_template_medical_expense'],
+                [TrnMedicalDetailModel::class, 'kode_expense', 'trn_medical_detail'],
+            ], null],
             'hotel' => [HotelModel::class, 'Hotel', 'kode', [], [MstHotelRoomTypeModel::class, 'kode_hotel', 'mst_hotel_room_type']],
             'kelas_kamar' => [KelasKamarModel::class, 'Kelas kamar', 'kode', [], null],
             'medical_plafon' => [MedicalPlafonModel::class, 'Medical plafon', 'id', [], null],

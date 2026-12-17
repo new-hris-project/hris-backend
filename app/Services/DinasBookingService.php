@@ -335,7 +335,8 @@ class DinasBookingService
         }
     }
 
-    // GL number for the email to the hotel: "<no_gl_urut>/<company inisial>-OM/<roman month>/<year>", e.g. 12/FRL-OM/XI/2026. Made once and
+    // GL number: "<no_gl_urut>/<company code of the requester>-OM/<roman month>/<year>", month and year of the trip request (the user,
+    // 16-12-2026), e.g. 12/J05-OM/XII/2026. Made once and
     // never changed, so a repeat call returns the stored one. no_gl_urut is one global counter (never resets, cancelled rows keep
     // theirs): the current max row is locked until the transaction ends so two OMs cannot take the same number (the unique key
     // is the backstop). The caller holds the lock on $row and runs this inside a transaction.
@@ -351,14 +352,8 @@ class DinasBookingService
             return ['no_gl' => $round->no_gl, 'no_gl_urut' => $round->no_gl_urut];
         }
         $this->refuse_unless_rooms_typed($row);
-        $inisial = PerusahaanModel::where('kode', $trip->kode_perusahaan)->value('inisial');
-        // full-api: the HRIS company master has no initials yet; LegacySync filled mst_perusahaan.inisial with the company
-        // code, so the code is used (the same as the portal), until HRIS keeps initials of its own
-        if (($inisial === null || $inisial === '') && PerusahaanModel::where('kode', $trip->kode_perusahaan)->exists()) {
-            $inisial = (string) $trip->kode_perusahaan;
-        }
-        if ($inisial === null || $inisial === '') {
-            throw DinasRefusal::key('company_initials_missing');
+        if (! PerusahaanModel::where('kode', (string) $trip->kode_perusahaan)->exists()) {
+            throw DinasRefusal::key('gl_company_missing');
         }
         // The singleton exists from SQL installation, so even the first allocation has a real row to lock.
         $counter = \App\Models\TrnDinasGlCounterModel::where('nama', 'hotel_gl')->lockForUpdate()->first();
@@ -369,7 +364,7 @@ class DinasBookingService
         $counter->updated_at = Carbon::now();
         $counter->save();
         $round->no_gl_urut = $counter->last_value;
-        $round->no_gl = $round->no_gl_urut.'/'.$inisial.'-OM/'.$this->roman_month((int) Carbon::now()->format('n')).'/'.Carbon::now()->format('Y');
+        $round->no_gl = self::gl_number((string) $round->no_gl_urut, $trip);
         $round->gl_at = Carbon::now();
         $round->gl_by = $by;
         $round->updated_by = $by;
@@ -379,7 +374,7 @@ class DinasBookingService
         return ['no_gl' => $round->no_gl, 'no_gl_urut' => $round->no_gl_urut];
     }
 
-    // Only a partner hotel has a Guarantee Letter. The GL number is made as soon as every room has a type. A refusal here (rooms still untyped, company without initials) must not
+    // Only a partner hotel has a Guarantee Letter. The GL number is made as soon as every room has a type. A refusal here (rooms still untyped, company not in the master) must not
     // fail the room change that triggered it; generate_gl_dinas_hotel still answers with the reason.
     public function generate_gl_when_ready(TrnDinasHotelModel $row, TrnDinasNewModel $trip, string $by): void
     {
@@ -407,9 +402,12 @@ class DinasBookingService
         $row->save();
     }
 
-    private function roman_month(int $month): string
+    public static function gl_number(string $sequence, TrnDinasNewModel $trip): string
     {
-        return ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'][$month - 1];
+        $requested = Carbon::parse($trip->created_at ?? Carbon::now());
+        $month = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'][$requested->month - 1];
+
+        return $sequence.'/'.$trip->kode_perusahaan.'-OM/'.$month.'/'.$requested->year;
     }
 
     // First supplier booking publishes a pending offer. Replacement is a distinct guarded operation.
@@ -501,7 +499,8 @@ class DinasBookingService
 
     // $number_column: nomor_tiket (transport) or nomor_booking (hotel). $path null keeps the current file.
     // $kode_travel_agent / $travel_agent_text: the travel agent OM chose or typed at Issue (see agent_pair); empty keeps the one saved at Book.
-    public function issue(TrnDinasTransportPassengerModel|TrnDinasHotelPassengerModel $row_passenger, string $number_column, string $number, int $harga, ?string $path, string $by, array $finance = [], ?string $kode_travel_agent = null, ?string $travel_agent_text = null, ?string $operator_text = null, ?string $kode_operator = null): void
+    // $harga null: a rental car issued before its price is known; the realisation then asks for it (the user, 16-12-2026).
+    public function issue(TrnDinasTransportPassengerModel|TrnDinasHotelPassengerModel $row_passenger, string $number_column, string $number, ?int $harga, ?string $path, string $by, array $finance = [], ?string $kode_travel_agent = null, ?string $travel_agent_text = null, ?string $operator_text = null, ?string $kode_operator = null): void
     {
         $parent = $row_passenger instanceof TrnDinasTransportPassengerModel ? $row_passenger->transport : $row_passenger->hotel;
         if ((new DinasRescheduleService())->active($parent)) {

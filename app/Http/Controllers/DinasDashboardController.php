@@ -25,7 +25,7 @@ use Illuminate\Support\Facades\DB;
  *  - now (not tied to the period): trips on the road today, the OM work queues, departures in the next 7 days, lines issued
  *    and not realised yet;
  *  - the period: trips that start in it (pipeline), and money: every issued ticket / hotel guest whose issued_at is in it
- *    (harga, plus laundry for hotels; harga is the final price once realised, like the Purchase Report).
+ *    (harga, plus laundry for hotels and the additional price of a rental car; harga is the final price once realised, like the Purchase Report).
  * Same trips as the O.M. list. Copied from api-hris 20be3777 without its data scope filter (hris-backend has none).
  */
 class DinasDashboardController extends BaseController
@@ -94,10 +94,10 @@ class DinasDashboardController extends BaseController
             ];
             $select = array_merge($select, $kind === 'ticket'
                 ? ["$row.departure_at", "$row.origin_location", "$row.destination_location", "$row.origin_text", "$row.destination_text",
-                    DB::raw('0 as biaya_laundry'), DB::raw('null as kode_hotel'), DB::raw('null as hotel_lainnya'),
+                    DB::raw('0 as biaya_laundry'), "$link.harga_tambahan", DB::raw('null as kode_hotel'), DB::raw('null as hotel_lainnya'),
                     DB::raw('null as check_in'), DB::raw('null as check_out')]
                 : [DB::raw('null as departure_at'), DB::raw('null as origin_location'), DB::raw('null as destination_location'),
-                    DB::raw('null as origin_text'), DB::raw('null as destination_text'), "$link.biaya_laundry", "$row.kode_hotel",
+                    DB::raw('null as origin_text'), DB::raw('null as destination_text'), "$link.biaya_laundry", DB::raw('0 as harga_tambahan'), "$row.kode_hotel",
                     "$row.hotel_lainnya", "$row.check_in", "$row.check_out"]);
             $rows = DB::connection('ess_transaction')->table($link)
                 ->join($row, "$row.id", '=', "$link.$fk")
@@ -111,7 +111,7 @@ class DinasDashboardController extends BaseController
                 ->get($select);
             foreach ($rows as $r) {
                 $r->kind = $kind;
-                $r->amount = (int) $r->harga + (int) $r->biaya_laundry;
+                $r->amount = (int) $r->harga + (int) $r->biaya_laundry + (int) $r->harga_tambahan;
                 $r->traveller = $r->kode_candidate !== null ? 'candidate' : ((int) $r->employee_travels === 0 ? 'guest' : 'employee');
                 $lines->push($r);
             }
@@ -395,7 +395,7 @@ class DinasDashboardController extends BaseController
         foreach ([[TrnDinasTransportPassengerModel::class, 'transport'], [TrnDinasHotelPassengerModel::class, 'hotel']] as [$class, $rel]) {
             $open = $open->concat($class::query()->whereNotNull('issued_at')->whereNull('tanggal_realisasi')
                 ->whereHas($rel.'.leg', fn ($q) => $q->whereIn('id_dinas', $tripIds->toBase()))
-                ->get(['issued_at', 'harga']));
+                ->get($rel === 'transport' ? ['issued_at', 'harga', 'harga_tambahan'] : ['issued_at', 'harga']));
         }
         $oldest = $open->min('issued_at');
         $cancel = TrnDinasCancellationModel::query()->whereIn('id_dinas', $tripIds->toBase())
@@ -412,7 +412,7 @@ class DinasDashboardController extends BaseController
         return [
             'not_realised' => [
                 'lines' => $open->count(),
-                'amount' => (int) $open->sum('harga'),
+                'amount' => (int) $open->sum('harga') + (int) $open->sum('harga_tambahan'),
                 'oldest_days' => $oldest ? (int) abs(Carbon::parse($oldest)->startOfDay()->diffInDays(Carbon::today())) : null,
             ],
             'cancellations' => [

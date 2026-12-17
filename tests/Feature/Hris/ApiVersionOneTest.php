@@ -249,6 +249,52 @@ class ApiVersionOneTest extends HrisTestCase
         $this->assertSame(1, $db->table('employee_assignments')->where('employee_id', $me)->where('type', 'PTKP')->count());
     }
 
+    /** Team Evan, 16-12-2026: the proof goes with the request; HR opens it from Personal Data Change, and a refused request keeps no file. */
+    public function test_a_ptkp_change_from_ess_keeps_its_files_and_a_family_member(): void
+    {
+        $db = DB::connection('hris');
+        $me = (int) $db->table('employees')->where('employee_no', '9900000001')->value('id');
+        $png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+        $send = fn (array $changes, array $files) => $this->v1('api-ess', 'POST', 'personal-data-changes',
+            ['employee_no' => '9900000001', 'requested_by' => '9900000001', 'changes' => $changes, 'attachments' => $files]);
+        $ptkp = ['section' => 'ptkp', 'action' => 'add', 'row' => ['code' => 'K/1']];
+        $disk = \App\Services\Hris\AttachmentStore::disk();
+        $before = count($disk->files());
+
+        $send([$ptkp], [['name' => 'kk.jpg', 'content' => $png], ['name' => 'virus.pdf', 'content' => base64_encode('not a pdf')]])->assertStatus(422)->assertJsonPath('error.code', 'FILE');
+        $send([$ptkp], array_fill(0, 4, ['name' => 'kk.png', 'content' => $png]))->assertStatus(422);
+        $this->assertSame([0, 0, $before], [$db->table('attachments')->where('employee_id', $me)->count(), $db->table('personal_data_changes')->where('employee_id', $me)->count(), count($disk->files())]);
+
+        $db->table('master_records')->insert(['collection' => '/family_relation', 'record_key' => 'QSP', 'name' => 'QA Spouse', 'status' => 'Active', 'data' => '{}', 'created_at' => now()]);
+        $send([$ptkp, ['section' => 'family', 'action' => 'add', 'row' => ['rel' => 'QA Spouse', 'nama' => 'Person Two', 'jk' => 'Female', 'tgl' => '1995-02-03']]],
+            [['name' => 'KK | 2026 · #9.png', 'content' => $png], ['name' => str_repeat('a', 90).'.png', 'content' => $png]])->assertStatus(201);
+        $files = $db->table('attachments')->where('employee_id', $me)->orderBy('id')->get();
+        $row = $db->table('personal_data_changes')->where('employee_id', $me)->first();
+        $this->assertSame(['Open', 'KK 2026 9.png · 1 KB · #'.$files[0]->id.' | '.str_repeat('a', 41).'.png · 1 KB · #'.$files[1]->id], [$row->status, $row->document]);
+        $this->v1('api-ess', 'GET', 'personal-data-changes?employee_no=9900000001')->assertOk()->assertJsonPath('data.0.documents', ['KK 2026 9.png', str_repeat('a', 41).'.png'])
+            ->assertJsonPath('data.0.changes.0.kind', 'PTKP')->assertJsonPath('data.0.changes.1.section', 'family')->assertJsonMissingPath('data.0.document');
+
+        // a later change joins the open request: its file is added, the first ones stay
+        $send([['section' => 'family', 'action' => 'add', 'row' => ['rel' => 'QA Spouse', 'nama' => 'Person Three', 'tgl' => '2020-02-03']]], [['name' => 'b.png', 'content' => $png]])->assertStatus(201);
+        $this->assertCount(3, explode(' | ', $db->table('personal_data_changes')->where('id', $row->id)->value('document')));
+        $this->assertNull(\App\Services\Hris\PdcChange::documents(null, ''));
+        $this->assertSame('file · #12 | file · #13', \App\Services\Hris\PdcChange::documents(str_repeat('x', 200).' · #12', str_repeat('y', 200).' · #13'));
+
+        // who decides the request opens its proof without Personal Data Center; another file of the employee stays closed
+        $other = $db->table('attachments')->insertGetId(array_diff_key(['storage_key' => 'qa-other', 'category' => 'KTP'] + (array) $files[0], ['id' => 1]));
+        $this->account('pdcuser', $this->group('PDC', 'Ordinary', ['/personal_data_change' => ['Approve']]));
+        $this->signIn('pdcuser')->assertOk();
+        $this->assertSame($png, $this->api('GET', 'attachments/'.$files[0]->id)->assertOk()->json('data.content'));
+        $this->api('GET', 'attachments/'.$other)->assertStatus(403);
+        $this->account('nomenu', $this->group('NOM', 'Ordinary', ['/leave_schedule' => []]));
+        $this->signIn('nomenu')->assertOk();
+        $this->api('GET', 'attachments/'.$files[0]->id)->assertStatus(403);
+        $db->table('attachments')->where('id', $other)->delete();
+        foreach ($db->table('attachments')->where('employee_id', $me)->pluck('storage_key') as $k) {
+            \App\Services\Hris\AttachmentStore::forget($k);
+        }
+    }
+
     public function test_limit_per_minute_and_the_call_log(): void
     {
         Artisan::call('hris:api-client', ['name' => 'psikotes', '--rate' => 2]);

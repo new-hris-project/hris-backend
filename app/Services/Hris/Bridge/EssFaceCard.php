@@ -20,8 +20,8 @@ use Throwable;
  * experience. The rows keep the shapes mobile ESS already reads (the sync/* packages of api-employee-self-service).
  *
  * Who sees whom (the user, 10-12-2026): everyone of the user's data scope when an HRIS user of the employee opens the
- * Facecard menu (an administrator too); otherwise the employee and the people below them (HRIS manager, or the ESS
- * superiors nik_superior_01/_02, as DirectSuperior). Only active employees, except the employee themself.
+ * Facecard menu (an administrator too); otherwise the employee and the people below them (employees.manager_employee_id,
+ * at any depth). Only active employees, except the employee themself.
  */
 class EssFaceCard
 {
@@ -275,7 +275,7 @@ class EssFaceCard
         return null;
     }
 
-    /** @return list<int> the viewer and everyone below them: HRIS manager, or the ESS superiors (as DirectSuperior) */
+    /** @return list<int> the viewer and everyone below them, by the HRIS manager at any depth */
     private function team(): array
     {
         $db = DB::connection('hris');
@@ -285,34 +285,8 @@ class EssFaceCard
             $wave = array_values(array_diff($db->table('employees')->whereIn('manager_employee_id', $wave)->pluck('id')->map(fn ($x) => (int) $x)->all(), $ids));
             $ids = array_merge($ids, $wave);
         }
-        $niks = $this->essTeam((string) $this->viewer->employee_no);
-        if ($niks) {
-            $ids = array_merge($ids, $db->table('employees')->whereIn('employee_no', $niks)->pluck('id')->map(fn ($x) => (int) $x)->all());
-        }
 
-        return array_values(array_unique($ids));
-    }
-
-    /** @return list<string> the NIKs below the employee in ESS (nik_superior_01 / _02), none when the bridge cannot read them */
-    private function essTeam(string $nik): array
-    {
-        if ($nik === '' || ! config('hris_bridge.enabled') || ! config('hris_bridge.users_connection')) {
-            return [];
-        }
-        try {
-            $t = config('hris_bridge.superiors_table');
-            // UNION (not UNION ALL) drops repeated rows, so a loop in the superior data cannot recurse forever
-            $rows = DB::connection(config('hris_bridge.users_connection'))->select("WITH RECURSIVE team AS (
-                SELECT nik FROM {$t} WHERE nik_superior_01 = ? OR nik_superior_02 = ?
-                UNION SELECT b.nik FROM {$t} b INNER JOIN team x ON b.nik_superior_01 = x.nik OR b.nik_superior_02 = x.nik
-            ) SELECT nik FROM team WHERE nik <> ?", [$nik, $nik, $nik]);
-
-            return array_map(fn ($r) => (string) $r->nik, $rows);
-        } catch (Throwable $e) {
-            Log::warning('Face Card: the ESS superiors cannot be read: '.$e::class);
-
-            return [];
-        }
+        return $ids;
     }
 
     /** @return array<string, string> master code => name */

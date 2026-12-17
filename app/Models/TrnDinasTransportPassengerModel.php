@@ -12,6 +12,7 @@ class TrnDinasTransportPassengerModel extends ParentModel
 
     protected $casts = [
         'harga' => 'integer',
+        'harga_tambahan' => 'integer',
     ];
 
     public function __construct()

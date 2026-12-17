@@ -3,17 +3,16 @@
 namespace App\Http\Controllers\Hris;
 
 use App\Services\Hris\AccessService;
+use App\Services\Hris\AttachmentStore;
 use App\Services\Hris\AuditService;
 use App\Services\Hris\EmployeeScope;
 use App\Services\Hris\HrisTime;
-use App\Services\Hris\PolicyService;
+use App\Services\Hris\PdcChange;
 use App\Services\Hris\SalaryVault;
 use App\Services\Hris\SchemaService;
 use App\Services\Hris\SensitiveData;
 use App\Services\Hris\SessionService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 
 /**
  * Files of an employee or a transaction. The content is checked (not the name), encrypted, and kept outside the web
@@ -21,10 +20,8 @@ use Illuminate\Support\Str;
  */
 class AttachmentController extends HrisController
 {
-    private const TYPES = ['PDF' => 'application/pdf', 'JPG' => 'image/jpeg', 'PNG' => 'image/png'];
-
     public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private EmployeeScope $scope, private SchemaService $schema,
-        private PolicyService $policies, private SalaryVault $vault, private SensitiveData $sensitive)
+        private AttachmentStore $files, private SalaryVault $vault, private SensitiveData $sensitive)
     {
         parent::__construct($sessions, $audit, $access);
     }
@@ -48,33 +45,21 @@ class AttachmentController extends HrisController
             'content' => ['required', 'string'],
         ]);
         $employee = $this->owner($request, $v['owner_type'], (int) $v['owner_id'], 'Edit');
-        $content = base64_decode($v['content'], true);
-        $limit = max(0.1, min(10, (float) ($this->policies->value('emp', 'doc_max_mb') ?: 2)));
-        if ($content === false || $content === '' || strlen($content) > $limit * 1024 * 1024) {
-            throw new HrisStop(422, 'FILE', "Choose a file of at most $limit MB.");
-        }
-        $allowed = array_map(fn ($x) => strtoupper(trim($x)), explode(',', (string) ($this->policies->value('emp', 'doc_types') ?: 'PDF,JPG,PNG')));
-        $type = array_search((new \finfo(FILEINFO_MIME_TYPE))->buffer($content), self::TYPES, true);
-        if ($type === false || ! in_array($type, $allowed, true)) {
-            throw new HrisStop(422, 'FILE', 'This type of file is not allowed. Use: '.implode(', ', array_intersect($allowed, array_keys(self::TYPES))).'.');
-        }
+        [$content, $type] = $this->files->checked($v['content']);
         $me = $this->user($request);
-        $key = (string) Str::uuid();
-        // no folders or control characters in the name that is shown later
-        $name = trim(preg_replace('/[\x00-\x1f\x7f\/\\\\:*?"<>|]+/u', ' ', $v['name'])) ?: 'file';
-        $disk = Storage::build(['driver' => 'local', 'root' => storage_path('hris-files'), 'throw' => true]);
-        $disk->put($key, $this->sensitive->seal('attachment:'.$key, base64_encode($content))['encrypted']);
+        $key = null;
         try {
-            return $this->ok($this->atomic(function () use ($v, $employee, $key, $name, $type, $content, $me) {
-                $id = $this->db()->table('attachments')->insertGetId(['owner_type' => $v['owner_type'], 'owner_id' => $v['owner_id'], 'employee_id' => $employee, 'category' => $v['category'] ?? null,
-                    'file_name_encrypted' => $this->vault->seal(SalaryVault::purpose('attachments.file_name', $key), $name), 'mime_type' => self::TYPES[$type], 'size' => strlen($content),
-                    'storage_key' => $key, 'content_hash' => hash_hmac('sha256', $content, 'attachment|'.config('hris.hash_key')), 'is_active' => true, 'created_at' => HrisTime::now(), 'created_by' => $me->id]);
-                $this->log($me, 'Add', $v['owner_type'], (int) $v['owner_id'], $id);
+            return $this->ok($this->atomic(function () use ($v, $employee, $type, $content, $me, &$key) {
+                $a = $this->files->save($v['owner_type'], (int) $v['owner_id'], $employee, $v['category'] ?? null, $v['name'], $content, $type, $me->id);
+                $key = $a->storage_key;
+                $this->log($me, 'Add', $v['owner_type'], (int) $v['owner_id'], $a->id);
 
-                return $this->view($this->db()->table('attachments')->where('id', $id)->first());
+                return $this->view($a);
             }), 201);
         } catch (\Throwable $e) {
-            $disk->delete($key);
+            if ($key !== null) {
+                AttachmentStore::forget($key);
+            }
             throw $e;
         }
     }
@@ -83,10 +68,10 @@ class AttachmentController extends HrisController
     public function show(Request $request, string $id)
     {
         $a = $this->find((int) $id);
-        $this->owner($request, $a->owner_type, (int) $a->owner_id);
+        // the proof of a profile change from ESS is also opened by who decides the request, without Personal Data Center (16-12-2026)
+        $this->owner($request, $a->owner_type, (int) $a->owner_id, null, $a->category === AttachmentStore::PDC ? [PdcChange::MENU] : []);
         $me = $this->user($request);
-        $disk = Storage::build(['driver' => 'local', 'root' => storage_path('hris-files'), 'throw' => true]);
-        $content = base64_decode((string) $this->sensitive->open('attachment:'.$a->storage_key, $disk->get($a->storage_key)), true);
+        $content = base64_decode((string) $this->sensitive->open('attachment:'.$a->storage_key, AttachmentStore::disk()->get($a->storage_key)), true);
         if ($content === false || ! hash_equals($a->content_hash, hash_hmac('sha256', $content, 'attachment|'.config('hris.hash_key')))) {
             throw new HrisStop(500, 'DAMAGED', 'This file was changed or is damaged.');
         }
@@ -117,13 +102,13 @@ class AttachmentController extends HrisController
     }
 
     /** Checks the menu, the button and the data scope. @return ?int the employee */
-    private function owner(Request $request, string $type, int $id, ?string $button = null): ?int
+    private function owner(Request $request, string $type, int $id, ?string $button = null, array $also = []): ?int
     {
         $missing = new HrisStop(404, 'NOT_FOUND', 'The record of this file is not found.');
         $side = $button === null ? 'open' : 'edit';
         if ($type === 'employee') {
             $menu = config('hris_employee.menu');
-            $this->allow($request, $menu, $this->schema->menus($menu)[$side], $button);
+            $this->allow($request, $menu, array_merge($this->schema->menus($menu)[$side], $also), $button);
 
             return $this->scope->employees($this->user($request))->where('employees.id', $id)->exists() ? $id : throw $missing;
         }

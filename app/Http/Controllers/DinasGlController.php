@@ -46,7 +46,6 @@ class DinasGlController extends DinasOMController
         $pdf = $this->answer_refusal(function () use ($request, $nik, $gl): string {
             (new DinasBookingService())->refuse_unless_om($nik);
             $input = $gl->input($request->all(), false);
-            $signature = $gl->uploaded_signature($request->input('tanda_tangan')) ?? $gl->signature($nik);
             $db = DB::connection('ess_transaction');
             $db->beginTransaction();
             try {
@@ -54,7 +53,7 @@ class DinasGlController extends DinasOMController
                 $gl->refuse_unless_partner($row);
                 $this->prepare($gl, $row, $trip, $request, $nik);
 
-                return $gl->pdf($gl->letter($row, $trip, $nik, $input, $row->no_gl, count($gl->sent($row)), $signature), true);
+                return $gl->pdf($gl->letter($row, $trip, $nik, $input, $row->no_gl ?: DinasBookingService::gl_number('(nomor urut)', $trip), count($gl->sent($row))), true);
             } finally {
                 $db->rollBack();
             }
@@ -64,29 +63,24 @@ class DinasGlController extends DinasOMController
     }
 
     /**
-     * POST /dinas_hotel_gl_send {id, sent_count, email, no_telp, no_hp, laundry, catatan, rooms?, tanda_tangan?}: emails the letter and books
+     * POST /dinas_hotel_gl_send {id, sent_count, email, no_telp, no_hp, laundry, catatan, rooms?}: emails the letter and books
      * the hotel (or its new schedule), all or nothing. sent_count comes from the form, so a second click does not send twice.
      */
     public function send(Request $request)
     {
         $nik = (string) $this->getNik($request->bearerToken());
         $gl = new DinasGlService();
-        [$input, $uploaded, $signature] = $this->answer_refusal(function () use ($request, $nik, $gl): array {
+        $input = $this->answer_refusal(function () use ($request, $nik, $gl): array {
             (new DinasBookingService())->refuse_unless_om($nik);
-            $uploaded = $gl->uploaded_signature($request->input('tanda_tangan'));
-            $signature = $uploaded ?? $gl->signature($nik);
-            if ($signature === null) {
-                throw DinasRefusal::key('gl_signature_missing', [], ['field' => 'tanda_tangan']);
-            }
 
-            return [$gl->input($request->all(), true), $uploaded, $signature];
+            return $gl->input($request->all(), true);
         });
 
         $path = null;
         $done = false;
         $result = [];
         try {
-            $this->in_transaction(function () use ($request, $nik, $gl, $input, $signature, &$path, &$result): void {
+            $this->in_transaction(function () use ($request, $nik, $gl, $input, &$path, &$result): void {
                 [$row, $trip] = $this->find_row(TrnDinasHotelModel::class, $request->input('id'), true);
                 $gl->refuse_unless_partner($row);
                 $sent = count($gl->sent($row));
@@ -95,7 +89,7 @@ class DinasGlController extends DinasOMController
                 }
                 $mode = $this->prepare($gl, $row, $trip, $request, $nik);
                 $no_gl = $row->no_gl ?: (new DinasBookingService())->generate_gl($row, $trip, $nik)['no_gl'];
-                $letter = $gl->letter($row, $trip, $nik, $input, $no_gl, $sent, $signature);
+                $letter = $gl->letter($row, $trip, $nik, $input, $no_gl, $sent);
                 $files = new DinasFileService();
                 $seq = $files->next_seq($trip->id, TrnDinasFileModel::OWNER_ROUND);
                 $path = $this->replace_trn_file(base64_encode($gl->pdf($letter, false)), $files->file_id($trip->id, $seq), 'booked_dinas_hotel_file', null);
@@ -118,9 +112,6 @@ class DinasGlController extends DinasOMController
             if (! $done && $path !== null) {
                 FileStorage::delete($path);
             }
-        }
-        if ($uploaded !== null) {
-            $gl->keep_signature($nik, $uploaded);
         }
 
         return $this->jsonTrue(['message' => 'Guarantee Letter sent to '.$input['email'], 'data' => $result]);

@@ -303,7 +303,7 @@ class DinasRescheduleService
         }
     }
 
-    public function stage_issue(TrnDinasTransportPassengerModel|TrnDinasHotelPassengerModel $passenger, string $column, string $number, int $price, ?string $path, string $by, array $finance, ?string $kode_travel_agent = null, ?string $travel_agent_text = null, ?string $operator_text = null, ?string $kode_operator = null): void
+    public function stage_issue(TrnDinasTransportPassengerModel|TrnDinasHotelPassengerModel $passenger, string $column, string $number, ?int $price, ?string $path, string $by, array $finance, ?string $kode_travel_agent = null, ?string $travel_agent_text = null, ?string $operator_text = null, ?string $kode_operator = null): void
     {
         (new DinasBookingService())->refuse_unless_om($by);
         $row = $passenger instanceof TrnDinasTransportPassengerModel ? $passenger->transport : $passenger->hotel;
@@ -313,7 +313,7 @@ class DinasRescheduleService
         $direct = DinasBookingService::direct_issue($row);
         // a hotel: no file, the voucher came with the new offer
         $file_missing = ! $path && $row instanceof TrnDinasTransportModel;
-        if (! $request || $price < 0 || (! $direct && ($file_missing || trim($number) === ''))) {
+        if (! $request || $price < 0 || (! $direct && ($price === null || $file_missing || trim($number) === ''))) {
             throw DinasRefusal::key('reschedule_issue_needs_ticket_file_price');
         }
         $item = $request->items()->where('id_passenger_link', $passenger->id)->firstOrFail();

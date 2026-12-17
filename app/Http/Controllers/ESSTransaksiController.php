@@ -665,7 +665,7 @@ class ESSTransaksiController extends BaseController
         $kode_medical_type = $input['kode_medical_type'] ?? '';
         $tgl_dokumen = $input['tgl_dokumen'] ?? '';
         $pembayaran_muka = $input['pembayaran_muka'] ?? '';
-        $diagnosa = $input['diagnosa'] ?? '';
+        $diagnosa = trim((string) ($input['diagnosa'] ?? ''));
         $id_keluarga = ($input['id_keluarga'] ?? '') === '' ? null : $input['id_keluarga'];
         $detail = $input['detail'] ?? [];
         $image = $input['image'] ?? [];
@@ -692,10 +692,6 @@ class ESSTransaksiController extends BaseController
         }
         if (!in_array($pembayaran_muka, ['Perusahaan', 'Employee'])) {
             $res['message'] = 'Pembayaran_muka is invalid!';
-            return $this->jsonFalse($res);
-        }
-        if ($diagnosa === '') {
-            $res['message'] = 'Diagnosa is required!';
             return $this->jsonFalse($res);
         }
         if (!is_array($detail) || count($detail) === 0) {
@@ -738,6 +734,11 @@ class ESSTransaksiController extends BaseController
         $type = $medical_type->firstWhere('kode', $kode_medical_type);
         if (!isset($type)) {
             $res['message'] = 'Medical type not found';
+            return $this->jsonFalse($res);
+        }
+        // only outpatient and inpatient claims need a diagnosis; trn_medical.diagnosa is NOT NULL, so the others store ''
+        if ($type->needs_diagnosis() && $diagnosa === '') {
+            $res['message'] = 'Diagnosa is required!';
             return $this->jsonFalse($res);
         }
 
