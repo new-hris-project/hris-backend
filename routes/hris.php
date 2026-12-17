@@ -160,6 +160,10 @@ Route::middleware('hris.session')->group(function () {
         // the reports per wage type: Recap, Detail, Fund Request and Employee Movement (the user, 16-12-2026)
         Route::get('reports/wage-type', [\App\Http\Controllers\Hris\WageTypeReportController::class, 'recap']);
         Route::get('reports/employee-movement', [\App\Http\Controllers\Hris\WageTypeReportController::class, 'movement']);
+        // Severance Pay Editor (A4-31): the severance per item of a termination; menu and button are checked in SeveranceController
+        Route::get('severance/editor', [\App\Http\Controllers\Hris\SeveranceController::class, 'index']);
+        Route::get('severance/editor/{id}', [\App\Http\Controllers\Hris\SeveranceController::class, 'show'])->whereNumber('id');
+        Route::put('severance/editor/{id}', [\App\Http\Controllers\Hris\SeveranceController::class, 'update'])->whereNumber('id');
         // Salary Payment, Payroll Report TER and Final one page at a time with their filters, made on the server (the user, 16-12-2026)
         Route::get('reports/pay', [\App\Http\Controllers\Hris\PayReportController::class, 'index']);
 

@@ -1716,6 +1716,150 @@
    "company": false,
    "lookup": true
   },
+  "/severance_item": {
+   "title": "Severance Item",
+   "menus": {
+    "open": [
+     "/severance_item",
+     "/severance_template",
+     "/severance_editor",
+     "/severance"
+    ],
+    "edit": [
+     "/severance_item"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "tipe": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Income",
+      "Deduction",
+      "Fixed Income",
+      "Fixed Deduction"
+     ]
+    },
+    "fixed_item": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Annual Leave (+)",
+      "PPh-21 Severance Allowance",
+      "Annual Leave (-)",
+      "PPh-21 Severance",
+      "Loan"
+     ]
+    },
+    "editable": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    "thp": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Yes",
+      "No"
+     ]
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+},
+  "/severance_template": {
+   "title": "Severance Template",
+   "menus": {
+    "open": [
+     "/severance_template",
+     "/severance_editor",
+     "/severance"
+    ],
+    "edit": [
+     "/severance_template"
+    ]
+   },
+   "key": [
+    "kode_template",
+    "kode_item"
+   ],
+   "fields": {
+    "kode_template": {
+     "type": "ref",
+     "required": true,
+     "ref": "/template_gaji"
+    },
+    "kode_item": {
+     "type": "ref",
+     "required": true,
+     "ref": "/severance_item"
+    },
+    "formula": {
+     "type": "text",
+     "required": false
+    },
+    "service_period": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "None",
+      "Severance Pay (UP)",
+      "Long Service Pay (UPMK)"
+     ]
+    },
+    "pakai_faktor": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    "faktor": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Severance Factor",
+      "UPMK Factor"
+     ]
+    },
+    "kena_pajak": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Yes",
+      "No"
+     ]
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+},
   "/template_gaji": {
    "title": "Salary Template Designer",
    "menus": {
