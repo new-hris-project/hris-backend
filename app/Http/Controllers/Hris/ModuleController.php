@@ -170,6 +170,10 @@ class ModuleController extends HrisController
             DevelopmentRecords::check($v['collection'], $data, fn (string $y) => $this->appraisalTaken($e?->id, $y, null), $this->planStatus(...));
             \App\Services\Hris\Payroll\LastSptCheck::check($v['collection'], $e?->id, $data, true);
             $this->activeOnly($m, $e);
+            if ($v['collection'] === '/cnb_exception' && $e !== null) {
+                // the start date of the employee and the last payroll month (C&B Diary, the user, 16-12-2026)
+                \App\Services\Hris\Payroll\CnbDiary::checkEmployee($data, $e);
+            }
             // a code of its own, or the number of the request: the same click never adds two records
             $key = ($data['kode'] ?? '') !== '' ? $data['kode'] : Str::lower($v['request_id']);
             $old = $this->store->query($v['collection'])->where('record_key', $key)->lockForUpdate()->first();
@@ -218,6 +222,9 @@ class ModuleController extends HrisController
             $this->checkSetup($name, $data + $old);
             DevelopmentRecords::check($name, $data + $old, fn (string $y) => $this->appraisalTaken($row->employee_id, $y, (int) $row->id), $this->planStatus(...));
             \App\Services\Hris\Payroll\LastSptCheck::check($name, $row->employee_id === null ? null : (int) $row->employee_id, $data + $old, true);
+            if ($name === '/cnb_exception' && $row->employee_id !== null) {
+                \App\Services\Hris\Payroll\CnbDiary::checkEmployee($data + $old, $this->db()->table('employees')->where('id', $row->employee_id)->first(), $old);
+            }
             if (array_key_exists('kode', $data) && $data['kode'] !== ($old['kode'] ?? '')) {
                 throw new HrisStop(422, 'CODE', 'The code cannot be changed.');
             }
@@ -356,36 +363,22 @@ class ModuleController extends HrisController
             return;
         }
         if ($collection === '/cnb_exception') {
-            // KPP, NPP, PPh Template, BPJS TK Template: a value of its master for some months (the user, 11-12-2026)
+            // C&B Diary (the user, 17-12-2026): (1) a salary item by criteria, Not paid or Fixed amount, with Prorate; (2) BPJS TK
+            // template / NPP; (3) BPJS Kesehatan template / NPP; (4) PPh 21 template / KPP: a value of its master for some months
             $over = \App\Services\Hris\Payroll\CnbOverride::TYPES[(string) ($data['type'] ?? '')] ?? null;
             if ($over !== null) {
                 $value = trim((string) ($data['value'] ?? ''));
                 if ($value === '' || ! $this->db()->table('master_records')->where('collection', $over[2])->where('record_key', $value)->where('status', 'Active')->exists()) {
                     throw new HrisStop(422, 'VALUE', 'Value: choose an active '.$data['type'].' of its master.');
                 }
+                \App\Services\Hris\Payroll\CnbDiary::checkOverride($data);
                 if (($data['to'] ?? '') !== '' && substr((string) $data['to'], 0, 7) < substr((string) $data['from'], 0, 7)) {
                     throw new HrisStop(422, 'TO', 'End month: not before the start month.');
                 }
 
                 return;
             }
-            // C&B Diary: only salary items by criteria (UAT 11-12-2026; the user, 12-12-2026: an item by schedule is entered in
-            // Salary by Schedule, not in the C&B Diary)
-            $item = json_decode((string) $this->db()->table('master_records')->where('collection', '/komponen_gaji')->where('record_key', (string) ($data['code'] ?? ''))
-                ->where('status', 'Active')->value('data'), true) ?: [];
-            // BPJS TK JHT (D03), JP (D08) and JKK JKM (I56) may be Not paid for some months, e.g. a member to the end of the
-            // month before (the user, 15-12-2026); the company part follows the employee part in the payroll
-            if (in_array((string) ($data['code'] ?? ''), ['D03', 'D08', 'I56'], true) && $item) {
-                if (($data['type'] ?? '') !== 'Not paid') {
-                    throw new HrisStop(422, 'TYPE', 'Exception: a BPJS TK item can only be Not paid.');
-                }
-
-                return;
-            }
-            if (($item['metode'] ?? '') !== 'Items by Criteria') {
-                throw new HrisStop(422, 'CODE', ($item['metode'] ?? '') === 'Items by Schedule'
-                    ? 'Code: an item by schedule is entered in Salary by Schedule, not in the C&B Diary.' : 'Code: choose a salary item with method Items by Criteria.');
-            }
+            \App\Services\Hris\Payroll\CnbDiary::checkItem($data);
 
             return;
         }

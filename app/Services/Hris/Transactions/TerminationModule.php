@@ -177,6 +177,8 @@ class TerminationModule extends EmployeeModule
         // BPJS Kesehatan and BPJS Ketenagakerjaan membership end on the effective date too; the payroll follows the membership
         // and the Personal Data Center shows it (the user, 11-12-2026: not an input of the termination, the result of the posting)
         $undo['bpjs'] = $this->endTax((int) $employee->id, $data['tanggal_efektif'], $user, ['BPJS_HEALTH', 'BPJS_EMPLOYMENT']);
+        // the C&B Diary ends on the resign date (the user, 16-12-2026)
+        $undo['cnb'] = \App\Services\Hris\Payroll\CnbDiary::endOnResign((int) $employee->id, $data['tanggal_efektif'], $user);
 
         return $undo;
     }
@@ -187,6 +189,7 @@ class TerminationModule extends EmployeeModule
         app(Offboarding::class)->cancel($row, $user);
         $this->reopenTax($undo['tax'] ?? [], $user);
         $this->reopenTax($undo['bpjs'] ?? [], $user);
+        \App\Services\Hris\Payroll\CnbDiary::restore($undo['cnb'] ?? [], $user, 'Termination unposted');
     }
 
     /**

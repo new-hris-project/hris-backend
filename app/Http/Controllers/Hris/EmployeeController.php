@@ -186,7 +186,7 @@ class EmployeeController extends HrisController
     /** The salary package of one employee in a month, as the Salary History shows it (port 3100 calculated it in the browser). */
     public function package(Request $request, string $id)
     {
-        $v = $request->validate(['period' => ['required', 'date_format:Y-m'], 'after' => ['nullable', 'array'], 'after.*' => ['nullable', 'string', 'max:30']]);
+        $v = $request->validate(['period' => ['required', 'date_format:Y-m'], 'after' => ['nullable', 'array'], 'after.*' => ['nullable', 'string', 'max:30'], 'cnb' => ['nullable', 'in:1']]);
         $menu = config('hris_employee.salary_menu');
         $this->allow($request, $menu, $this->schema->menus($menu)['open']);
         $row = $this->employee($request, (int) $id);
@@ -213,7 +213,13 @@ class EmployeeController extends HrisController
             ->where('t.type', \App\Services\Hris\SalaryService::MASS)->where('t.status', 'Posted')->where('t.effective_date', '<=', $end)->max('t.effective_date');
         $effective = max((string) $effective, (string) $mass) ?: ($row->start_date ?: $row->join_date);
 
-        return $this->ok(['period' => $v['period'], 'effective' => $effective, 'template' => $template, 'basic' => Q::text($p['basic']), 'items' => (object) $items]);
+        // cnb=1 (Current Salary, Display Personal Data Center): the C&B Diary of the month replaces the items (the user, 16-12-2026)
+        $marks = [];
+        if (isset($v['cnb'])) {
+            [$items, $marks] = \App\Services\Hris\Payroll\CnbDiary::package((int) $row->id, $v['period'], $items);
+        }
+
+        return $this->ok(['period' => $v['period'], 'effective' => $effective, 'template' => $template, 'basic' => Q::text($p['basic']), 'items' => (object) $items, 'cnb' => (object) $marks]);
     }
 
     public function show(Request $request, string $id)

@@ -194,6 +194,9 @@ Route::middleware('hris.session')->group(function () {
         // End Schedule of Salary by Schedule (the user, 11-12-2026)
         Route::post('payroll/schedules/{id}/end', [\App\Http\Controllers\Hris\ScheduleEndController::class, 'end'])->whereNumber('id');
         Route::post('payroll/schedules/{id}/extend', [\App\Http\Controllers\Hris\ScheduleEndController::class, 'extend'])->whereNumber('id');
+        // C&B Diary: Extend / Close and the records in force of an employee (the user, 16-12-2026)
+        Route::post('payroll/cnb-diary/{id}/end', [\App\Http\Controllers\Hris\CnbDiaryController::class, 'end'])->whereNumber('id');
+        Route::get('payroll/cnb-diary/in-force', [\App\Http\Controllers\Hris\CnbDiaryController::class, 'inForce']);
         // Mass Salary Changes: one SK for many employees (the user, 11-12-2026); rights and policies of Individual Salary Changes
         Route::get('payroll/mass-salary', [\App\Http\Controllers\Hris\MassSalaryController::class, 'index']);
         Route::get('payroll/mass-salary/{id}', [\App\Http\Controllers\Hris\MassSalaryController::class, 'show'])->whereNumber('id');

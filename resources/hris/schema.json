@@ -6022,6 +6022,11 @@
      "type": "date",
      "required": false
     },
+    "cnb_replace": {
+     "type": "text",
+     "required": false,
+     "max": 500
+    },
     "deskripsi": {
      "type": "area",
      "required": false
@@ -7363,6 +7368,14 @@
     "amount": {
      "required": false,
      "type": "money"
+    },
+    "prorate": {
+     "required": false,
+     "type": "sel",
+     "options": [
+      "Yes",
+      "No"
+     ]
     },
     "from": {
      "required": true,

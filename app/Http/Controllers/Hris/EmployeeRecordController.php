@@ -40,7 +40,10 @@ class EmployeeRecordController extends HrisController
         $this->may($request, $kind);
         $row = $this->employee($request, (int) $id);
 
-        return $this->ok($this->records($row->id, $kind)->orderBy('effective_from')->orderBy('id')->get()->map(fn ($r) => $this->view($kind, $r))->all());
+        $views = $this->records($row->id, $kind)->orderBy('effective_from')->orderBy('id')->get()->map(fn ($r) => $this->view($kind, $r))->all();
+
+        // the C&B Diary in force today on the record in force ("cnb"; the user, 16-12-2026: it replaces the current data shown)
+        return $this->ok(\App\Services\Hris\Payroll\CnbDiary::mark($kind, $views, array_fill_keys(array_keys($views), (int) $row->id), HrisTime::today()));
     }
 
     /**
@@ -67,9 +70,12 @@ class EmployeeRecordController extends HrisController
                 ->where(fn ($q) => $q->whereNull('a.effective_from')->orWhere('a.effective_from', '<=', $today))
                 ->when(! $latest, fn ($w) => $w->where(fn ($q) => $q->whereNull('a.effective_to')->orWhere('a.effective_to', '>=', $today)))
                 ->orderBy('a.effective_from')->orderBy('a.id')->get(['a.*', 'e.employee_no'])
-                ->each(function ($r) use (&$out, $kind) {
+                ->each(function ($r) use (&$out, &$ids, $kind) {
                     $out[$kind][$r->employee_no] = $this->view($kind, $r);
+                    $ids[$r->employee_no] = (int) $r->employee_id;
                 });
+            // the C&B Diary in force today ("cnb" on the record; the user, 16-12-2026)
+            $out[$kind] = \App\Services\Hris\Payroll\CnbDiary::mark($kind, $out[$kind], $ids ?? [], $today);
         }
 
         return $this->ok($out);

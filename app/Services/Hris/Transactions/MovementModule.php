@@ -211,7 +211,28 @@ class MovementModule extends EmployeeModule
             $out['acting_bulan'] = 'Only when the employment type becomes Acting.';
         }
 
+        // a C&B Diary exception that this PCN changes needs the choice Replace Yes / No (the user, 16-12-2026); not when a posted PCN is applied on its date
+        if (! $this->applying && ($why = $this->cnbProblem($data, $employee)) !== null) {
+            $out['cnb_replace'] = $why;
+        }
+
         return $out + $this->contractProblems($extends, $name, $data, $employee);
+    }
+
+    /** The C&B Diary choice that is missing, or null (only an employee with an Active C&B Diary is checked). */
+    private function cnbProblem(array $data, object $employee): ?string
+    {
+        if (($data['tanggal_efektif'] ?? '') === '' || ! app(\App\Services\Hris\ModuleStore::class)->query(\App\Services\Hris\Payroll\CnbDiary::COLLECTION)
+            ->where('employee_id', $employee->id)->where('status', 'Active')->exists()) {
+            return null;
+        }
+        try {
+            $effects = $this->effects($data, $employee, false);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return \App\Services\Hris\Payroll\CnbDiary::pcnProblem($effects['cnb'] ?? [], (string) ($data['cnb_replace'] ?? ''));
     }
 
     /**
@@ -494,6 +515,8 @@ class MovementModule extends EmployeeModule
             $out['schedule']['close'][] = ['code' => $item, 'name' => $name('/komponen_gaji', $item), 'amount' => $amounts ? (string) $amount : null, 'every' => $every,
                 'to' => (new DateTimeImmutable($date))->modify('-1 day')->format('Y-m-d')];
         }
+        // the C&B Diary exceptions of the employee that this PCN changes: the form asks Replace or not (the user, 16-12-2026)
+        $out['cnb'] = \App\Services\Hris\Payroll\CnbDiary::pcnConflicts((int) $employee->id, $date, $out);
 
         return $out;
     }
@@ -565,6 +588,8 @@ class MovementModule extends EmployeeModule
             // (the user, 13-12-2026: "PCN bagian salary hrs loading salary by criteria")
             $undo['criteria_set'] = $this->criteriaSets($employee, $values, $data['tanggal_efektif']);
         }
+        // C&B Diary with Replace = Yes ends the day before the work location date of this PCN; No keeps it (the user, 16-12-2026)
+        $undo['cnb'] = \App\Services\Hris\Payroll\CnbDiary::pcnApply((int) $employee->id, $data, $user, (string) ($row->number ?? '') ?: '#'.$row->id);
 
         return $undo;
     }
@@ -632,6 +657,7 @@ class MovementModule extends EmployeeModule
         parent::unpost($row, $data, $undo, $user);
         Membership::undo($undo['records'] ?? [], $user);
         PcnSchedule::undo($undo['schedule'] ?? [], $user);
+        \App\Services\Hris\Payroll\CnbDiary::restore($undo['cnb'] ?? [], $user, 'PCN unposted');
         // the history of the work location stays, but does not count any more
         DB::connection('hris')->table('employee_assignments')->where('source_transaction_id', $row->id)->where('type', 'LOCATION')
             ->update(['is_active' => false, 'updated_at' => HrisTime::now(), 'updated_by' => $user->id]);

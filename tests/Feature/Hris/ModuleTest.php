@@ -154,18 +154,17 @@ class ModuleTest extends HrisTestCase
         $this->assertGreaterThan(15, count($this->api('GET', 'modules')->assertOk()->json('data')));
         $post = fn (string $collection, array $data, ?string $no = null, ?string $request = null) => $this->api('POST', 'modules/records',
             ['collection' => $collection, 'request_id' => $request ?? (string) Str::uuid(), 'data' => $data] + ($no ? ['employee_no' => $no] : []));
-        // a C&B Diary exception is for items by criteria or by schedule (UAT 11-12-2026)
+        // a salary item of the C&B Diary is an item by criteria, Not paid or Fixed amount (the user, 17-12-2026; CnbDiaryTest)
         $this->master('/komponen_gaji', 'I12', ['metode' => 'Items by Criteria']);
         $data = ['code' => 'I12', 'type' => 'Fixed amount', 'amount' => '7319555', 'from' => '2026-11-01', 'reason' => 'Rahasia pribadi'];
         $post('/cnb_exception', $data)->assertStatus(422);
-        $post('/cnb_exception', ['type' => 'Other'] + $data, 'E1')->assertStatus(422);
-        // an item by schedule is entered in Salary by Schedule, not in the C&B Diary (the user, 12-12-2026)
+        $post('/cnb_exception', ['type' => 'Other'] + $data, 'E1')->assertStatus(422)->assertJsonValidationErrors(['type']);
         $this->master('/komponen_gaji', 'I14', ['metode' => 'Items by Schedule']);
-        $post('/cnb_exception', ['code' => 'I14'] + $data, 'E1')->assertStatus(422)->assertJsonPath('message', 'Code: an item by schedule is entered in Salary by Schedule, not in the C&B Diary.');
-        // BPJS TK JHT, JP and JKK JKM may only be Not paid (the user, 15-12-2026)
         $this->master('/komponen_gaji', 'D03', ['metode' => 'Calculated by system']);
-        $post('/cnb_exception', ['code' => 'D03'] + $data, 'E1')->assertStatus(422)->assertJsonPath('message', 'Exception: a BPJS TK item can only be Not paid.');
-        $post('/cnb_exception', ['code' => 'D03', 'type' => 'Not paid', 'amount' => ''] + $data, 'E1')->assertStatus(201);
+        foreach (['I14', 'D03'] as $other) {
+            $post('/cnb_exception', ['code' => $other, 'type' => 'Not paid', 'amount' => ''] + $data, 'E1')->assertStatus(422)
+                ->assertJsonPath('errors.code.0', 'Salary Item: choose an active salary item by criteria (method Items by Criteria).');
+        }
         $request = (string) Str::uuid();
         $r = $post('/cnb_exception', $data, 'E1', $request)->assertStatus(201)->json('data');
         $this->assertSame($r['id'], $post('/cnb_exception', $data, 'E1', $request)->assertStatus(200)->json('data.id'));

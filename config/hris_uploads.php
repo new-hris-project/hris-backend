@@ -62,13 +62,15 @@ return [
     'cnb-diary' => [
         'menu' => '/cnb_exception', 'title' => 'C&B Diary', 'handler' => 'module', 'collection' => '/cnb_exception',
         'notes' => ['One row per exception. It is saved as Open and needs the approval of the C&B Diary, like the form.',
-            'Type Not paid or Fixed amount: fill Salary Item (and Amount for Fixed amount). Another type: fill Value with a code of its master (KPP, NPP, PPh 21 Template, BPJS TK Template); From and To are months.'],
+            'Type Not paid or Fixed amount: fill Salary Item (an item by criteria only) and Amount for Fixed amount; Prorate Yes or No (empty = No). Type KPP, NPP BPJS TK, NPP BPJS Kesehatan, PPh 21 Template, BPJS TK Template or BPJS Kesehatan Template: fill Value with a code or name of its master (the user, 17-12-2026).'],
         'sheets' => ['Upload' => ['columns' => [
             'employee_no' => $emp,
             'type' => ['Type', 'opt', true],
             'code' => ['Salary Item', 'ref', false, '/komponen_gaji'],
             'value' => ['Value', 'cnbvalue', false],
             'amount' => ['Amount', 'money', false],
+            // Prorate Yes / No (the user, 16/17-12-2026)
+            'prorate' => ['Prorate', 'opt', false],
             'from' => ['From', 'date', true],
             'to' => ['To', 'date', false],
             'reason' => ['Reason', 'text', true],

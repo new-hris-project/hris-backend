@@ -787,8 +787,11 @@ class Engine
         $fixed = [];
         $names = [];
         foreach ($this->data->exceptions($e['id'], $p) as $r) {
-            $amount = $r['type'] === 'Not paid' ? Q::n(0) : Q::n($r['amount']);
             $names[] = $r['code'].' '.$r['type'];
+            if ($this->cnbOwn($p, $x, $r)) {
+                continue;
+            }
+            $amount = $r['type'] === 'Not paid' ? Q::n(0) : Q::n($r['amount']);
             if (in_array($r['code'], self::CALCULATED, true)) {
                 $fixed[$r['code']] = $amount;
             } elseif ($r['code'] === 'I01') {
@@ -806,6 +809,35 @@ class Engine
         }
 
         return $fixed;
+    }
+
+    /**
+     * C&B Diary Prorate (the user, 16/17-12-2026; CnbDiary): an item of Salary by Criteria with Prorate = Yes in a month the record
+     * covers only in part gets the days on each side: the current amount for the days outside, the C&B Diary amount for the
+     * days inside (the basis of the Payroll Policy). True when the record is done here.
+     */
+    private function cnbOwn(string $p, array &$x, array $r): bool
+    {
+        $code = (string) ($r['code'] ?? '');
+        $method = (string) $this->data->item($code, 'metode');
+        if (($r['prorate'] ?? '') !== 'Yes' || $method !== CnbDiary::CRITERIA || in_array($code, self::CALCULATED, true) || $code === 'I01') {
+            return false;
+        }
+        $to = substr((string) ($r['to'] ?? ''), 0, 10);
+        $in = $this->data->rules->share(substr((string) $r['from'], 0, 10), $to === '' ? null : $to, $p);
+        if (Q::cmp($in, 1) >= 0) {
+            return false;
+        }
+        $now = Q::add(0, ...array_map(fn ($c) => $c[1], array_values(array_filter($x['comp'], fn ($c) => $c[0] === $code))));
+        $cnb = $r['type'] === 'Fixed amount' ? Q::n(($r['amount'] ?? '') === '' ? 0 : $r['amount']) : Q::n(0);
+        $cnb = $this->data->isDeduction($code) ? $cnb->negated() : $cnb;
+        $amount = Q::round(Q::add(Q::mul($now, Q::sub(1, $in)), Q::mul($cnb, $in)));
+        $x['comp'] = array_values(array_filter($x['comp'], fn ($c) => $c[0] !== $code));
+        if (! Q::zero($amount)) {
+            $x['comp'][] = [$code, $amount];
+        }
+
+        return true;
     }
 
     /**
