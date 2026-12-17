@@ -187,7 +187,7 @@ class ImportService
                 'contract_start' => $this->date($t('kontrak_awal')), 'contract_end' => $this->date($t('kontrak_akhir')), 'resign_date' => $this->date($t('tanggal_resign')), 'termination_code' => $t('kode_terminasi'),
                 'gender' => in_array($t('jenis_kelamin'), ['Male', 'Female'], true) ? $t('jenis_kelamin') : null, 'birth_date' => $this->date($t('tanggal_lahir')), 'birth_place' => $t('tempat_lahir'),
                 'marital_status_code' => $t('kode_status_pernikahan'), 'religion_code' => $t('kode_agama'), 'ethnicity_code' => $t('kode_etnis'), 'nationality_code' => $code('/negara', $t('kewarganegaraan')),
-                'blood_type' => $t('golongan_darah'), 'is_foreign_worker' => Nationality::isForeign($code('/negara', $t('kewarganegaraan')), ($e['tenaga_asing'] ?? '') === 'Yes'), 'work_email' => $t('email_kantor'), 'personal_email' => $t('email_pribadi'),
+                'blood_type' => $t('golongan_darah'), 'is_foreign_worker' => Nationality::isForeign($code('/negara', $t('kewarganegaraan')), ($e['tenaga_asing'] ?? '') === 'Yes'), 'work_email' => self::emailOrNull($t('email_kantor')), 'personal_email' => self::emailOrNull($t('email_pribadi')),
                 'phone_1' => $t('no_telp_1'), 'phone_2' => $t('no_telp_2'), 'home_phone' => $t('no_telp_rumah'), 'id_card_address' => $t('alamat_ktp'), 'domicile_address' => $t('alamat_domisili'), 'postal_code' => $t('kode_pos'),
             ] + $this->details->sealed('tax_number', 'employee:tax_number', $t('npwp')) + $this->legacy('/personal_data_center', $e) + $this->made($e);
             $id = $this->db()->table('employees')->insertGetId($row);
@@ -560,5 +560,13 @@ class ImportService
     private function db()
     {
         return DB::connection('hris');
+    }
+
+    /** Old data holds the ethnicity code (E006...) in email_kantor: keep only a real email address. */
+    private static function emailOrNull($v): ?string
+    {
+        $v = trim((string) $v);
+
+        return filter_var($v, FILTER_VALIDATE_EMAIL) ? $v : null;
     }
 }
