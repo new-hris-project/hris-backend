@@ -1425,6 +1425,19 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertSame([['2027-01', '2026-11']], array_map(fn ($r) => [$r['processed_period'], $r['correction_period']], $this->api('GET', 'payroll/terminated/tax?year=2026&by=correction')->assertOk()->json('data.rows')));
         $this->assertSame([], $this->api('GET', 'payroll/terminated/tax?year=2026')->json('data.rows'));
         $this->assertCount(1, $this->api('GET', 'payroll/terminated/tax?year=2027')->json('data.rows'));
+        // Display PPh-21 (the user, 17-12-2026): the payment is in November 2026 (the month it corrects) with Processed In, not in January 2027
+        $months = collect($this->api('GET', 'pph/detail?employee=E1&year=2026')->assertOk()->json('data.months'))->keyBy('p');
+        $this->assertSame(['2026-10', '2026-11'], $months->keys()->all());
+        $c = $months['2026-11']['corrections'];
+        $this->assertSame([['2027-01', (string) Q::n($d['pph'])]], array_map(fn ($x) => [$x['processed_in'], (string) Q::n($x['pph'])], $c));
+        $this->assertSame((string) Q::add($n['bruto'], 200000000), (string) Q::n($months['2026-11']['bruto']));
+        $this->assertSame((string) Q::n($d['final']['taxDue']), (string) Q::add($months['2026-10']['pph'], $months['2026-11']['pph']));
+        $this->assertSame([], $this->api('GET', 'pph/items?from=2027-01&to=2027-01')->assertOk()->json('data.rows'));
+        // Annual: the year 2026 adds up to the final tax of the A1; 2027 does not count it
+        $year = collect($this->api('GET', 'payroll/tax-year?year=2026')->assertOk()->json('data'))->keyBy('no')['E1'];
+        $this->assertSame([2, ['2027-01'], (int) (string) Q::round($d['final']['taxDue'])], [$year['m'], $year['corr'], (int) round($year['p'])]);
+        $this->assertSame((int) (string) Q::round($d['final']['bruto']), (int) round($year['b']));
+        $this->assertArrayNotHasKey('E1', collect($this->api('GET', 'payroll/tax-year?year=2027')->json('data'))->keyBy('no')->all());
     }
 
     /** A move to another company in the group (also without a PCN, as in imported history): the old one gives the final tax, the new one starts again (the user, 08-12-2026). */

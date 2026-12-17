@@ -35,12 +35,24 @@ class PphDetail
     {
         $this->load($ids);
         $out = [];
+        // a payment of Monthly Salary Terminated Employee (final tax again) is shown in the resign month it corrects, also when it was paid
+        // in the months after $to or in January / February of the next year (the user, 17-12-2026: Display PPh-21 is the basis to check)
+        $until = (new \DateTimeImmutable($to.'-01'))->modify('+'.TerminatedPay::MONTHS.' months')->format('Y-m');
         foreach (array_chunk($ids, 500) as $part) {
             $rows = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->whereIn('r.employee_id', $part)
-                ->where('r.status', '<>', 'Replaced')->whereIn('p.type', ['Salary', 'THR'])->whereBetween('p.period', [$from, $to])
+                ->where('r.status', '<>', 'Replaced')->whereIn('p.type', ['Salary', 'THR'])->whereBetween('p.period', [$from, $until])
                 ->orderBy('p.period')->orderBy('p.type')->orderBy('r.id')->get(['r.id', 'r.employee_id', 'r.status', 'r.totals_encrypted', 'r.company_code', 'p.type', 'p.period', 'p.is_historical']);
             foreach ($rows as $r) {
                 $t = json_decode($this->vault->open(SalaryVault::purpose('payroll_results.totals', $r->employee_id), $r->totals_encrypted), true, 64, JSON_THROW_ON_ERROR);
+                $at = $r->type === 'Salary' && ! empty($t['final']['refinal']) ? substr((string) ($t['final']['to'] ?? $r->period), 0, 7) : $r->period;
+                if ($at < $from || $at > $to) {
+                    continue;
+                }
+                if ($at !== $r->period) {
+                    $out[$r->employee_id][$at] = $this->terminated($out[$r->employee_id][$at] ?? ['p' => $at] + $this->blank($r), (int) $r->employee_id, $r, $t);
+
+                    continue;
+                }
                 $m = $out[$r->employee_id][$r->period] ??= $this->blank($r);
                 if ($r->type === 'THR') {
                     $m['it']['07'] = Q::add($m['it']['07'], $t['taxable'] ?? $t['total'] ?? 0);
@@ -250,10 +262,36 @@ class PphDetail
         return $m;
     }
 
+    /**
+     * A payment of Monthly Salary Terminated Employee added to the resign month it corrects: its items, bruto and PPh 21 (the difference of
+     * the final tax, D04), the final tax again, and per payment the month it was processed in with the PPh 21 before / after / difference.
+     */
+    private function terminated(array $m, int $id, object $r, array $t): array
+    {
+        $x = $this->salary(['p' => $m['p']] + $this->blank($r), $id, $r, $t);
+        foreach ($x['it'] as $k => $v) {
+            $m['it'][$k] = Q::add($m['it'][$k] ?? 0, $v);
+        }
+        foreach (['bruto', 'pph', 's07'] as $k) {
+            $m[$k] = Q::add($m[$k], $x[$k]);
+        }
+        foreach (['status', 'ptkp', 'cat', 'kpp', 'method', 'template'] as $k) {
+            if (($m[$k] ?? '') === '') {
+                $m[$k] = $x[$k];
+            }
+        }
+        $m['final'] = $x['final'];
+        $c = TerminatedPay::correction($t) ?? [];
+        $m['corrections'][] = ['processed_in' => $r->period, 'status' => $r->status, 'bruto' => $c['difference']['bruto'] ?? '0', 'pph_before' => $c['before']['pph'] ?? '0',
+            'pph_after' => $c['after']['pph'] ?? '0', 'pph' => $c['difference']['pph'] ?? '0'];
+
+        return $m;
+    }
+
     private function blank(object $r): array
     {
         return ['p' => $r->period, 'source' => 'Payroll', 'status' => '', 'company' => (string) $r->company_code, 'ptkp' => '', 'cat' => '', 'rate' => '0', 'dt' => false, 'kpp' => '', 'method' => '', 'template' => '',
-            'it' => array_fill_keys(self::ITEMS, Q::n(0)), 'bruto' => Q::n(0), 'pph' => Q::n(0), 'pphIrr' => Q::n(0), 's07' => Q::n(0), 'final' => null, 'terMonthly' => null];
+            'it' => array_fill_keys(self::ITEMS, Q::n(0)), 'bruto' => Q::n(0), 'pph' => Q::n(0), 'pphIrr' => Q::n(0), 's07' => Q::n(0), 'final' => null, 'terMonthly' => null, 'corrections' => []];
     }
 
     private function finish(array $m): array

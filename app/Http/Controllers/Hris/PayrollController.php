@@ -412,13 +412,29 @@ class PayrollController extends HrisController
     {
         $v = $request->validate(['year' => ['required', 'regex:/^(19|20)\d{2}$/']]);
         $this->may($request, 'Salary');
-        $runs = $this->db()->table('payroll_runs')->where('type', 'Salary')->where('period', 'like', $v['year'].'-%')->orderBy('period')->orderBy('code')->get();
+        // a payment of Monthly Salary Terminated Employee counts in the year it corrects (its resign year), also when paid in January /
+        // February of the next year; it is not a month of its own (the user, 17-12-2026: the totals match PPh21 Final and the A1)
+        $until = ((int) $v['year'] + 1).'-'.sprintf('%02d', \App\Services\Hris\Payroll\TerminatedPay::MONTHS);
+        $runs = $this->db()->table('payroll_runs')->where('type', 'Salary')->whereBetween('period', [$v['year'].'-01', $until])->orderBy('period')->orderBy('code')->get();
         $m = [];
         foreach ($runs as $run) {
-            $this->visible($request, $run)->select(['payroll_results.*', 'e.employee_no', 'e.full_name'])->orderBy('payroll_results.id')->chunk(500, function ($rows) use ($run, &$m) {
+            $this->visible($request, $run)->select(['payroll_results.*', 'e.employee_no', 'e.full_name'])->orderBy('payroll_results.id')->chunk(500, function ($rows) use ($run, &$m, $v) {
                 foreach ($rows as $r) {
                     $t = $this->payroll->totals($r);
-                    $x = $m[$r->employee_no] ??= ['no' => $r->employee_no, 'name' => $r->full_name, 'co' => '', 'm' => 0, 'b' => 0.0, 'p' => 0.0, 'last' => '', 'fin' => false];
+                    $corr = ! empty($t['final']['refinal']);
+                    if (! str_starts_with($corr ? (string) ($t['final']['to'] ?? $run->period) : $run->period, $v['year'])) {
+                        continue;
+                    }
+                    $x = $m[$r->employee_no] ??= ['no' => $r->employee_no, 'name' => $r->full_name, 'co' => '', 'm' => 0, 'b' => 0.0, 'p' => 0.0, 'last' => '', 'fin' => false, 'corr' => []];
+                    if ($corr) {
+                        $x['b'] += (float) ($t['bruto'] ?? 0);
+                        $x['p'] += (float) ($t['pph'] ?? 0);
+                        $x['fin'] = true;
+                        $x['corr'][] = $run->period;
+                        $m[$r->employee_no] = $x;
+
+                        continue;
+                    }
                     $x['m']++;
                     $x['b'] += (float) ($t['bruto'] ?? 0);
                     $x['p'] += (float) ($t['pph'] ?? 0);
