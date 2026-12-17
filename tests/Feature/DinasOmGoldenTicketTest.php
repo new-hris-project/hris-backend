@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\DinasOMCreateController;
-use App\Models\BiodataModel;
+use App\Models\Compat\BiodataModel;
 use App\Services\GoldenTicketService;
 use Illuminate\Http\Request;
 use Mockery;

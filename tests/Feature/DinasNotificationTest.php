@@ -14,8 +14,7 @@ class DinasNotificationTest extends DinasDatabaseTestCase
     public function test_booking_notifies_creator_and_traveller_once_when_they_are_the_same(): void
     {
         [$row] = $this->bookedTransport();
-        $this->table('mst_biodata', ['nik', 'nama', 'email_kantor', 'email_pribadi']);
-        DB::table('mst_biodata')->insert(['nik' => 'EMP', 'nama' => 'Employee', 'email_kantor' => 'employee@example.test']);
+        $this->person(['nik' => 'EMP', 'nama' => 'Employee', 'email_kantor' => 'employee@example.test']);
         Mail::fake();
         (new DinasNotificationService())->booked($row->leg->id_dinas);
         Mail::assertSent(HRISEmail::class, 1);
@@ -25,8 +24,7 @@ class DinasNotificationTest extends DinasDatabaseTestCase
     public function test_superior_cancellation_answers_tell_the_requester_by_inbox_and_email(): void
     {
         $this->bookedTransport();
-        $this->table('mst_biodata', ['nik', 'email_kantor', 'email_pribadi']);
-        DB::table('mst_biodata')->insert(['nik' => 'EMP', 'email_kantor' => 'employee@example.test']);
+        $this->person(['nik' => 'EMP', 'email_kantor' => 'employee@example.test']);
         Mail::fake();
         $service = new DinasNotificationService();
         $service->trip_cancellation_rejected('TEST-TRIP', 7, 'Still needed');
@@ -40,17 +38,17 @@ class DinasNotificationTest extends DinasDatabaseTestCase
         $this->assertSame(2, DB::table('trn_dinas_notification')->count());
     }
 
-    /** Replaces the push service with one that records every call as [niks, title, body, data]. */
+    /** Replaces the call to api-ess (hris/push) with one that records every push as [niks, title, body, data]. */
     private function pushes(): \ArrayObject
     {
         $calls = new \ArrayObject();
-        $push = \Mockery::mock(\App\Services\PushNotificationService::class);
-        $push->shouldReceive('sendToNiks')->andReturnUsing(function (array $niks, string $title, string $body, ?string $image = null, array $data = []) use ($calls): array {
-            $calls[] = [$niks, $title, $body, $data];
+        $ess = \Mockery::mock(\App\Services\Hris\EssOnBehalf::class);
+        $ess->shouldReceive('call')->with('POST', 'push', '', [], \Mockery::type('array'))->andReturnUsing(function (string $method, string $path, string $nik, array $query, array $push) use ($calls): array {
+            $calls[] = [$push['niks'], $push['title'], $push['body'], $push['data']];
 
             return [];
         });
-        app()->instance(\App\Services\PushNotificationService::class, $push);
+        app()->instance(\App\Services\Hris\EssOnBehalf::class, $ess);
 
         return $calls;
     }
@@ -81,8 +79,8 @@ class DinasNotificationTest extends DinasDatabaseTestCase
     private function approvedTripWithTravellerAndOm(): \ArrayObject
     {
         $this->omSeatsWithPendingChange();
-        DB::table('mst_biodata')->insert(['nik' => 'EMP', 'email_kantor' => 'emp@example.test']);
-        DB::table('mst_biodata')->insert(['nik' => 'REQ', 'email_kantor' => 'req@example.test']);
+        $this->person(['nik' => 'EMP', 'email_kantor' => 'emp@example.test']);
+        $this->person(['nik' => 'REQ', 'email_kantor' => 'req@example.test']);
         DB::table('trn_dinas_new')->where('id', 'TEST-TRIP')->update(['created_by' => 'REQ']);
         Mail::fake();
 
@@ -166,8 +164,7 @@ class DinasNotificationTest extends DinasDatabaseTestCase
     {
         [, , $round] = $this->bookedTransport();
         $this->seedOm();
-        $this->table('mst_biodata', ['nik', 'nama', 'email_kantor', 'email_pribadi']);
-        DB::table('mst_biodata')->insert(['nik' => 'OM', 'email_kantor' => 'om1@example.test']);
+        $this->person(['nik' => 'OM', 'email_kantor' => 'om1@example.test']);
         Mail::fake();
         $calls = $this->pushes();
         $service = new DinasNotificationService();
@@ -188,9 +185,8 @@ class DinasNotificationTest extends DinasDatabaseTestCase
     {
         [, , $round] = $this->bookedTransport();
         $this->seedOm();
-        $this->table('mst_biodata', ['nik', 'nama', 'email_kantor', 'email_pribadi']);
-        DB::table('mst_biodata')->insert(['nik' => 'OM', 'email_kantor' => 'om1@example.test']);
-        DB::table('mst_biodata')->insert(['nik' => 'CLAIMER', 'email_kantor' => 'claimer@example.test']);
+        $this->person(['nik' => 'OM', 'email_kantor' => 'om1@example.test']);
+        $this->person(['nik' => 'CLAIMER', 'email_kantor' => 'claimer@example.test']);
         DB::table('trn_dinas_new')->where('id', 'TEST-TRIP')->update(['claimed_by' => 'CLAIMER']);
         Mail::fake();
         (new DinasNotificationService())->new_offer_needed($round);
@@ -202,9 +198,8 @@ class DinasNotificationTest extends DinasDatabaseTestCase
     public function test_issuing_emails_and_pushes_the_requester_and_traveller(): void
     {
         [$row] = $this->bookedTransport();
-        $this->table('mst_biodata', ['nik', 'nama', 'email_kantor', 'email_pribadi']);
-        DB::table('mst_biodata')->insert(['nik' => 'EMP', 'email_kantor' => 'emp@example.test']);
-        DB::table('mst_biodata')->insert(['nik' => 'REQ', 'email_kantor' => 'req@example.test']);
+        $this->person(['nik' => 'EMP', 'email_kantor' => 'emp@example.test']);
+        $this->person(['nik' => 'REQ', 'email_kantor' => 'req@example.test']);
         DB::table('trn_dinas_new')->where('id', 'TEST-TRIP')->update(['created_by' => 'REQ']);
         Mail::fake();
         $calls = $this->pushes();
@@ -219,9 +214,8 @@ class DinasNotificationTest extends DinasDatabaseTestCase
     public function test_issuing_a_guest_ticket_asks_the_requester_to_forward_it(): void
     {
         [$row] = $this->bookedTransport();
-        $this->table('mst_biodata', ['nik', 'nama', 'email_kantor', 'email_pribadi']);
-        DB::table('mst_biodata')->insert(['nik' => 'EMP', 'email_kantor' => 'emp@example.test']);
-        DB::table('mst_biodata')->insert(['nik' => 'REQ', 'email_kantor' => 'req@example.test']);
+        $this->person(['nik' => 'EMP', 'email_kantor' => 'emp@example.test']);
+        $this->person(['nik' => 'REQ', 'email_kantor' => 'req@example.test']);
         DB::table('trn_dinas_new')->where('id', 'TEST-TRIP')->update(['created_by' => 'REQ']);
         $guest = new \App\Models\TrnDinasPassengerModel();
         $guest->forceFill(['id_dinas' => 'TEST-TRIP', 'passenger_type' => 'guest', 'guest_name' => 'Budi Guest'])->save();
@@ -238,7 +232,6 @@ class DinasNotificationTest extends DinasDatabaseTestCase
     public function test_issuing_twice_in_the_same_minute_pushes_once(): void
     {
         [$row] = $this->bookedTransport();
-        $this->table('mst_biodata', ['nik', 'nama', 'email_kantor', 'email_pribadi']);
         $calls = $this->pushes();
         $service = new DinasNotificationService();
         $service->issued('TEST-TRIP', 'transport', (int) $row->id);
@@ -262,8 +255,7 @@ class DinasNotificationTest extends DinasDatabaseTestCase
     public function test_replacement_offer_notification_waits_for_commit(): void
     {
         [$row] = $this->bookedTransport();
-        $this->table('mst_biodata', ['nik', 'email_kantor', 'email_pribadi']);
-        DB::table('mst_biodata')->insert(['nik' => 'EMP', 'email_kantor' => 'employee@example.test']);
+        $this->person(['nik' => 'EMP', 'email_kantor' => 'employee@example.test']);
         Mail::fake();
         DB::connection('ess_transaction')->beginTransaction();
         (new DinasBookingRoundService())->publish_offer($row, 'OM', 'Replacement', notify: true);
@@ -357,9 +349,8 @@ class DinasNotificationTest extends DinasDatabaseTestCase
         $this->bookedTransport();
         $this->seedOm();
         $this->seedOm('OM', 'OM2');
-        $this->table('mst_biodata', ['nik', 'nama', 'email_kantor', 'email_pribadi']);
-        DB::table('mst_biodata')->insert(['nik' => 'OM', 'email_kantor' => 'om1@example.test']);
-        DB::table('mst_biodata')->insert(['nik' => 'OM2', 'email_pribadi' => 'om2@example.test']);
+        $this->person(['nik' => 'OM', 'email_kantor' => 'om1@example.test']);
+        $this->person(['nik' => 'OM2', 'email_pribadi' => 'om2@example.test']);
         $this->table('trn_dinas_change_log', ['id_dinas', 'item_type', 'item_id', 'action', 'changes', 'reason', 'reapproval', 'seen_by_om_at', 'seen_by_om_by', 'created_by', 'notification_pending']);
         DB::table('trn_dinas_change_log')->insert(['id_dinas' => 'TEST-TRIP', 'item_type' => 'transport', 'action' => 'edit', 'notification_pending' => 1]);
     }

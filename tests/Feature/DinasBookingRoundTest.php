@@ -28,6 +28,7 @@ class DinasBookingRoundTest extends TestCase
     {
         parent::setUp();
         DB::connection('ess_transaction')->beginTransaction();
+        DB::connection('hris')->beginTransaction();
         $source = TrnDinasNewModel::firstOrFail();
         $this->trip = $source->replicate();
         $this->trip->id = 'BTEST'.bin2hex(random_bytes(6));
@@ -65,6 +66,7 @@ class DinasBookingRoundTest extends TestCase
 
     protected function tearDown(): void
     {
+        DB::connection('hris')->rollBack();
         DB::connection('ess_transaction')->rollBack();
         parent::tearDown();
     }
@@ -241,11 +243,16 @@ class DinasBookingRoundTest extends TestCase
 
     private function om(): void
     {
-        $seat = new \App\Models\DinasOmAssignmentModel();
-        $seat->id_so_detail = 47;
-        $seat->nik = $this->by;
-        $seat->start_date = '2026-01-01';
-        $seat->save();
+        // OM is a role (User Group), not a seat of the organization structure
+        \Illuminate\Support\Facades\Cache::put('access_keys:'.$this->by, \App\Services\DinasBookingService::OM_KEYS, 3600);
+        \Illuminate\Support\Facades\Cache::put('access_holders:'.\App\Services\Hris\RoleHolders::OM_EMAIL_KEY, [$this->by], 3600);
+    }
+
+    private function employee(string $nik, ?int $manager = null): int
+    {
+        return DB::connection('hris')->table('employees')->insertGetId(['employee_no' => $nik, 'full_name' => $nik, 'employment_status' => 'Active', 'company_code' => 'ZZT',
+            'department_code' => 'ZZT', 'job_title_code' => 'ZZT', 'job_level_code' => 'ZZT', 'employee_type_code' => 'ZZT', 'physical_location_code' => 'ZZT',
+            'payroll_location_code' => 'ZZT', 'join_date' => '2020-01-01', 'manager_employee_id' => $manager, 'created_at' => now()]);
     }
 
     public function test_only_completion_cancels_booking_and_identical_decision_retries_are_safe(): void
@@ -286,6 +293,7 @@ class DinasBookingRoundTest extends TestCase
 
     public function test_trip_cancellation_submission_does_not_cancel_and_rejection_unfreezes(): void
     {
+        $this->employee('2099999999', $this->employee($this->by));
         $this->trip->created_by = '2099999999';
         $this->trip->save();
         $service = new \App\Services\DinasCancellationService();
@@ -302,17 +310,16 @@ class DinasBookingRoundTest extends TestCase
 
     public function test_self_superior_cannot_submit_cancellation(): void
     {
-        $person = \App\Models\BiodataModel::on('ess_transaction')->where('nik', $this->by)->firstOrFail();
-        $person->nik_superior_01 = $this->by;
-        $person->save();
+        $id = $this->employee($this->by);
+        DB::connection('hris')->table('employees')->where('id', $id)->update(['manager_employee_id' => $id]);
         $this->expectException(DinasRefusal::class);
         (new \App\Services\DinasCancellationService())->request_trip($this->trip, $this->trip->revision, 'Self', $this->by);
     }
 
     public function test_gl_is_stable_per_round_and_new_after_rebooking(): void
     {
-        $company = \App\Models\PerusahaanModel::whereNotNull('inisial')->where('inisial', '<>', '')->firstOrFail();
-        $this->trip->kode_perusahaan = $company->kode;
+        DB::connection('hris')->table('master_records')->insert(['collection' => '/perusahaan', 'record_key' => 'ZZT', 'name' => 'Test company', 'status' => 'Active', 'data' => '{}', 'created_at' => now()]);
+        $this->trip->kode_perusahaan = 'ZZT';
         $this->trip->save();
         $room = new \App\Models\TrnDinasHotelRoomModel();
         $room->id_hotel = $this->hotel->id;

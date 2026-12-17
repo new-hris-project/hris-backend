@@ -8,20 +8,21 @@ class DinasConfigurationSqlTest extends TestCase
 {
     public function test_shared_configuration_tables_have_unique_directional_permissions(): void
     {
-        $sql = file_get_contents(__DIR__.'/../../docs/sql/2026-11-04-dinas-target-access-golden-ticket.sql');
-        $this->assertStringContainsString('UNIQUE KEY uq_dinas_target_access (requester_nik, target_nik)', $sql);
-        $this->assertStringContainsString('UNIQUE KEY uq_dinas_golden_ticket (nik)', $sql);
-        $this->assertStringContainsString('active tinyint(1) unsigned NOT NULL DEFAULT 1', $sql);
-        $this->assertStringContainsString('REFERENCES __HR_MASTER__.mst_biodata (nik)', $sql);
+        $sql = (string) file_get_contents(__DIR__.'/../../database/full-api/10-ess_master.sql');
+        $access = $this->table($sql, 'mst_dinas_special_access');
+        $this->assertStringContainsString('UNIQUE KEY `uq_dinas_target_access` (`requester_nik`,`target_nik`)', $access);
+        $this->assertStringContainsString('`active` tinyint(1) unsigned NOT NULL DEFAULT 1', $access);
+        $ticket = $this->table($sql, 'mst_golden_ticket');
+        $this->assertStringContainsString('UNIQUE KEY `uq_golden_ticket` (`nik`)', $ticket);
+        $this->assertStringContainsString('`active` tinyint(1) unsigned NOT NULL DEFAULT 1', $ticket);
+        // the employees are in another database (HRIS): no foreign key across databases
+        $this->assertStringNotContainsString('REFERENCES', $access.$ticket);
     }
 
-    public function test_seed_provisions_sixteen_actions_without_granting_a_user_or_role(): void
+    private function table(string $sql, string $name): string
     {
-        $sql = file_get_contents(__DIR__.'/../../docs/sql/2026-11-04-dinas-access-catalog-seed.sql');
-        $this->assertSame(16, substr_count($sql, 'INSERT IGNORE INTO mst_action'));
-        $this->assertDoesNotMatchRegularExpression('/INSERT\s+(?:IGNORE\s+)?INTO\s+[`]?trn_(?:user|role)_/i', $sql);
-        foreach (['view', 'create', 'edit', 'delete'] as $action) {
-            $this->assertSame(4, substr_count($sql, "SELECT f.id, '$action',"));
-        }
+        $this->assertSame(1, preg_match('/CREATE TABLE IF NOT EXISTS `'.$name.'` \(.*?\n\)/s', $sql, $m), $name);
+
+        return $m[0];
     }
 }

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use Illuminate\Support\Facades\Route;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\LoadsBusinessTripRoutes;
 use Tests\TestCase;
 
 /**
@@ -12,6 +13,8 @@ use Tests\TestCase;
  */
 class DinasRequesterKeyActionsTest extends TestCase
 {
+    use LoadsBusinessTripRoutes;
+
     private const FEATURE = 'hris_web.ess.ess_dinas_reservation.';
 
     /** @return array<string, array{0: string, 1: string}> */

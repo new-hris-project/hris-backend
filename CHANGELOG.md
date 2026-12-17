@@ -135,6 +135,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **time:** every ESS request (leave, permit incl. WFH / Tugas Luar Kantor, business trip) counts by the date of its last approval in the daily cut-off; the daily cut-off is global (Payroll Policy only, per-company day refused and ignored); test of the WFH 13-12 approved 17-12 = January example and of Other Income refusing a calculated item (O-26..O-28)
 - **pph-display:** Display PPh-21 Monthly / Annual / Detail show a payment of Monthly Salary Terminated Employee in the resign month it corrects (also paid in Jan/Feb of the next year), with Processed In and PPh 21 before / after / difference; payroll/tax-year counts it in the corrected year (totals = the A1)
 - **other-income:** an Individual item is no longer uploaded, also not with Monthly Upload Replaces (refused per row: change it with Individual Salary Changes); Editable, THR and Tunjangan Prestasi stay; posted uploads keep replacing (O-30)
+- **medical:** tell the employee when Medical Process decides a claim
 
 ### Changed
 

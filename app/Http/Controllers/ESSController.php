@@ -38,6 +38,7 @@ use App\Models\TrnMedicalModel;
 use App\Models\TrnPlafonCutiModel;
 use App\Models\TrnTransportModel;
 use App\Models\User;
+use App\Services\MedicalDecisionNotice;
 use App\Services\MedicalSaldoService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -1219,6 +1220,7 @@ class ESSController extends BaseController
             return $this->jsonFalse($res);
         }
 
+        MedicalDecisionNotice::send((string) $trn_medical->id, MedicalDecisionNotice::APPROVED, (string) $nik);
         $res['message'] = 'Medical approved successfully';
         return $this->jsonTrue($res);
     }
@@ -1280,6 +1282,7 @@ class ESSController extends BaseController
             return $this->jsonFalse($res);
         }
 
+        MedicalDecisionNotice::send((string) $trn_medical->id, MedicalDecisionNotice::REJECTED, (string) $nik);
         $res['message'] = 'Medical rejected successfully';
         return $this->jsonTrue($res);
     }
@@ -1593,6 +1596,7 @@ class ESSController extends BaseController
             return $this->jsonFalse($res);
         }
 
+        MedicalDecisionNotice::send((string) $trn_medical->id, MedicalDecisionNotice::REVISED, (string) $nik);
         $res['message'] = 'Medical revised successfully';
         $res['data'] = ['klaim_total' => $price];
         return $this->jsonTrue($res);

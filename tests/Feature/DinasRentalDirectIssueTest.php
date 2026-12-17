@@ -126,7 +126,6 @@ class DinasRentalDirectIssueTest extends DinasDatabaseTestCase
     // The user, 16-12-2026: car and driver are required at Issue, the notes and the price are not; the realisation asks for the price.
     public function test_issue_needs_the_car_and_driver_but_no_price(): void
     {
-        $this->table('mst_biodata', ['nik', 'email_kantor', 'email_pribadi']);
         $this->table('mst_dinas_metode_pembayaran', ['kode', 'nama', 'active']);
         $this->table('trn_dinas_file', ['id_dinas', 'id_round', 'owner_type', 'owner_id', 'seq', 'file_path', 'file_name', 'created_by']);
         DB::table('mst_dinas_metode_pembayaran')->insert(['kode' => 'TRANSFER', 'active' => 1]);

@@ -73,9 +73,7 @@ class DinasTransportAdjustmentsTest extends DinasDatabaseTestCase
         $route->is_round_trip = 0;
         $trip->setRelation('route_type', $route);
         $trip->setRelation('passengers', $bus->passengers->map->passenger);
-        $this->table('mst_kota', ['kode', 'kode_provinsi']);
-        $this->table('mst_provinsi', ['kode', 'kode_negara']);
-        DB::table('mst_kota')->insert([['kode' => 'JKT', 'kode_provinsi' => 'DKI'], ['kode' => 'BALI', 'kode_provinsi' => 'BALI']]);
+        $this->master('/kota', [['kode' => 'JKT', 'kode_provinsi' => 'DKI'], ['kode' => 'BALI', 'kode_provinsi' => 'BALI']]);
         DB::table('mst_transport_location')->insert([
             ['kode' => 'TER1', 'kode_kota' => 'JKT', 'kode_location_type' => 'STATION'],
             ['kode' => 'TER2', 'kode_kota' => 'BALI', 'kode_location_type' => 'STATION'],
@@ -151,9 +149,7 @@ class DinasTransportAdjustmentsTest extends DinasDatabaseTestCase
         $flight->forceFill(['kode_transport_type' => 'AIRPLANE', 'departure_at' => '2027-01-01 09:00:00', 'return_at' => '2027-01-10 09:00:00', 'origin_location' => 'CGK', 'destination_location' => 'DPS']);
         $leg->origin_city = 'JKT';
         $leg->destination_city = 'BALI';
-        $this->table('mst_kota', ['kode', 'kode_provinsi']);
-        $this->table('mst_provinsi', ['kode', 'kode_negara']);
-        DB::table('mst_kota')->insert([['kode' => 'JKT', 'kode_provinsi' => 'DKI'], ['kode' => 'BALI', 'kode_provinsi' => 'BALI']]);
+        $this->master('/kota', [['kode' => 'JKT', 'kode_provinsi' => 'DKI'], ['kode' => 'BALI', 'kode_provinsi' => 'BALI']]);
         DB::table('mst_transport_location')->insert([
             ['kode' => 'CGK', 'kode_kota' => 'JKT', 'kode_location_type' => 'AIRPORT'],
             ['kode' => 'DPS', 'kode_kota' => 'BALI', 'kode_location_type' => 'AIRPORT'],

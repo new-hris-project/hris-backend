@@ -20,7 +20,6 @@ class DinasOmBookingAdjustmentTest extends DinasDatabaseTestCase
     public function test_book_endpoint_accepts_no_prices_and_issue_records_actual_amount_and_payment(): void
     {
         $this->seedOm();
-        $this->table('mst_biodata', ['nik', 'email_kantor', 'email_pribadi']);
         $this->table('mst_dinas_metode_pembayaran', ['kode', 'nama', 'active']);
         $this->table('trn_dinas_file', ['id_dinas', 'id_round', 'owner_type', 'owner_id', 'seq', 'file_path', 'file_name', 'created_by']);
         DB::table('mst_dinas_metode_pembayaran')->insert(['kode' => 'TRANSFER', 'active' => 1]);
@@ -44,7 +43,6 @@ class DinasOmBookingAdjustmentTest extends DinasDatabaseTestCase
     public function test_booking_and_ticket_take_several_files_named_after_the_dinas_suffix(): void
     {
         $this->seedOm();
-        $this->table('mst_biodata', ['nik', 'email_kantor', 'email_pribadi']);
         $this->table('mst_dinas_metode_pembayaran', ['kode', 'nama', 'active']);
         $this->table('trn_dinas_file', ['id_dinas', 'id_round', 'owner_type', 'owner_id', 'seq', 'file_path', 'file_name', 'created_by']);
         DB::table('mst_dinas_metode_pembayaran')->insert(['kode' => 'TRANSFER', 'active' => 1]);

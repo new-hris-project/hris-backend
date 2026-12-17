@@ -18,7 +18,6 @@ class DinasOmInboxTest extends DinasDatabaseTestCase
     {
         parent::setUp();
         $this->seedOm();
-        $this->table('mst_biodata', ['nik', 'nama', 'email_kantor', 'email_pribadi']);
         $this->table('trn_dinas_hotel', ['id_destination', 'id_current_booking_round', 'booking_at', 'canceled_at']);
         $this->table('trn_dinas_hotel_passenger', ['id_hotel', 'id_passenger', 'issued_at']);
         $this->table('trn_dinas_change_log', ['id_dinas', 'notification_pending', 'seen_by_om_at']);
@@ -94,7 +93,7 @@ class DinasOmInboxTest extends DinasDatabaseTestCase
     public function test_one_submission_with_several_changes_is_one_event(): void
     {
         $this->bookedTransport();
-        DB::table('mst_biodata')->insert(['nik' => 'OM', 'email_kantor' => 'om@example.test']);
+        $this->person(['nik' => 'OM', 'email_kantor' => 'om@example.test']);
         DB::table('trn_dinas_change_log')->insert([['id_dinas' => 'TEST-TRIP', 'notification_pending' => 1], ['id_dinas' => 'TEST-TRIP', 'notification_pending' => 1]]);
         Mail::fake();
         $service = new DinasNotificationService();
@@ -123,7 +122,7 @@ class DinasOmInboxTest extends DinasDatabaseTestCase
     public function test_reminders_cover_unbooked_trips_leaving_soon_once_a_day_and_stop_when_booked(): void
     {
         $soon = Carbon::today()->addDays(2)->toDateString();
-        DB::table('mst_biodata')->insert(['nik' => 'OM', 'email_kantor' => 'om@example.test']);
+        $this->person(['nik' => 'OM', 'email_kantor' => 'om@example.test']);
         foreach (['T-SOON' => $soon, 'T-FAR' => Carbon::today()->addDays(30)->toDateString(), 'T-CLAIMED' => $soon] as $id => $start) {
             $trip = new TrnDinasNewModel();
             $trip->forceFill(['id' => $id, 'nik' => 'EMP', 'start_date' => $start, 'end_date' => $start, 'approved_final_at' => '2026-11-05 10:00:00'])->save();

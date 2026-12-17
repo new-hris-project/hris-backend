@@ -101,8 +101,7 @@ class DinasTravelAgentTextTest extends DinasDatabaseTestCase
     {
         [$row] = $this->bookedTransport();
         $row->forceFill(['travel_agent_text' => 'Bali Tours'])->save();
-        $this->table('mst_biodata', ['nik', 'nama', 'email_kantor', 'email_pribadi', 'nik_superior_01', 'nik_superior_02']);
-        DB::table('mst_biodata')->insert([['nik' => 'EMP', 'nama' => 'Employee B']]);
+        $this->person([['nik' => 'EMP', 'nama' => 'Employee B']]);
         $this->table('trn_dinas_cancellation', ['id_dinas', 'pending_id_dinas', 'status', 'decided_reason', 'approver_nik', 'requested_by']);
         $this->table('trn_dinas_hotel', ['id_destination', 'id_current_booking_round', 'canceled_at']);
         $trip = $row->leg->dinas;

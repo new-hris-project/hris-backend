@@ -3,35 +3,36 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\DinasEmployeeRequestController;
-use App\Models\KotaModel;
 use App\Models\MstTransportLocationCityModel;
 use App\Models\MstTransportLocationModel;
 use App\Models\MstTransportTypeModel;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 use Tests\TestCase;
 
 /**
- * GET dinas_request/locations against the dev database (dummy data). Rows are ZZT* locations and ZZ_* transport types in one
- * existing city, removed again in tearDown. Every search uses text "ZZ_TEST" so the city's real locations never mix in.
+ * GET dinas_request/locations against the dev database (dummy data). Rows are ZZT* locations and ZZ_* transport types in cities of
+ * their own; everything runs in a transaction that is rolled back.
  */
 class DinasLocationsLookupTest extends TestCase
 {
     private string $kota;
-    private ?string $sibling;
-    private ?string $far;
+    private string $sibling;
+    private string $far;
 
     protected function setUp(): void
     {
         parent::setUp();
+        DB::connection('ess_master')->beginTransaction();
+        DB::connection('hris')->beginTransaction();
         $this->cleanup();
-        // A city whose province has a second city, so the province rule has something to find; any active city otherwise.
-        $province = KotaModel::where('aktif', 1)->whereNotNull('kode_provinsi')->whereNotIn('kode_provinsi', ['', '(none)'])
-            ->groupBy('kode_provinsi')->havingRaw('count(*) > 1')->value('kode_provinsi');
-        $cities = $province ? KotaModel::where('kode_provinsi', $province)->orderBy('kode')->pluck('kode') : collect();
-        $this->kota = (string) ($cities[0] ?? KotaModel::where('aktif', 1)->value('kode'));
-        $this->sibling = $cities[1] ?? null;
-        $this->far = KotaModel::whereNotNull('kode_provinsi')->whereNotIn('kode_provinsi', ['', '(none)', (string) $province])->value('kode');
+        // two cities of one province and a city of another one, in the masters of HRIS
+        foreach ([['/provinsi', 'ZZP1', ['kode_negara' => 'ID']], ['/provinsi', 'ZZP2', ['kode_negara' => 'ID']], ['/kota', 'ZZK1', ['kode_provinsi' => 'ZZP1']],
+            ['/kota', 'ZZK2', ['kode_provinsi' => 'ZZP1']], ['/kota', 'ZZK3', ['kode_provinsi' => 'ZZP2']]] as [$collection, $kode, $data]) {
+            DB::connection('hris')->table('master_records')->insert(['collection' => $collection, 'record_key' => $kode, 'name' => 'City '.$kode, 'status' => 'Active', 'data' => json_encode($data), 'created_at' => now()]);
+        }
+        [$this->kota, $this->sibling, $this->far] = ['ZZK1', 'ZZK2', 'ZZK3'];
 
         $this->type('ZZ_FLY', 'AIRPORT');
         $this->type('ZZ_BUS', null);
@@ -43,7 +44,8 @@ class DinasLocationsLookupTest extends TestCase
 
     protected function tearDown(): void
     {
-        $this->cleanup();
+        DB::connection('hris')->rollBack();
+        DB::connection('ess_master')->rollBack();
         parent::tearDown();
     }
 
@@ -67,7 +69,7 @@ class DinasLocationsLookupTest extends TestCase
     {
         $out = $this->lookup(['kode_location_type' => 'AIRPORT', 'text' => 'ZZ_TEST', 'limit' => 1]);
 
-        $this->assertSame(KotaModel::where('kode', $this->kota)->value('nama'), $out['data'][0]['nama_kota']);
+        $this->assertSame('City ZZK1', $out['data'][0]['nama_kota']);
     }
 
     public function test_transport_type_picks_the_location_type(): void
@@ -109,7 +111,6 @@ class DinasLocationsLookupTest extends TestCase
 
     public function test_an_airport_in_the_same_province_is_listed_but_not_one_from_another_province(): void
     {
-        $this->needs_province();
         $this->location('ZZT5', 'ZZ_TEST Sibling Field', null, 'AIRPORT', $this->sibling);
         $this->location('ZZT6', 'ZZ_TEST Far Field', null, 'AIRPORT', $this->far);
 
@@ -121,7 +122,6 @@ class DinasLocationsLookupTest extends TestCase
 
     public function test_a_station_or_port_in_the_same_province_is_listed_but_not_one_from_another_province(): void
     {
-        $this->needs_province();
         $this->location('ZZT7', 'ZZ_TEST Sibling Station', null, 'STATION', $this->sibling);
         $this->location('ZZT8', 'ZZ_TEST Far Station', null, 'STATION', $this->far);
         $this->location('ZZT9', 'ZZ_TEST Sibling Port', null, 'PORT', $this->sibling);
@@ -138,7 +138,6 @@ class DinasLocationsLookupTest extends TestCase
 
     public function test_a_linked_location_is_listed_once_even_from_another_province(): void
     {
-        $this->needs_province();
         $this->location('ZZT6', 'ZZ_TEST Far Field', null, 'AIRPORT', $this->far);
         (new MstTransportLocationCityModel)->forceFill(['kode_location' => 'ZZT6', 'kode_kota' => $this->kota])->save();
 
@@ -149,7 +148,6 @@ class DinasLocationsLookupTest extends TestCase
 
     public function test_city_and_linked_matches_come_before_province_only_matches(): void
     {
-        $this->needs_province();
         $this->location('ZZT5', 'AAA ZZ_TEST Sibling Field', null, 'AIRPORT', $this->sibling);
         $this->location('ZZT6', 'ZZZ ZZ_TEST Far Field', null, 'AIRPORT', $this->far);
         (new MstTransportLocationCityModel)->forceFill(['kode_location' => 'ZZT6', 'kode_kota' => $this->kota])->save();
@@ -157,13 +155,6 @@ class DinasLocationsLookupTest extends TestCase
         $codes = array_column($this->lookup(['kode_location_type' => 'AIRPORT', 'text' => 'ZZ_TEST'])['data'], 'kode');
 
         $this->assertLessThan(array_search('ZZT5', $codes, true), array_search('ZZT6', $codes, true));
-    }
-
-    private function needs_province(): void
-    {
-        if ($this->sibling === null || $this->far === null) {
-            $this->markTestSkipped('The dev database has no province with two cities and a city in another province.');
-        }
     }
 
     /** Runs the endpoint and returns what it would have sent; jsonTrue / jsonFalse normally exit(), so they throw the payload here. */
@@ -200,7 +191,7 @@ class DinasLocationsLookupTest extends TestCase
 
     private function cleanup(): void
     {
-        MstTransportLocationModel::whereIn('kode', ['ZZT1', 'ZZT2', 'ZZT3', 'ZZT4', 'ZZT5', 'ZZT6', 'ZZT7'])->delete();
+        MstTransportLocationModel::where('nama', 'like', '%ZZ_TEST%')->orWhere('kode', 'like', 'ZZT%')->delete();
         MstTransportTypeModel::whereIn('kode', ['ZZ_FLY', 'ZZ_BUS'])->delete();
     }
 }

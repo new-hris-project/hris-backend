@@ -42,6 +42,7 @@ Folder file SQL: `hris-ess-recruitment/api-employee-self-service/database/sql/`.
 | Tanggal | Database.tabel | Perubahan | File SQL |
 |---|---|---|---|
 | 16-12-2026 | `ess_master_api.mst_expense` | Hapus "Pemasangan Gigi Palsu", hanya bila tidak dipakai klaim atau template | `2026_12_16_hapus_expense_gigi_palsu.sql` |
+| 17-12-2026 | `talent_recruitment_api.mst_recruitment_form_field`, `trn_candidate_cnb_item` | `kode_komponen_gaji`: Makan I27, Transportasi I25, THR T01 | `2026_12_17_komponen_gaji_form_cnb.sql` (folder `api-portal-recruitment/database/sql/`) |
 
 ## Perubahan tanpa field baru
 

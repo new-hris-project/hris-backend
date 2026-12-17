@@ -19,7 +19,6 @@ class DinasReadAdjustmentTest extends DinasDatabaseTestCase
         $this->table('trn_medical_detail', ['id_trn_medical']);
         $this->table('trn_medical_image', ['id_trn_medical']);
         $this->table('trn_saldo_medical_usage', ['id_trn_medical', 'id_saldo_medical', 'amount']);
-        $this->table('mst_biodata', ['nik', 'nama']);
         DB::table('trn_medical')->insert([
             ['id' => 'M1', 'nik' => 'EMP', 'approved_hrd_at' => '2026-11-05'],
             ['id' => 'M2', 'nik' => 'OTHER', 'approved_hrd_at' => '2026-11-05'],
@@ -39,11 +38,10 @@ class DinasReadAdjustmentTest extends DinasDatabaseTestCase
     public function test_candidate_hotel_lookup_without_nik_includes_city_and_province(): void
     {
         $this->table('trn_candidate', ['kode', 'active']);
-        $this->table('mst_kota', ['kode', 'kode_provinsi']);
         $this->table('mst_hotel', ['kode', 'nama', 'kode_kota', 'active', 'from_job_level', 'to_job_level', 'kode_hotel_stars']);
         $this->table('mst_hotel_room_type', ['kode_hotel', 'kode_room_type']);
         DB::table('trn_candidate')->insert(['kode' => 'CANDIDATE', 'active' => 1]);
-        DB::table('mst_kota')->insert(['kode' => 'CITY', 'kode_provinsi' => 'PROVINCE']);
+        $this->master('/kota', ['kode' => 'CITY', 'kode_provinsi' => 'PROVINCE']);
         DB::table('mst_hotel')->insert([
             ['kode' => 'H1', 'nama' => 'City hotel', 'kode_kota' => 'CITY', 'active' => 1, 'from_job_level' => 'J'],
             ['kode' => 'H2', 'nama' => 'Province hotel', 'kode_kota' => 'PROVINCE', 'active' => 1, 'from_job_level' => 'J'],
