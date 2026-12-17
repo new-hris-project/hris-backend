@@ -43,6 +43,9 @@ return [
         'salary' => [
             'template' => $ref('/template_gaji', false),
             'salary_items' => ['type' => 'items', 'required' => true],
+            // Salary Effective Date (the user, 17-12-2026): empty = the join date; not before it. Months from it without a payroll
+            // result are back-paid by Monthly Salary (Engine::backPay), e.g. join 01-10, entered in December
+            'effective_from' => $date,
         ],
         'bank' => [
             'bank_code' => $ref('/bank', false),

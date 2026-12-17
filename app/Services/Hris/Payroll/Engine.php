@@ -19,6 +19,12 @@ class Engine
     /** the month that is calculated, also while an earlier month is simulated */
     private string $month = '';
 
+    /** the month of the run (the outer calculate): only it pays the back pay of a New Employee (backPay) */
+    private ?string $runMonth = null;
+
+    /** @var array<string, true> the months the run month back-pays: an earlier month of the yearly tax counts 0 there, never twice */
+    private array $backPaid = [];
+
     public function __construct(private PayrollData $data)
     {
     }
@@ -28,6 +34,11 @@ class Engine
     {
         $before = $this->month;
         $this->month = $p;
+        $outer = $this->runMonth === null;
+        if ($outer) {
+            $this->runMonth = $p;
+            $this->backPaid = [];
+        }
         try {
             $e = $this->data->employee($employeeId, $p);
             $x = $this->withFinalTax($e, $p, $this->monthly($e, $p));
@@ -38,6 +49,9 @@ class Engine
             return $this->withGrossUp($e, $p, $x);
         } finally {
             $this->month = $before;
+            if ($outer) {
+                $this->runMonth = null;
+            }
         }
     }
 
@@ -250,6 +264,11 @@ class Engine
     {
         $rules = $this->data->rules;
         $plan = $rules->plan($e['join'], $e['resign'], $p);
+        // a Salary Effective Date after the join date in this month: paid from it (the user, 17-12-2026)
+        $from = $this->data->newHireFrom((int) $e['id']);
+        if (! $rules->full && ! $plan['deferred'] && $from !== null && $from > (string) $e['join'] && substr($from, 0, 7) === $p) {
+            $plan['now'] = $rules->share($from, $e['resign'], $p);
+        }
         $before = Rules::month($p, -1);
         // the carry follows the payroll of last month, not its cut-off (the user, 13-12-2026): paid last month, this month starts on the 1st;
         // not paid last month, the days of last month from the join date come now. Cut-offs differ per month, the results do not.
@@ -275,6 +294,77 @@ class Engine
         }
 
         return $plan;
+    }
+
+    /** The item of the New Hire back pay: Payroll Policy rapel_code, else I07 Rapel (+). */
+    private function rapelCode(): string
+    {
+        return (string) ($this->data->rules->policy['rapel_code'] ?? '') ?: 'I07';
+    }
+
+    /**
+     * New Hire back pay (the user, 17-12-2026, option A): month $p pays every earlier month from the Salary Effective Date of the
+     * New Employee in which the employee has no salary yet: no salary result, not paid as carry and not back-paid before. Never
+     * before the first payroll month of the company in HRIS (no back pay to 2020). A month is the salary of that month: the basic
+     * salary and the recurring allowances of the salary decision and Salary by Criteria, prorated as the Payroll Policy prorates a
+     * joiner (Components prorated: basic only or with the allowances). No performance allowance, uploads, schedules or deductions.
+     *
+     * @return list<array{month:string, share:string, basic:string, items:array<string, string>, amount:string}>
+     */
+    private function backPay(array $e, string $p, array $plan): array
+    {
+        $rules = $this->data->rules;
+        $from = $this->data->newHireFrom((int) $e['id']);
+        $first = $from === null ? null : $this->data->companyFirstMonth((string) $e['company']);
+        if ($from === null || $first === null || substr($from, 0, 7) >= $p) {
+            return [];
+        }
+        $start = max($from, (string) $e['join']);
+        $paid = null;
+        $out = [];
+        for ($b = max(substr($start, 0, 7), $first); $b < $p; $b = Rules::month($b, 1)) {
+            // last month paid now as the carry of a join after the cut-off day
+            if ($b === Rules::month($p, -1) && ! Q::zero($plan['carry'])) {
+                continue;
+            }
+            $paid ??= $this->data->salaryPaidMonths((int) $e['id'], $start, $p);
+            if (isset($paid[$b])) {
+                continue;
+            }
+            $share = $rules->full ? (Q::pos($rules->share($start, $e['resign'], $b, 'Calendar days')) ? Q::n(1) : Q::n(0)) : $rules->share($start, $e['resign'], $b);
+            if (Q::zero($share)) {
+                continue;
+            }
+            $before = $this->month;
+            $this->month = $b;
+            try {
+                $eb = $this->data->employee((int) $e['id'], $b);
+                $basic = Q::round(Q::mul($eb['basic'], $share));
+                $items = [];
+                $whole = $this->data->unprorated($b);
+                $allow = $rules->policy['pr_comp'] === 'Basic salary only' ? Q::n(1) : $share;
+                foreach ($this->data->individual((int) $e['id'], Rules::last($b)) as $code => $amount) {
+                    $code = (string) $code;
+                    if (in_array($code, [$rules->tp, $rules->ik, $rules->bpc], true) || ! $this->data->isIndividual($code) || $this->data->isDeduction($code)
+                        || strcasecmp((string) $this->data->item($code, 'metode'), 'Editable') === 0 || ! Q::pos($amount)) {
+                        continue;
+                    }
+                    $items[] = [$code, isset($whole[$code]) ? Q::n($amount) : Q::round(Q::mul($amount, $allow))];
+                }
+                $items = array_filter($this->criteria($eb, $b, $share, $items), fn ($c) => ! $this->data->isDeduction((string) $c[0]) && Q::pos($c[1]));
+            } finally {
+                $this->month = $before;
+            }
+            $sum = Q::add($basic, ...array_column($items, 1));
+            if (! Q::pos($sum)) {
+                continue;
+            }
+            $this->backPaid[$b] = true;
+            $out[] = ['month' => $b, 'share' => Q::text(Q::round($share, 4)), 'basic' => Q::text($basic),
+                'items' => array_map(fn ($a) => Q::text($a), array_column($items, 1, 0)), 'amount' => Q::text($sum)];
+        }
+
+        return $out;
     }
 
     /** The month with the monthly tax rate. $e has the salary and the job of the month that is calculated. */
@@ -315,7 +405,15 @@ class Engine
         foreach ($this->penalties($e, $p) as [$code, $amount]) {
             $comp[] = [$code, $this->data->isDeduction($code) ? $amount->negated() : $amount];
         }
+        // New Hire back pay (the user, 17-12-2026, option A): the months from the Salary Effective Date without a salary, on Rapel (+)
+        $back = $p === $this->runMonth && ! $this->noUploads ? $this->backPay($e, $p, $plan) : [];
+        foreach ($back as $b) {
+            $comp[] = [$this->rapelCode(), Q::n($b['amount'])];
+        }
         $x = ['basic' => Q::round(Q::mul($e['basic'], Q::add($plan['now'], $plan['carry']))), 'comp' => $comp];
+        if ($back) {
+            $x['rapel'] = $back;
+        }
         $this->warningCut($e, $p, $x);
         $this->totals($x);
         $x['ptkp'] = $this->data->taxStatus($e['id'], $this->month);
@@ -1038,6 +1136,10 @@ class Engine
         if ($now === null && $posted === null && $this->data->monthPosted($p) && $this->incomeMonth($e, $p) === null) {
             $posted = ['bruto' => 0, 'tkE' => 0, 'pph' => 0];
         }
+        // a month back-paid in the run month has no income of its own (backPay): its salary is in the run month
+        if ($now === null && $posted === null && isset($this->backPaid[$p])) {
+            $posted = ['bruto' => 0, 'tkE' => 0, 'pph' => 0];
+        }
         $c = $linked ?? $now ?? $posted ?? ($now === null ? $this->incomeMonth($e, $p) : null) ?? $this->data->lastPosted($e['id'], $p) ?? $this->monthly($e, $p);
         // a THR / Bonus of the old HRIS (migrated) is already in the salary slip of its month there: counted once (the user's colleague, 12-12-2026)
         $thr = $this->data->thr($e['id'], $p, $posted !== null, false);
@@ -1071,7 +1173,7 @@ class Engine
         $rows = [];
         for ($k = $first; $k < $m; $k++) {
             $q = sprintf('%s-%02d', $year, $k);
-            $c = $this->data->posted($e['id'], $q) ?? $this->incomeMonth($e, $q) ?? $this->calculate($e['id'], $q);
+            $c = $this->data->posted($e['id'], $q) ?? (isset($this->backPaid[$q]) ? ['bruto' => 0, 'tkE' => 0, 'pph' => 0] : null) ?? $this->incomeMonth($e, $q) ?? $this->calculate($e['id'], $q);
             $gu = $c['gu'] ?? null;
             $any = $any || $gu;
             $thr = $this->data->thr($e['id'], $q, false, false);

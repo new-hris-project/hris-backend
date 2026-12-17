@@ -76,6 +76,7 @@ class PayrollData
     {
         $this->rows = $this->results = $this->thr = $this->employees = $this->masters = $this->criteria = $this->annualRates = $this->resultCompany = $this->resultJob = $this->resultHistorical = [];
         $this->salaryBrutos = [];
+        $this->newHireFrom = $this->firstMonth = [];
         $this->masters();
         $db = $this->db();
         // the cut-off day of each month by the cut-off date of its own salary run (Rules::withMonthCutoffs)
@@ -1175,6 +1176,53 @@ class PayrollData
 
     private array $hadSalary = [];
 
+    /** @var array<int, string> the Salary Effective Date of the posted New Employee (not migrated) of an employee (Engine::backPay) */
+    private array $newHireFrom = [];
+
+    /** @var array<string, ?string> the first month with a salary result of a company */
+    private array $firstMonth = [];
+
+    /** The Salary Effective Date of a New Employee posted in HRIS (not migrated), or null (the user, 17-12-2026). */
+    public function newHireFrom(int $id): ?string
+    {
+        return $this->newHireFrom[$id] ?? null;
+    }
+
+    /**
+     * The months from $from up to before $p that already paid the salary of employee $id (the user, 17-12-2026): a month with its
+     * own salary result (processed or posted), the month before a result that paid it as carry, and the months a result back-paid.
+     *
+     * @return array<string, true>
+     */
+    public function salaryPaidMonths(int $id, string $from, string $p): array
+    {
+        $out = [];
+        foreach ($this->db()->table('payroll_results as r')->join('payroll_runs as u', 'u.id', '=', 'r.run_id')->where('u.type', 'Salary')->where('r.employee_id', $id)
+            ->whereIn('r.status', ['Processed', 'Posted'])->where('u.period', '>=', substr($from, 0, 7))->where('u.period', '<', $p)->get(['u.period', 'r.totals_encrypted']) as $r) {
+            $out[$r->period] = true;
+            $t = json_decode((string) $this->vault->open(SalaryVault::purpose('payroll_results.totals', $id), $r->totals_encrypted), true) ?: [];
+            if (! Q::zero($t['pr']['carry'] ?? 0)) {
+                $out[Rules::month($r->period, -1)] = true;
+            }
+            foreach ($t['rapel'] ?? [] as $x) {
+                $out[(string) ($x['month'] ?? '')] = true;
+            }
+        }
+
+        return $out;
+    }
+
+    /** The first month with a salary result (processed or posted) of the company: no back pay before it (no Rapel back to 2020). */
+    public function companyFirstMonth(string $company): ?string
+    {
+        if (! array_key_exists($company, $this->firstMonth)) {
+            $this->firstMonth[$company] = $this->db()->table('payroll_results as r')->join('payroll_runs as u', 'u.id', '=', 'r.run_id')->where('u.type', 'Salary')
+                ->where('r.company_code', $company)->whereIn('r.status', ['Processed', 'Posted'])->min('u.period');
+        }
+
+        return $this->firstMonth[$company];
+    }
+
     /** null when no salary of month $p was processed at all, else whether employee $id had a salary in it */
     public function hadSalary(int $id, string $p): ?bool
     {
@@ -1423,8 +1471,8 @@ class PayrollData
         $types = ['/trn_personal_salary', '/new_employee', '/salary_by_schedule', '/ScreenSalaryAdjustment', '/mantan_pegawai'];
         $lines = [];
         foreach ($db->table('transaction_lines as l')->join('transactions as t', 't.id', '=', 'l.transaction_id')->whereIn('t.employee_id', $ids)->where('t.status', 'Posted')->whereIn('t.type', $types)
-            ->orderBy('l.line_no')->get(['l.transaction_id', 'l.item_code', 'l.amount_encrypted', 'l.quantity', 't.employee_id']) as $l) {
-            $lines[$l->transaction_id][] = [$l->item_code, Q::n($this->vault->open(SalaryVault::purpose('transaction_lines.amount', $l->employee_id), $l->amount_encrypted)), $l->quantity];
+            ->orderBy('l.line_no')->get(['l.transaction_id', 'l.item_code', 'l.amount_encrypted', 'l.quantity', 'l.effective_from', 't.employee_id']) as $l) {
+            $lines[$l->transaction_id][] = [$l->item_code, Q::n($this->vault->open(SalaryVault::purpose('transaction_lines.amount', $l->employee_id), $l->amount_encrypted)), $l->quantity, $l->effective_from];
         }
         $all = $db->table('transactions')->whereIn('employee_id', $ids)->where('status', 'Posted')->whereIn('type', [...$types, '/trn_pelanggaran', '/employee_movement', '/terminated_salary'])
             ->orderBy('id')->get(['id', 'type', 'employee_id', 'effective_date', 'effective_to', 'period', 'reason_code', 'posted_at', 'undo_data', 'data', 'is_historical', 'company_code'])->all();
@@ -1451,7 +1499,12 @@ class PayrollData
                 case '/new_employee':
                     $items = array_column($own, 1, 0);
                     $basic = array_intersect_key($items, array_flip(config('hris.basic_items')));
-                    $add('salary', ['from' => $t->effective_date, 'id' => $t->id, 'basic' => array_values($basic)[0] ?? null, 'items' => array_diff_key($items, $basic)]);
+                    // a New Employee counts from its Salary Effective Date (the date of its lines; the user, 17-12-2026), else the join date
+                    $from = $t->type === '/new_employee' ? (min(array_filter(array_column($own, 3)) ?: [$t->effective_date])) : $t->effective_date;
+                    if ($t->type === '/new_employee' && empty($t->is_historical)) {
+                        $this->newHireFrom[(int) $t->employee_id] = substr((string) $from, 0, 10);
+                    }
+                    $add('salary', ['from' => $from, 'id' => $t->id, 'basic' => array_values($basic)[0] ?? null, 'items' => array_diff_key($items, $basic)]);
                     break;
                 case '/salary_by_schedule':
                     foreach ($own as [$code, $amount, $every]) {

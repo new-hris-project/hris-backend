@@ -113,14 +113,14 @@ class NewEmployeeService
         ];
     }
 
-    /** Salary rows of the transaction. They count as the salary from the join date when it is posted. */
+    /** Salary rows of the transaction. They count as the salary from the Salary Effective Date (default the join date) when it is posted. */
     public function saveLines(int $id, ?int $employeeId, array $data): void
     {
         $db = $this->db()->table('transaction_lines');
         (clone $db)->where('transaction_id', $id)->delete();
         $n = 0;
         foreach (json_decode($data['salary']['salary_items'], true) + $this->criteriaOfDecision($data) as $code => $amount) {
-            (clone $db)->insert(['transaction_id' => $id, 'line_no' => ++$n, 'item_code' => (string) $code, 'effective_from' => $data['profile']['join_date'],
+            (clone $db)->insert(['transaction_id' => $id, 'line_no' => ++$n, 'item_code' => (string) $code, 'effective_from' => self::salaryFrom($data),
                 'amount_encrypted' => $this->vault->seal(SalaryVault::purpose('transaction_lines.amount', $employeeId ?? ''), $amount)]);
         }
     }
@@ -135,8 +135,8 @@ class NewEmployeeService
     public function criteriaOfDecision(array $data): array
     {
         $p = $data['profile'] ?? [];
-        // the first salary decision is effective on the join date (the user, 13-12-2026: not the Start Date)
-        $date = (string) ($p['join_date'] ?? '') ?: HrisTime::today();
+        // the first salary decision is effective on the join date (the user, 13-12-2026: not the Start Date), or the Salary Effective Date (17-12-2026)
+        $date = self::salaryFrom($data) ?: HrisTime::today();
         $period = substr($date, 0, 7);
         $pd = app(\App\Services\Hris\Payroll\PayrollData::class)->load([], substr($date, 0, 4));
         $codes = array_unique(array_column(array_filter($pd->criteria($period), fn (array $h) => $h['sk'] && $h['by']), 'code'));
@@ -503,6 +503,20 @@ class NewEmployeeService
             }
         }
         $s['salary_items'] = json_encode((object) $amounts, JSON_THROW_ON_ERROR);
+        // Salary Effective Date (the user, 17-12-2026): the join date when empty; later is allowed (an employee of 2020 new in HRIS)
+        $join = (string) ($d['profile']['join_date'] ?? '');
+        $s['effective_from'] = (string) ($s['effective_from'] ?? '') === '' ? $join : (string) $s['effective_from'];
+        if ($join !== '' && $s['effective_from'] < $join) {
+            $this->error('salary.effective_from', 'The salary effective date is before the join date.');
+        }
+    }
+
+    /** The Salary Effective Date of the data: the join date when it was saved without one. */
+    public static function salaryFrom(array $data): string
+    {
+        $from = (string) ($data['salary']['effective_from'] ?? '');
+
+        return $from !== '' ? $from : (string) ($data['profile']['join_date'] ?? '');
     }
 
     private function individual(string $code): bool

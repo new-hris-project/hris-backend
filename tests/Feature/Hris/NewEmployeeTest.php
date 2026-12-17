@@ -572,4 +572,16 @@ class NewEmployeeTest extends HrisTestCase
         $this->assertNull(\App\Services\Hris\Transactions\Membership::salaryTemplate($e, '2026-12-31'));
         $this->assertSame('GEN', \App\Services\Hris\Transactions\Membership::salaryTemplate($e, '2027-01-01'));
     }
+
+    public function test_the_salary_effective_date_is_the_join_date_or_later_and_the_salary_counts_from_it(): void
+    {
+        // the user, 17-12-2026: empty = the join date; not before it; later is allowed (an employee of 2020 new in HRIS)
+        $this->assertSame('2026-11-03', $this->add()->assertStatus(201)->json('data.data.salary.effective_from'));
+        DB::connection('hris')->table('transactions')->where('type', '/new_employee')->update(['status' => 'Canceled']);
+        $this->bad(['salary' => ['effective_from' => '2026-11-02']], 'salary.effective_from', 'The salary effective date is before the join date.');
+        [$id] = $this->posted($this->newPerson('N200', ['salary' => ['effective_from' => '2026-12-01']]));
+        $this->assertSame(['2026-12-01'], DB::connection('hris')->table('transaction_lines')->where('transaction_id', $id)->distinct()->pluck('effective_from')->map(fn ($d) => substr((string) $d, 0, 10))->all());
+        $employee = (int) DB::connection('hris')->table('transactions')->where('id', $id)->value('employee_id');
+        $this->assertSame('2026-12-01', app(\App\Services\Hris\Payroll\PayrollData::class)->load([$employee], '2026')->newHireFrom($employee));
+    }
 }
