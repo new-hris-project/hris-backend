@@ -342,9 +342,9 @@ class EmployeeRecordController extends HrisController
         if ($op === 'add' || $op === 'edit') {
             $cols = $this->columns($e, $kind, $data, $old, $close, false);
             $this->refuseBpjsKey($e, $kind, $old, $cols);
-            app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, $old ? (array) $old : null, $cols, $op === 'add' ? 'add this record' : 'change this record');
+            $this->refuseChange($e, $kind, $old ? (array) $old : null, $cols, $op === 'add' ? 'add this record' : 'change this record');
         } else {
-            app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, (array) $old, ['is_active' => false], $op.' this record');
+            $this->refuseChange($e, $kind, (array) $old, ['is_active' => false], $op.' this record');
             if ($op === 'delete') {
                 $this->notPrepared($e, $old);
             }
@@ -462,7 +462,7 @@ class EmployeeRecordController extends HrisController
             $close = null;
             if ($c['op'] === 'add') {
                 $cols = $this->columns($e, $kind, $c['data'], null, $close, true);
-                $lock->refuseRecord((int) $e->id, null, $cols, 'add this record');
+                $this->refuseChange($e, $kind, null, $cols, 'add this record');
                 $id = $this->db()->table($table)->insertGetId($cols + ['employee_id' => $e->id, 'is_active' => true, 'created_at' => $now, 'created_by' => $me->id] + ($kind === self::BANK ? [] : ['type' => $kind]));
 
                 return $c + ['posted' => ['id' => $id, 'version' => 1, 'close' => $close]];
@@ -482,7 +482,7 @@ class EmployeeRecordController extends HrisController
             if ($c['op'] === 'edit') {
                 $this->refuseBpjsKey($e, $kind, $old, $save);
             }
-            $lock->refuseRecord((int) $e->id, (array) $old, $c['op'] === 'edit' ? $save : ['is_active' => false], $c['op'].' this record');
+            $this->refuseChange($e, $kind, (array) $old, $c['op'] === 'edit' ? $save : ['is_active' => false], $c['op'].' this record');
             $before = array_intersect_key((array) $old, $save);
             $this->db()->table($table)->where('id', $old->id)->update($save + ['version' => $old->version + 1, 'updated_at' => $now, 'updated_by' => $me->id]);
 
@@ -494,7 +494,7 @@ class EmployeeRecordController extends HrisController
             throw new HrisStop(409, 'CHANGED', 'This '.$this->menuName($kind).' record was changed in another way after posting. It cannot be unposted.');
         }
         $back = $c['op'] === 'add' ? ['is_active' => false] : $p['before'];
-        $lock->refuseRecord((int) $e->id, (array) $row, $c['op'] === 'add' ? ['is_active' => false] : $back + (array) $row, 'unpost this record');
+        $this->refuseChange($e, $kind, (array) $row, $c['op'] === 'add' ? ['is_active' => false] : $back + (array) $row, 'unpost this record');
         $this->db()->table($table)->where('id', $row->id)->update($back + ['version' => $row->version + 1, 'updated_at' => $now, 'updated_by' => $me->id]);
         // the record that the new one had ended runs again as before
         if (! empty($p['close'])) {
@@ -535,6 +535,65 @@ class EmployeeRecordController extends HrisController
             ->where('r.employee_id', $e->id)->where('p.status', 'Prepared')->where('p.account_hash', $old->account_hash)->exists();
         if ($prepared) {
             throw new HrisStop(409, 'IN_USE', 'A prepared transfer uses this account. Confirm or cancel that transfer first, or make the account inactive.');
+    /** The parts of the period $from..$to that the record $old did not cover yet: every part for a new record. @return array<int, array{0:string,1:string}> */
+    private function added(?object $old, string $from, string $to): array
+    {
+        if (! $old || $from === '') {
+            return [[$from, $to]];
+        }
+        $was = substr((string) $old->effective_from, 0, 10);
+        $wasTo = $old->effective_to === null ? '9999-12-31' : substr((string) $old->effective_to, 0, 10);
+        $day = fn (string $d, string $n) => (new \DateTimeImmutable($d))->modify($n.' day')->format('Y-m-d');
+        $out = [];
+        if ($from < $was) {
+            $out[] = [$from, min($to, $day($was, '-1'))];
+        }
+        if ($to > $wasTo) {
+            $out[] = [max($from, $day($wasTo, '+1')), $to];
+        }
+
+        return $out;
+    }
+
+    /**
+     * The payroll lock of a change of a record. A bank account is not read by the payroll calculation but by the transfer, which
+     * takes the account active on its day and keeps its own copy (UAT 16-12-2026: Inactive was refused in December, processed
+     * and not paid yet). So a bank account is refused only while a transfer prepared with it is not paid, or when a new period
+     * leaves out the day a salary was paid to it.
+     */
+    private function refuseChange(object $e, string $kind, ?array $old, array $new, string $what): void
+    {
+        if ($kind !== self::BANK) {
+            app(\App\Services\Hris\PayrollMonthLock::class)->refuseRecord((int) $e->id, $old, $new, $what);
+
+            return;
+        }
+        if ($old === null || ($old['account_hash'] ?? null) === null) {
+            return;
+        }
+        $paid = fn (array $status) => $this->db()->table('payroll_payments as p')->join('payroll_results as r', 'r.id', '=', 'p.result_id')->join('payroll_runs as u', 'u.id', '=', 'p.run_id')
+            ->where('r.employee_id', $e->id)->where('p.account_hash', $old['account_hash'])->whereIn('p.status', $status);
+        $plain = fn (array $r) => array_filter($r, fn ($k) => ! in_array($k, ['version', 'updated_at', 'updated_by', 'account_encrypted'], true), ARRAY_FILTER_USE_KEY);
+        if (array_intersect_key($plain($new), $old) == array_intersect_key($old, $plain($new))) {
+            return;
+        }
+        if ($p = $paid(['Prepared'])->orderBy('u.period')->first(['u.period', 'u.type'])) {
+            throw new HrisStop(409, 'PAYMENT_PREPARED', 'The '.($p->type === 'Salary' ? 'salary' : $p->type).' transfer of '.$p->period.' is prepared with this account and not paid yet.'
+                ." Confirm that payment or cancel the transfer in Payroll Process first, then $what. Nothing was changed.");
+        }
+        if (! ($new['is_active'] ?? true)) {
+            return;
+        }
+        $from = substr((string) ($new['effective_from'] ?? $old['effective_from'] ?? ''), 0, 10);
+        $to = array_key_exists('effective_to', $new) ? substr((string) ($new['effective_to'] ?? ''), 0, 10) : substr((string) ($old['effective_to'] ?? ''), 0, 10);
+        $p = $paid(['Paid'])->whereNotNull('p.payment_date')->where(fn ($q) => $q->where('p.payment_date', '<', $from)->when($to !== '', fn ($w) => $w->orWhere('p.payment_date', '>', $to)))
+            ->orderBy('p.payment_date')->first(['u.period', 'p.payment_date']);
+        if ($p) {
+            $day = date('d M Y', strtotime($p->payment_date));
+            throw new HrisStop(409, 'PAID', "The salary of {$p->period} was paid to this account on $day. The Start Date must be on or before that day and the End Date on or after it. Nothing was changed.");
+        }
+    }
+
         }
     }
 
@@ -633,6 +692,13 @@ class EmployeeRecordController extends HrisController
         // a bank account is ended by hand
         if (! $old && $kind !== self::BANK && ! $errors && $data['effective_from'] !== '') {
             $run = $this->records($e->id, $kind)->where('is_active', true)->where('effective_from', '<', $data['effective_from'])
+        if ($kind === 'BPJS_EMPLOYMENT' && ($data['code'] ?? '') !== '' && $data['effective_from'] !== '' && (! $old || (string) $old->code !== $data['code'] || substr((string) $old->effective_from, 0, 10) !== $data['effective_from'])) {
+            // a BPJS TK Template is not used after its End Date (UAT 16-12-2026)
+            $ends = $this->db()->table('master_records')->where('collection', '/bpjs_tk')->where('record_key', $data['code'])->value('effective_to');
+            if ($ends !== null && $ends < $data['effective_from']) {
+                $errors['code'] = 'This BPJS TK Template ends on '.date('d M Y', strtotime($ends)).'. Choose another template.';
+            }
+        }
                 ->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $data['effective_from']))->lockForUpdate()->get();
             if (count($run) === 1) {
                 $prev = $run[0];
@@ -651,8 +717,13 @@ class EmployeeRecordController extends HrisController
                 }
             }
         }
-        $overlap = $this->records($e->id, $kind)->where('is_active', true)->when($old, fn ($q) => $q->where('id', '<>', $old->id))->when($close, fn ($q) => $q->where('id', '<>', $close['id']))->where('effective_from', '<=', $end)
-            ->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $data['effective_from']))->lockForUpdate()->value('effective_from');
+        // only the days that the change adds to the period (UAT 16-12-2026: an End Date of a membership was refused for a migrated
+        // record that overlaps it already; a shorter period cannot overlap more)
+        $overlap = null;
+        foreach ($this->added($old, $data['effective_from'], $end) as [$a, $b]) {
+            $overlap ??= $this->records($e->id, $kind)->where('is_active', true)->when($old, fn ($q) => $q->where('id', '<>', $old->id))->when($close, fn ($q) => $q->where('id', '<>', $close['id']))->where('effective_from', '<=', $b)
+                ->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $a))->lockForUpdate()->value('effective_from');
+        }
         if ($overlap !== null) {
             $errors['effective_from'] ??= "This period overlaps the record from $overlap. Fill the end date of that record first.";
         }

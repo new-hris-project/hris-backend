@@ -24,7 +24,7 @@ class PayrollMonthLock
 
     /** Masters whose records the payroll picks by date: collection => [start field, end field or null]. */
     private const DATED = ['/umr' => ['start_date', null], '/kriteria_gaji' => ['start_date', 'end_date'], '/jp_wage_cap' => ['start_date', 'end_date'],
-        '/bpc_rate' => ['tanggal_efektif', null], '/trn_hari_libur' => ['tanggal', null], '/bpjs_tk' => ['start_date', null]];
+        '/bpc_rate' => ['tanggal_efektif', null], '/trn_hari_libur' => ['tanggal', null], '/bpjs_tk' => ['start_date', 'end_date']];
 
     /** PDC fields the payroll uses (age of the JP, religion of the THR, foreign worker). */
     public const EMPLOYEE_FIELDS = ['birth_date', 'religion_code', 'nationality_code', 'is_foreign_worker'];
@@ -148,6 +148,13 @@ class PayrollMonthLock
         if (! in_array($collection, self::MASTERS, true) || $old == $new) {
             return;
         }
+        // the status of a BPJS TK Template follows its End Date (UAT 16-12-2026): only the End Date says from when it changes
+        if ($collection === '/bpjs_tk') {
+            unset($old['__status'], $new['__status']);
+        }
+        if ($old == $new) {
+            return;
+        }
         $from = $this->masterFrom($collection, $old, $new);
         $months = $from === null ? array_filter($this->everyone('0000-01'), fn ($s) => $s === 'Processed') : $this->everyone($from);
         if ($collection === '/tipe_pinjaman') {
@@ -187,7 +194,8 @@ class PayrollMonthLock
         $d = fn (?array $r, ?string $k) => $r === null || $k === null ? '' : substr((string) ($r[$k] ?? ''), 0, 10);
         $dates = [];
         // Salary by Criteria: each amount row has its own start (from); only the rows that change count
-        $plain = fn (?array $r) => $r === null ? null : array_diff_key($r, array_flip(['amounts', 'hist', 'rate_hist', $end ?? '']));
+        // an empty field and a field that is not there are the same (a form sends every field)
+        $plain = fn (?array $r) => $r === null ? null : array_filter(array_diff_key($r, array_flip(['amounts', 'hist', 'rate_hist', $end ?? ''])), fn ($x) => $x !== '' && $x !== null);
         if ($collection === '/kriteria_gaji' && $old !== null && $new !== null && $plain($old) == $plain($new) && $d($old, $end) === $d($new, $end)) {
             $rows = fn (array $r) => array_map(fn ($a) => json_encode($a), is_array($x = json_decode((string) ($r['amounts'] ?? ''), true)) ? $x : []);
             foreach ([array_diff($rows($old), $rows($new)), array_diff($rows($new), $rows($old))] as $changed) {

@@ -1441,8 +1441,9 @@ class PayrollData
             // a running loan keeps the subsidy of its type, also when the type is made Inactive later
             '/tipe_pinjaman'];
         // an Inactive holiday is no holiday, as for leave (the user, 05-12-2026: what is used elsewhere can be made Inactive)
-        foreach ($this->db()->table('master_records')->whereIn('collection', $names)->where('status', '!=', 'Deleted')->orderBy('id')->get(['collection', 'record_key', 'status', 'data']) as $m) {
-            if ($m->status === 'Active' || in_array($m->collection, $any, true)) {
+        foreach ($this->db()->table('master_records')->whereIn('collection', $names)->where('status', '!=', 'Deleted')->orderBy('id')->get(['collection', 'record_key', 'status', 'data', 'effective_to']) as $m) {
+            // a BPJS TK Template with an End Date stays in the months up to that date (UAT 16-12-2026), also when it is Inactive now
+            if ($m->status === 'Active' || in_array($m->collection, $any, true) || ($m->collection === '/bpjs_tk' && $m->effective_to !== null)) {
                 $this->masters[$m->collection][$m->record_key] = $this->vault->openJson(json_decode($m->data, true) ?: [], SalaryVault::purpose('master_records.data', $m->collection.'|'.$m->record_key));
             }
         }
@@ -1686,8 +1687,10 @@ class PayrollData
         if ($template !== null && $collection === '/bpjs_tk') {
             $template = self::ratesAt($template, $p);
         }
+        // the BPJS TK Template is not used after its End Date (UAT 16-12-2026): from the month after it, no BPJS TK (JHT, JKK/JKM, JP)
+        $ended = $template !== null && $collection === '/bpjs_tk' && (string) ($template['end_date'] ?? '') !== '' && $template['end_date'] < Rules::first($p);
         // no membership row: not a member, nothing is charged (as the old HRIS; the user, 08-12-2026). A new employee always gets the rows.
-        $member = $r && $r['member'] && $r['from'] <= Rules::last($p) && (! $r['to'] || $r['to'] >= Rules::first($p));
+        $member = ! $ended && $r && $r['member'] && $r['from'] <= Rules::last($p) && (! $r['to'] || $r['to'] >= Rules::first($p));
 
         return $template === null ? null : ['template' => $template, 'member' => $member];
     }

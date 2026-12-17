@@ -2029,6 +2029,10 @@
      "type": "date",
      "required": true
     },
+    "end_date": {
+     "type": "date",
+     "required": false
+    },
     "effective_date": {
      "type": "date",
      "required": true
@@ -2108,7 +2112,7 @@
    "name": null,
    "parent": null,
    "from": "start_date",
-   "to": null,
+   "to": "end_date",
    "company": false,
    "lookup": false
   },

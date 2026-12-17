@@ -60,7 +60,7 @@ class MasterController extends HrisController
         $this->allow($request, $v['collection'], $c['menus']['open']);
         $limit = (int) ($v['limit'] ?? 50);
         $q = $this->visible($this->user($request), $v['collection'], $c)
-            ->when($v['status'] ?? null, fn ($q, $x) => $q->where('status', $x))
+            ->when($v['status'] ?? null, fn ($q, $x) => self::byStatus($q, $v['collection'], $x))
             ->when($v['parent_key'] ?? null, fn ($q, $x) => $q->where('parent_key', $x))
             ->when($v['search'] ?? null, fn ($q, $x) => $this->search($q, $x));
         $total = (clone $q)->count();
@@ -92,7 +92,7 @@ class MasterController extends HrisController
             }
             $q = $this->visible($u, $name, $c)->orderBy('record_key')->orderBy('id');
             $out[$name] = ['full' => $full, 'rows' => $full ? $q->get(self::KEEP)->map(fn ($r) => $this->view($r, $c))
-                : $q->where('status', 'Active')->get(['record_key', 'name', 'parent_key'])];
+                : self::byStatus($q, $name, 'Active')->get(['record_key', 'name', 'parent_key'])];
         }
 
         return $this->ok((object) $out);
@@ -106,7 +106,7 @@ class MasterController extends HrisController
         if (empty($c['lookup'])) {
             $this->allow($request, $v['collection'], $c['menus']['open']);
         }
-        $rows = $this->visible($this->user($request), $v['collection'], $c)->where('status', 'Active')
+        $rows = self::byStatus($this->visible($this->user($request), $v['collection'], $c), $v['collection'], 'Active')
             ->when($v['parent_key'] ?? null, fn ($q, $x) => $q->where('parent_key', $x))
             ->when($v['search'] ?? null, fn ($q, $x) => $this->search($q, $x))
             ->orderBy('record_key')->limit(100)->get(['record_key', 'name', 'parent_key']);
@@ -172,6 +172,7 @@ class MasterController extends HrisController
             }
             if ($name === '/bpjs_tk') {
                 $this->ratesKept($data, $old);
+                $v['status'] = $this->templateEnd(array_merge($old, $data), $v['status']);
             }
             $this->noOverlap($name, $data + $old, (int) $row->id, $v['status']);
             // a processed or posted payroll keeps the data it used (findings 11-12-2026)
@@ -448,6 +449,37 @@ class MasterController extends HrisController
     }
 
     /** Two active JP Wage Caps never cover the same month. */
+    /**
+     * UAT 16-12-2026 (the user): a BPJS TK Template is made inactive with its End Date, which may be filled now for a later day
+     * (not in a processed month: PayrollMonthLock). It is Active up to that day and Inactive after it; the payroll does not use it
+     * from the month after the End Date. Inactive without an End Date is refused. @return string the status to save
+     */
+    private function templateEnd(array $data, string $status): string
+    {
+        $end = substr((string) ($data['end_date'] ?? ''), 0, 10);
+        if ($end === '') {
+            if ($status === 'Inactive') {
+                throw ValidationException::withMessages(['end_date' => ['Fill the End Date: the last day this template is used. It may be a later day; the payroll does not use the template from the month after it.']]);
+            }
+
+            return $status;
+        }
+
+        return $end < HrisTime::today() ? 'Inactive' : 'Active';
+    }
+
+    /** Records of a status; a BPJS TK Template after its End Date counts as Inactive (UAT 16-12-2026). */
+    private static function byStatus($q, string $name, string $status)
+    {
+        if ($name !== '/bpjs_tk') {
+            return $q->where('status', $status);
+        }
+        $today = HrisTime::today();
+
+        return $status === 'Active' ? $q->where('status', 'Active')->where(fn ($w) => $w->whereNull('effective_to')->orWhere('effective_to', '>=', $today))
+            : $q->where(fn ($w) => $w->where('status', $status)->orWhere(fn ($x) => $x->where('status', 'Active')->where('effective_to', '<', $today)));
+    }
+
     private function noOverlap(string $name, array $data, int $id, string $status): void
     {
         if ($name !== '/jp_wage_cap' || $status !== 'Active') {
@@ -654,6 +686,9 @@ class MasterController extends HrisController
     {
         $r = (array) $row;
         $r['data'] = $this->opened($row);
+        if ($row->collection === '/bpjs_tk' && $row->status === 'Active' && ($row->effective_to ?? null) !== null && $row->effective_to < HrisTime::today()) {
+            $r['status'] = 'Inactive';
+        }
         if ($row->collection === JobProfile::POSITION) {
             // the job profile with the values of the old fields that were not saved again (15-12-2026)
             $r['data']['criteria'] = JobProfile::shown($r['data']);
