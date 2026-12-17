@@ -75,7 +75,14 @@ class ApiMasters
 
     public function query(string $collection)
     {
-        return DB::connection('hris')->table('master_records')->where('collection', $collection)
+        return $this->queryMany([$collection]);
+    }
+
+    /** @param  string[]  $collections */
+    public function queryMany(array $collections)
+    {
+        // a deleted record (its key and name carry "deleted") is gone for the other applications, as in HRIS itself (17-12-2026)
+        return DB::connection('hris')->table('master_records')->whereIn('collection', $collections)->where('status', '!=', 'Deleted')
             ->select(['id', 'collection', 'record_key', 'name', 'parent_key', 'status', 'effective_from', 'effective_to', 'data', 'updated_at']);
     }
 

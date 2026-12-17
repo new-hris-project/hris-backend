@@ -136,7 +136,7 @@ class DinasRentalDirectIssueTest extends DinasDatabaseTestCase
         $controller = new DinasOmBookingAdjustmentHarness();
         $issue = fn (array $input) => $controller->issued_dinas_transport_passenger(new \Illuminate\Http\Request($input));
         $body = ['id' => $link->id, 'id_round' => null, 'offer_version' => null, 'nomor_tiket' => '', 'harga' => '', 'kode_dinas_metode_pembayaran' => 'TRANSFER',
-            'rental_tipe_mobil' => ' Avanza ', 'rental_plat_nomor' => 'BK 1 A', 'rental_nama_driver' => 'Budi', 'rental_hp_driver' => '0812', 'rental_email' => 'rental@example.test'];
+            'rental_tipe_mobil' => ' Avanza ', 'rental_plat_nomor' => 'BK 1 A', 'rental_nama_driver' => 'Budi', 'rental_hp_driver' => '081200001717', 'rental_email' => 'rental@example.test'];
 
         foreach (['rental_tipe_mobil', 'rental_plat_nomor', 'rental_nama_driver', 'rental_hp_driver', 'rental_email'] as $field) {
             try {
@@ -144,6 +144,14 @@ class DinasRentalDirectIssueTest extends DinasDatabaseTestCase
                 $this->fail($field.' must be required');
             } catch (DinasRefusal $e) {
                 $this->assertStringContainsString('is required', $e->getMessage());
+            }
+        }
+        foreach (['rental_email' => ['x', 'Invalid email address'], 'rental_hp_driver' => ['0812', 'Invalid phone number']] as $field => [$bad, $text]) {
+            try {
+                $issue([$field => $bad] + $body);
+                $this->fail($field.' must be refused');
+            } catch (DinasRefusal $e) {
+                $this->assertStringContainsString($text, $e->getMessage());
             }
         }
         $this->assertNull($link->fresh()->issued_at);
@@ -156,7 +164,7 @@ class DinasRentalDirectIssueTest extends DinasDatabaseTestCase
         $link->refresh();
         $this->assertNotNull($link->issued_at);
         $this->assertNull($link->harga);
-        $this->assertSame(['Avanza', 'BK 1 A', 'Budi', '0812', 'rental@example.test', null, null], array_values($link->only(DinasBookingRoundService::RENTAL_FIELDS)));
+        $this->assertSame(['Avanza', 'BK 1 A', 'Budi', '081200001717', 'rental@example.test', null, null], array_values($link->only(DinasBookingRoundService::RENTAL_FIELDS)));
 
         // the additional price: a whole number on an issued rental car, '' clears it, the price stays
         $round = (int) $row->fresh()->id_current_booking_round;

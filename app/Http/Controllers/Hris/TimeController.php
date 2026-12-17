@@ -37,11 +37,12 @@ class TimeController extends HrisController
      */
     public function balances(Request $request)
     {
-        $v = $request->validate(['year' => ['required', 'integer', 'between:2000,2200'], 'employee_no' => ['nullable', 'string', 'max:30'],
+        // employee_no: one number or a comma list (at most 100), so a list asks only the balances of the rows it shows (17-12-2026)
+        $v = $request->validate(['year' => ['required', 'integer', 'between:2000,2200'], 'employee_no' => ['nullable', 'string', 'max:3100'],
             'page' => ['nullable', 'integer', 'min:1'], 'per_page' => ['nullable', 'integer', 'between:1,100'], 'search' => ['nullable', 'string', 'max:100']]);
         $this->allow($request, self::LEAVE, [...$this->schema->menus(self::LEAVE)['open'], '/severance', '/personal_data_center']);
         $people = $this->scope->employees($this->user($request))
-            ->when($v['employee_no'] ?? null, fn ($q, $no) => $q->where('employees.employee_no', $no))
+            ->when($v['employee_no'] ?? null, fn ($q, $no) => $q->whereIn('employees.employee_no', array_slice(array_filter(array_map('trim', explode(',', $no))), 0, 100)))
             ->get(['employees.employee_no', 'employees.full_name'])->keyBy('employee_no');
         $paged = isset($v['page']);
         if ($people->isEmpty()) {

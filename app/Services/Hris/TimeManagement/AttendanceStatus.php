@@ -12,7 +12,7 @@ use Throwable;
  * - Shift of a day: the ESS row of the employee (trn_shift, the latest start that covers the day), otherwise the shift of the
  *   physical location (mst_shift_assignment); its hours of the weekday (mst_shift_detail, no hours = day off).
  * - Status, first found: the ESS daily activity (trn_activity: Hadir, Terlambat, Dinas ...), a posted Schedule Leave & Absence
- *   of HRIS (its type), the HRIS attendance (taps upload, ESS corrections) = the present activity of ESS, a holiday, a day off;
+ *   of HRIS (its type), the HRIS attendance (taps upload, ESS corrections) = the present activity of ESS, a holiday (master or Mass Leave of ESS), a day off;
  *   a work day with nothing = Absent. A day after today has no status yet.
  * The status codes are the ESS Activity master, the leave types of Schedule Leave & Absence and three of the system.
  * full-api (Evan team, 12-12-2026): the ESS data comes from the ESS API (EssTimeData), not from the ESS databases.
@@ -122,7 +122,7 @@ class AttendanceStatus
     /**
      * The days of the employees from $from to $to.
      *
-     * @param  array<int, object>  $employees  id, employee_no, physical_location_code, join_date, resign_date
+     * @param  array<int, object>  $employees  id, employee_no, company_code (for Mass Leave), physical_location_code, join_date, resign_date
      * @return array<int, array<string, array<string, mixed>>> employee id => date => day
      */
     public function days(array $employees, string $from, string $to): array
@@ -144,11 +144,16 @@ class AttendanceStatus
         $own = [];
         $byLocation = [];
         $activity = [];
+        $mass = [];
         try {
             foreach (array_chunk($nos, 500) as $part) {
                 $rows = $this->ess->rows($part, $from, $to);
                 foreach ($rows['shifts'] ?? [] as $r) {
                     $own[(string) $r['nik']][] = [(string) $r['kode_shift'], $r['tanggal_awal'] ? substr((string) $r['tanggal_awal'], 0, 10) : null, $r['tanggal_akhir'] ? substr((string) $r['tanggal_akhir'], 0, 10) : null];
+                }
+                // Mass Leave of ESS (17-12-2026): a holiday of every employee of a company + location, except its exception employees
+                foreach ($rows['mass_leave'] ?? [] as $r) {
+                    $mass[$r['kode_perusahaan'].'|'.$r['kode_lokasi']][substr((string) $r['tanggal'], 0, 10)] = [(string) $r['nama'], array_map('strval', $r['exception'] ?? [])];
                 }
                 foreach ($rows['activities'] ?? [] as $r) {
                     $activity[(string) $r['nik']][substr((string) $r['date'], 0, 10)] = (object) $r;
@@ -196,10 +201,12 @@ class AttendanceStatus
                     continue;
                 }
                 [$shift, $source] = $this->shiftOn($own[$no] ?? [], $byLocation[(string) $e->physical_location_code] ?? null, $d);
+                $ml = $mass[($e->company_code ?? '').'|'.$e->physical_location_code][$d] ?? null;
+                $holiday = $holidays[$d] ?? ($ml && ! in_array($no, $ml[1], true) ? $ml[0] : null);
                 $hours = $shift !== null ? ($shifts[$shift]['days'][self::DAYS[(int) date('w', strtotime($d))]] ?? [null, null]) : [null, null];
                 $works = $hours[0] !== null;
                 $day = ['date' => $d, 'shift' => $shift, 'shift_name' => $shift !== null ? ($shifts[$shift]['name'] ?? '') : '', 'shift_source' => $source,
-                    'shift_in' => $hours[0], 'shift_out' => $hours[1], 'holiday' => $holidays[$d] ?? null, 'in' => null, 'out' => null, 'status' => null, 'late' => 0];
+                    'shift_in' => $hours[0], 'shift_out' => $hours[1], 'holiday' => $holiday, 'in' => null, 'out' => null, 'status' => null, 'late' => 0];
                 $ess = $activity[$no][$d] ?? null;
                 $tap = $hris[$id][$d] ?? null;
                 $lv = null;
@@ -216,7 +223,7 @@ class AttendanceStatus
                     $day['status'] = $lv;
                 } elseif ($tap && ($tap->time_in || $tap->time_out)) {
                     $day['status'] = $present ?? 'Present';
-                } elseif (isset($holidays[$d])) {
+                } elseif ($holiday !== null) {
                     $day['status'] = self::HOLIDAY;
                 } elseif ($shift !== null && ! $works) {
                     $day['status'] = self::OFF;

@@ -508,7 +508,7 @@ class DinasRuleService
     }
 
     // Office Management books a transport row (QA 11-12-2026): a requester may leave the airport / station / port empty ("Any"), but
-    // every later OM edit of the trip runs check(om: true), which needs both. So Book asks for them and checks only this row here,
+    // every later OM edit of the trip runs check(om: true), which needs both on booked rows. So Book asks for them and checks only this row here,
     // other rows of the trip do not block it. null when the row's type uses no locations or both are set and valid.
     public function booking_location_refusal(TrnDinasTransportModel $row): ?DinasRefusal
     {
@@ -572,8 +572,9 @@ class DinasRuleService
                     // A location is optional (2026-11-17): when the airport / station / port is not in the list the requester leaves it
                     // empty or types it (origin_text / destination_text), and Office Management sets it when booking: required for OM ($om).
                     // A location that is given must be of the type's kind and serve the leg's city (rule E1).
-                    // Office Management ($om) books the ticket, so it must set both locations.
-                    if ($refusal = $this->location_refusal($row, $leg, $type, $label, $om, $locations, $linked_cities, $kota)) {
+                    // Office Management ($om) sets both when booking (booking_location_refusal); a row that still waits for its booking
+                    // must not block another edit of the trip (adding a rental car, editing the header).
+                    if ($refusal = $this->location_refusal($row, $leg, $type, $label, $om && $row->booking_at !== null, $locations, $linked_cities, $kota)) {
                         return $refusal;
                     }
                 } else {

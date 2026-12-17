@@ -130,6 +130,14 @@ class V1Controller extends Controller
                     ->whereColumn('m.manager_employee_id', '!=', 'm.id'));
             }
         }
+        // employee_no = these numbers only (a comma list, at most 500), so the names of a list are one call
+        $nos = array_values(array_unique(array_filter(array_map(fn ($n) => strtoupper(trim($n)), explode(',', (string) $r->query('employee_no', ''))))));
+        if (count($nos) > 500) {
+            return ApiClients::error(400, 'bad_request', 'employee_no takes at most 500 numbers');
+        }
+        if ($nos !== []) {
+            $q->whereIn('employee_no', $nos);
+        }
         $text = trim((string) $r->query('q', ''));
         if ($text !== '') {
             $like = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], strtolower($text)).'%';
@@ -236,6 +244,41 @@ class V1Controller extends Controller
 
         return $this->cached($r, ['data' => $rows->map(fn ($x) => $this->masters->present($x, $amounts))->values()->all(),
             'meta' => ['page' => $p[0], 'per_page' => $p[1], 'total' => $total]]);
+    }
+
+    /** GET masters-bundle?names=a,b[&codes=X,Y]: every row (active and not) of up to 30 masters, {data: {a: [rows], b: [rows]}}, the same
+     * rows as masters/{name}; codes = only these codes (at most 500), for the names of a few records */
+    public function masterBundle(Request $r): JsonResponse
+    {
+        $names = array_values(array_unique(array_filter(array_map(fn ($n) => strtolower(trim($n)), explode(',', (string) $r->query('names', ''))))));
+        if ($names === [] || count($names) > 30) {
+            return ApiClients::error(422, 'validation_failed', 'Give names: 1 to 30 masters', ['names' => 'invalid']);
+        }
+        $may = ApiClients::masterNames($r);
+        $payroll = ApiClients::can($r, 'masters.payroll');
+        $of = [];
+        foreach ($names as $name) {
+            $c = ApiMasters::collection($name);
+            if (! $c) {
+                return ApiClients::error(404, 'master_not_found', 'Master not found: '.substr($name, 0, 40));
+            }
+            // the same rights as masters/{name}, per master
+            if (ApiMasters::isPayroll($name) ? ! $payroll : ($may !== null && ! in_array($name, $may, true))) {
+                return ApiClients::error(403, 'forbidden', 'This key may not use this endpoint');
+            }
+            $of[$c] = $name;
+        }
+        $codes = array_values(array_unique(array_filter(array_map('trim', explode(',', (string) $r->query('codes', ''))), fn ($c) => $c !== '')));
+        if (count($codes) > 500) {
+            return ApiClients::error(422, 'validation_failed', 'codes takes at most 500 codes', ['codes' => 'invalid']);
+        }
+        $out = array_fill_keys($names, []);
+        foreach ($this->masters->queryMany(array_keys($of))->when($codes !== [], fn ($q) => $q->whereIn('record_key', $codes))->orderBy('record_key')->cursor() as $x) {
+            $name = $of[$x->collection];
+            $out[$name][] = $this->masters->present($x, ApiMasters::isPayroll($name));
+        }
+
+        return $this->cached($r, ['data' => $out]);
     }
 
     public function masterRecord(Request $r, string $name, string $code): JsonResponse

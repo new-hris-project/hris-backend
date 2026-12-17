@@ -55,6 +55,12 @@ class TrnDinasBookingRoundModel extends ParentModel
         return $this->hasOne(TrnDinasBookingCancellationModel::class, 'id_round', 'id')->where('status', 'completed')->latestOfMany();
     }
 
+    /** The last supplier cancellation (refund) asked for this booking, whatever its status. */
+    public function latest_cancellation(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(TrnDinasBookingCancellationModel::class, 'id_round', 'id')->latestOfMany();
+    }
+
     public function pending_cancellation(): \Illuminate\Database\Eloquent\Relations\HasOne
     {
         return $this->hasOne(TrnDinasBookingCancellationModel::class, 'pending_id_round', 'id');

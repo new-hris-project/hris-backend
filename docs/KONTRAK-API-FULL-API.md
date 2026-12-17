@@ -64,7 +64,7 @@ Nama endpoint dan field memakai bahasa Inggris; penjelasan memakai bahasa Indone
 |---|---|---|
 | GET | `/employees/{employee_no}` | Satu karyawan |
 | POST | `/employees/batch` | Banyak NIK sekaligus. Body `{ "employee_no": ["..", ".."] }`, maksimal 500. NIK yang tidak ada dikembalikan di `meta.not_found`. |
-| GET | `/employees` | Cari dan filter: `q`, `company_code`, `location_code`, `department_code`, `position_code`, `job_title_code`, `job_level_code`, `employee_type_code`, `status=active\|inactive\|all` (bawaan `active`), `updated_since`, paging |
+| GET | `/employees` | Cari dan filter: `q`, `company_code`, `location_code`, `department_code`, `position_code`, `job_title_code`, `job_level_code`, `employee_type_code`, `status=active\|inactive\|all` (bawaan `active`), `updated_since`, `employee_no=a,b` (daftar NIK, maks. 500; 17-12-2026), paging |
 | GET | `/employees/{employee_no}/status` | Ringan, untuk login api-users-new |
 | GET | `/employees/{employee_no}/superiors` | Atasan 1 dan 2 (approval ESS) |
 | GET | `/employees/{employee_no}/subordinates?level=1\|2` | Bawahan (MSS) |
@@ -154,6 +154,7 @@ Semua master memakai bentuk yang sama.
 | GET | `/masters` | Daftar master yang tersedia: `name`, `updated_at` (untuk cache) |
 | GET | `/masters/{name}?active=1&updated_since=&page=` | Isi master |
 | GET | `/masters/{name}/{code}` | Satu record |
+| GET | `/masters-bundle?names=a,b[&codes=X,Y]` | Beberapa master sekaligus, semua baris tanpa paging: `{data: {a: [baris], b: [baris]}}` (maks. 30 master). `codes` = hanya kode itu (maks. 500). Hak per master sama dengan `/masters/{name}` (tim Evan, 17-12-2026) |
 
 Isi satu record master: `code` (string), `name` (string), `active` (boolean), `updated_at` (datetime), ditambah field khusus per master (`attributes`, objek). Contoh `cities`: `attributes.province_code`, `attributes.is_big_city` (pengganti `is_kota_besar`), `attributes.show_regional` (pengganti `tampil_regional`).
 

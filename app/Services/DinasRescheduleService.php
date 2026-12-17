@@ -52,6 +52,10 @@ class DinasRescheduleService
             throw DinasRefusal::key('reschedule_needs_issued_item');
         }
         $values = $this->dates($row, $input);
+        $current = array_map(fn (string $field): string => substr((string) $row->getRawOriginal($field), 0, $type === 'transport' ? 16 : 10), array_keys($values));
+        if ($current === array_map(fn (string $value): string => substr($value, 0, $type === 'transport' ? 16 : 10), array_values($values))) {
+            throw DinasRefusal::key('reschedule_same_schedule');
+        }
         if (! is_string($input['reason'] ?? null) || trim($input['reason']) === '') {
             throw DinasRefusal::key('reschedule_reason_required');
         }

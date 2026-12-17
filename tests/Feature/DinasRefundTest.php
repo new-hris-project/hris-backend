@@ -33,6 +33,20 @@ class DinasRefundTest extends DinasDatabaseTestCase
         $this->assertSame('Refund', (new DinasTripFormatter())->row_status($row->fresh(), $row->leg->dinas->passengers->keyBy('id')));
     }
 
+    public function test_a_refund_rejected_by_om_is_shown_on_the_row(): void
+    {
+        $this->seedOm();
+        [$row, $passenger, $round] = $this->bookedTransport();
+        $passenger->forceFill(['issued_at' => '2026-11-05 10:00:00', 'harga' => 500])->save();
+        $service = new DinasCancellationService();
+        $request = $service->request_booking_cancellation($round, 'Cancel meeting', 'OM');
+        $service->reject_booking_cancellation($request, 'Ticket cannot be refunded', 'OM');
+        $fresh = $row->fresh();
+        $fresh->load('current_round.latest_cancellation');
+        $shown = (new \ReflectionMethod(DinasTripFormatter::class, 'rejected_refund'))->invoke(new DinasTripFormatter(), $fresh);
+        $this->assertSame(['Ticket cannot be refunded', 'Cancel meeting'], [$shown['reason'], $shown['request_reason']]);
+    }
+
     public function test_refund_rejects_unknown_options_without_canceling_ticket(): void
     {
         $this->seedOm();

@@ -105,6 +105,25 @@ class DinasNotificationService
         });
     }
 
+    /** OM answered a refund request of one booking. The person who asked is told; a whole-trip cancellation has its own message. */
+    public function supplier_answered(TrnDinasBookingRoundModel $round, int $id_cancellation, string $requested_by, bool $completed, string $reason): void
+    {
+        $row = $round->id_transport ? 'transport' : 'hotel';
+        $id = (string) $round->id_dinas;
+        $this->after_commit('Dinas supplier answer notification failed', $id, function () use ($round, $id, $id_cancellation, $requested_by, $completed, $reason, $row): void {
+            $change = $completed ? 'Refund completed: the '.$row.' is canceled' : 'Refund rejected by Office Management: '.$reason;
+            $kind = $completed ? 'refund_completed' : 'refund_rejected';
+            if ((new DinasInboxService())->record($kind.':'.$id_cancellation, $id, $kind, 'person', $requested_by,
+                $change, $completed ? 'No action needed' : 'The booking stays as it is', $row, (int) ($round->id_transport ?: $round->id_hotel))) {
+                $subject = $completed ? 'Business trip refund completed' : 'Business trip refund rejected';
+                $this->send([$requested_by], $subject, $completed
+                    ? 'Office Management canceled the '.$row.' of business trip '.$id.' with the supplier.'
+                    : 'Office Management rejected the refund of the '.$row.' of business trip '.$id.'. The booking stays as it is. Reason: '.$reason);
+                $this->push([$requested_by], $subject, $change, $id);
+            }
+        });
+    }
+
     /** Another OM took over this trip's claim. The previous claimer is told; $claimed_at makes a retry of the same take-over a no-op. */
     public function claim_taken_over(string $id, string $previous, string $by, string $claimed_at): void
     {
