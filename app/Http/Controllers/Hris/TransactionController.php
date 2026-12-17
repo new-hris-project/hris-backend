@@ -691,7 +691,15 @@ class TransactionController extends HrisController
         if (! $u || ! isset($t['__type'])) {
             return;
         }
-        $v = fn (array $d, string $k) => substr(trim((string) ($d[$k] ?? '')), 0, 10);
+        // a date is compared by its day, a number by its value (2500000.00 = 2500000; all digits, not the first 10; 01 stays 01), the rest as it is (the user, 17-12-2026)
+        $v = function (array $d, string $k): string {
+            $s = trim((string) ($d[$k] ?? ''));
+            if (preg_match('/^\d{4}-\d\d-\d\d/', $s)) {
+                return substr($s, 0, 10);
+            }
+
+            return preg_match('/^(-?\d+?)(?:\.(\d*?)0*)?$/', $s, $m) ? $m[1].(($m[2] ?? '') !== '' ? '.'.$m[2] : '') : $s;
+        };
         $others = $this->db()->table('transactions')->where('type', $t['__type'])->where('employee_id', $employee->id)->whereNotIn('status', ['Canceled', 'Deleted'])
             ->when($id, fn ($q) => $q->where('id', '<>', $id))->orderBy('id')->lockForUpdate()->get();
         foreach ($others as $o) {
@@ -714,7 +722,11 @@ class TransactionController extends HrisController
                 $same = false;
             }
             if ($same) {
-                $what = ($u['one'] ?? false) ? 'already has an open or posted record of this kind' : 'already has this record'.(isset($u['overlap']) ? ' in the same dates' : ' with the same '.implode(', ', $u['label'] ?? $u['same']));
+                // the values in the message too, e.g. "the same loan type, loan amount and effective date (L01, 2,500,000, 01-12-2026)"
+                $labels = $u['label'] ?? $u['same'] ?? [];
+                $shown = array_map(fn ($k, $l) => preg_match('/^\d{4}-\d\d-\d\d$/', $x = $v($data, $k)) ? date('d-m-Y', strtotime($x)) : (preg_match('/^\d+$/', $x) && str_contains((string) $l, 'amount') ? number_format((float) $x) : $x), $u['same'] ?? [], $labels);
+                $what = ($u['one'] ?? false) ? 'already has an open or posted record of this kind' : 'already has this record'.(isset($u['overlap']) ? ' in the same dates'
+                    : ' with the same '.(count($labels) > 1 ? implode(', ', array_slice($labels, 0, -1)).' and '.end($labels) : implode('', $labels)).' ('.implode(', ', $shown).')');
                 $field = $u['field'] ?? ($u['same'][0] ?? ($u['overlap'][0] ?? 'employee_no'));
                 $record = ($o->number ?: '#'.$o->id).' ('.($o->status === 'Open' ? 'In Progress' : $o->status).')';
                 // a type can give its own message (PTKP Changes: once a year, the user, 15-12-2026)

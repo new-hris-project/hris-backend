@@ -87,8 +87,8 @@ return [
     '/employee_loan' => [
         'module' => Transactions\LoanModule::class, 'payroll' => ['effective_date'],
         // one employee cannot have it twice (the user, 04-12-2026)
-        // more loans follow the Loan Policy, so only an exact copy is refused
-        'unique' => ['same' => ['loan_type', 'effective_date', 'total'], 'label' => ['loan type', 'effective date', 'total']],
+        // more loans follow the Loan Policy, so only an exact copy is refused: same employee + loan type + loan amount + effective date (the user, 17-12-2026)
+        'unique' => ['same' => ['loan_type', 'total', 'effective_date'], 'label' => ['loan type', 'loan amount', 'effective date']],
         'date' => 'effective_date', 'effective' => 'effective_date', 'reason' => 'loan_type',
         'number' => ['loan', 'loan'], 'posting' => ['loan', 'post_loan'],
         'positive' => ['total', 'tenor', 'amount_per_month'], 'whole' => ['tenor'],
