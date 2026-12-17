@@ -60,6 +60,9 @@ class FinalTaxService
                     $case['why'] = 'Paid in more than one month from the termination month on ('.implode(', ', array_column($paid, 'period')).'). Check the salary first.';
                 }
             }
+            if ($case['why'] === null && ($late = $this->laterEnd((int) $t->employee_id, $case['period'], (string) $t->effective_date, $mine)) !== null) {
+                [$case['why'], $case['period']] = $late;
+            }
             $out[] = $case;
         }
 
@@ -112,6 +115,38 @@ class FinalTaxService
         }
 
         return $out;
+    }
+
+    /**
+     * A4-03 (the user, 17-12-2026): a PPh End Date (end of the PPh method in PPh-21 Employee Define) later in the year than the
+     * month of the case moves the final month to the month of the PPh End Date, the last month with income (e.g. a THR paid
+     * after leaving, finalized by the THR). The earlier month is not finalized here. @return array{0:string,1:string}|null why, month
+     */
+    private function laterEnd(int $employee, string $period, string $resign, array $mine): ?array
+    {
+        $end = (string) $this->db()->table('employee_assignments')->where('employee_id', $employee)->where('type', 'PPH_TEMPLATE')->where('is_active', true)->max('effective_to');
+        $endMonth = substr($end, 0, 7);
+        if ($end === '' || substr($end, 0, 10) <= substr($resign, 0, 10) || substr($end, 0, 4) !== substr($resign, 0, 4) || $endMonth <= $period) {
+            return null;
+        }
+        $day = date('d M Y', strtotime($end));
+        $later = array_values(array_filter($mine, fn ($r) => $r->status === 'Posted' && $r->period > $period && $r->period <= $endMonth));
+        foreach (array_reverse($later) as $r) {
+            $t = $this->payroll->totals($r);
+            if (isset($t['final']) || isset($t['refinal'])) {
+                return ['Already calculated as final in '.($r->type === 'THR' ? 'THR' : 'payroll')." {$r->period} (PPh End Date $day).", $r->period];
+            }
+        }
+        if ($later) {
+            $last = end($later);
+
+            return ["The PPh End Date is $day: income was paid in {$last->period} after this month, so the final PPh 21 is made in {$last->period}, not in $period. Check that payment or the PPh End Date.", $last->period];
+        }
+        if (! $this->db()->table('payroll_runs')->where('type', 'Salary')->where('period', $endMonth)->whereIn('status', ['Posted', 'Transferred', 'Paid'])->exists()) {
+            return ["The PPh End Date is $day: the final PPh 21 is made in $endMonth, the last month of the tax period (for example with a THR paid then). Process it after the payroll of $endMonth is posted, or change the PPh End Date.", $period];
+        }
+
+        return null;
     }
 
     /** @param int[] $terminations @return array<int, array{employee_no:string, period:string}> */
@@ -168,6 +203,47 @@ class FinalTaxService
     {
         return $this->query($user)->where('r.id', $id)->where('r.status', 'Posted')->first(['r.*', 'p.period', 'e.employee_no', 'e.full_name'])
             ?? throw new HrisStop(404, 'NOT_FOUND', 'This result is not found.');
+    }
+
+    /**
+     * A4-05 (the user, 17-12-2026): per result the job attributes of the month (company, job title, job level, organization, payroll
+     * location, work location, as the result keeps them), the PPh template of the month and the PPh Start Date (the first day of the
+     * tax period; the start of the PPh template when it starts later in that month). @return array<int, array<string, string>>
+     */
+    public function attributes($rows): array
+    {
+        $names = [];
+        $name = function (string $collection, ?string $code) use (&$names): string {
+            if ($code === null || $code === '') {
+                return '';
+            }
+            $names[$collection] ??= $this->db()->table('master_records')->where('collection', $collection)->where('status', '<>', 'Deleted')->pluck('name', 'record_key')->all();
+
+            return (string) ($names[$collection][$code] ?? '');
+        };
+        $tpl = $this->db()->table('employee_assignments')->whereIn('employee_id', collect($rows)->pluck('employee_id')->unique()->all())->where('type', 'PPH_TEMPLATE')->where('is_active', true)
+            ->orderBy('effective_from')->orderBy('id')->get(['employee_id', 'code', 'effective_from', 'effective_to'])->groupBy('employee_id');
+        $out = [];
+        foreach ($rows as $r) {
+            $t = $this->payroll->totals($r);
+            $year = substr((string) $r->period, 0, 4);
+            $last = date('Y-m-t', strtotime($r->period.'-01'));
+            $in = collect($tpl[$r->employee_id] ?? [])->filter(fn ($a) => (string) $a->effective_from <= $last)->last();
+            $start = sprintf('%s-%02d-01', $year, (int) ($t['m1'] ?? 1));
+            $own = substr((string) ($in->effective_from ?? ''), 0, 10);
+            if ($own > $start && substr($own, 0, 7) === substr($start, 0, 7)) {
+                $start = $own;
+            }
+            $code = (string) ($in->code ?? '');
+            $out[$r->id] = ['pph_start' => $start, 'company_name' => $name('/perusahaan', $r->company_code), 'job_title_code' => (string) $r->job_title_code,
+                'job_title_name' => $name('/posisi', $r->job_title_code), 'job_level_code' => (string) $r->job_level_code, 'job_level_name' => $name('/tingkat_jabatan', $r->job_level_code),
+                'organization_code' => (string) $r->department_code, 'organization_name' => $name('/department', $r->department_code),
+                'payroll_location_code' => (string) $r->payroll_location_code, 'payroll_location_name' => $name('/lokasi', $r->payroll_location_code),
+                'work_location_code' => (string) $r->physical_location_code, 'work_location_name' => $name('/lokasi', $r->physical_location_code),
+                'pph_template' => $code, 'pph_template_name' => $name('/pph_template', $code)];
+        }
+
+        return $out;
     }
 
     /** The paid figures a result was made from. When they change, the result must be made again. */
@@ -286,9 +362,41 @@ class FinalTaxService
             $m['w'] = Q::add($m['w'], $t['pph']);
             $out[$r->period] = $m;
         }
+        $out = $this->withIncome($employee, substr($resign, 0, 4), $to, $out);
         ksort($out);
 
         return array_values($out);
+    }
+
+    /**
+     * A4-10 (the user, 17-12-2026): the months of the Approved PPh-21 Income Master are income of the employee in that month, as in
+     * Display PPh-21 and the 1721-A1: a month without a salary result, or with Link to Payroll = No (the Income Master replaces the
+     * payroll), counts with its bruto, pension and the PPh 21 (TER) of the Income Master. A THR of that month stays.
+     */
+    private function withIncome(int $employee, string $year, string $to, array $out): array
+    {
+        $store = app(\App\Services\Hris\ModuleStore::class);
+        $rec = $store->query(IncomeMaster::COLLECTION)->where('status', 'Approved')->where('record_date', $year.'-01-01')->where('employee_id', $employee)->first();
+        if ($rec === null) {
+            return $out;
+        }
+        $this->data->load([$employee], $year);
+        foreach (IncomeMaster::byMonth($store->fields($rec), $year) as $p => $m) {
+            $salary = isset($out[$p]) && $out[$p]['ptkp'] !== null;
+            if ($p > $to || ($salary && ! $this->data->incomeReplacesPayroll($employee, $p))) {
+                continue;
+            }
+            $status = $this->data->taxStatus($employee, $p);
+            $c = IncomeMaster::month($this->data->tax, $status, $m);
+            $gu = $c['gu'] ?? null;
+            $x = Q::n($gu['X'] ?? 0);
+            $thr = $salary ? [] : ($out[$p] ?? []);
+            $out[$p] = ['p' => $p, 'b' => Q::add($thr['b'] ?? 0, Q::sub($c['bruto'], $x)), 'X' => $x, 'C' => Q::add($thr['C'] ?? 0, $gu ? $gu['N'] : $c['bruto']),
+                'iur' => Q::n($c['tkE']), 'iurC' => $gu ? Q::n(0) : Q::n($c['tkE']), 'w' => Q::add($thr['w'] ?? 0, $c['pph']), 'thr' => $thr['thr'] ?? Q::n(0),
+                'irr' => $thr['irr'] ?? Q::n(0), 'gu' => (bool) $gu, 'ptkp' => $status, 'income' => true];
+        }
+
+        return $out;
     }
 
     /** @return array<int, object[]> */

@@ -77,7 +77,7 @@ class PphIncomeController extends HrisController
         }
         $ids = $recs->pluck('employee_id')->map(fn ($x) => (int) $x)->all();
         $no = $this->db()->table('employees')->whereIn('id', $ids)->pluck('employee_no', 'id');
-        $engine = new Engine(app(PayrollData::class)->load($ids, $v['year']));
+        $engine = new Engine($data = app(PayrollData::class)->load($ids, $v['year']));
         $out = [];
         foreach ($recs as $r) {
             $by = IncomeMaster::byMonth($this->store->fields($r), $v['year']);
@@ -89,7 +89,9 @@ class PphIncomeController extends HrisController
                     }
                 }
                 $items['02'] = (int) Q::text($t['allow']);
-                $out[] = ['no' => $no[$r->employee_id] ?? null, 'period' => $p, 'items' => $items, 'pph' => Q::text(Q::round($t['pph'])), 'final' => $t['final']];
+                // A4-10 (the user, 17-12-2026): the bruto, PTKP and TER rate of the month for e-Bupot 21 Monthly (BPMP)
+                $out[] = ['no' => $no[$r->employee_id] ?? null, 'period' => $p, 'items' => $items, 'pph' => Q::text(Q::round($t['pph'])), 'final' => $t['final'],
+                    'bruto' => Q::text(Q::round($t['bruto'])), 'rate' => $t['final'] ? '0' : Q::text($t['rate']), 'ptkp' => $data->taxStatus((int) $r->employee_id, $p)];
             }
         }
 
@@ -109,7 +111,9 @@ class PphIncomeController extends HrisController
             'organization' => $e->department_code, 'organization_name' => $this->name('/department', $e->department_code), 'company' => $e->company_code,
             'join' => $e->join_date, 'resign' => $this->resigned($e) ? $e->resign_date : null],
             // the months that can be entered: worked, not after this month, not paid by the payroll (UAT 13-12-2026)
-            'open_months' => array_values(array_diff($this->workMonths($e, $v['year']), $this->paid((int) $e->id, $v['year']))),
+            // A4-08 (the user, 17-12-2026): from the PPh Start Date, or from the month after the last processed payroll month of the year
+            'open_months' => array_values(array_diff($this->workMonths($e, $v['year'], true), $this->paid((int) $e->id, $v['year']))),
+            'pph_start' => $this->pphStart($e, $v['year']), 'last_processed' => $this->lastProcessed((int) $e->id, $v['year']),
             'kpp_default' => $this->kppOf($e, $v['year']),
             // the KPP assigned in each month (01..12), the default of a month without its own KPP (the user, 14-12-2026)
             'kpp_months' => $this->kppMonths($e, $v['year']),
@@ -149,7 +153,9 @@ class PphIncomeController extends HrisController
             if (! $months) {
                 throw new HrisStop(422, 'EMPTY', 'Fill in at least one amount.');
             }
-            $this->worked($e, $v['year'], $months);
+            // A4-08: a month entered or changed now must be open; a month of the record that did not change, or that the payroll paid with
+            // Link to Payroll = Yes (the payroll is used), is kept
+            $this->worked($e, $v['year'], array_values(array_diff($this->changed($amounts, $r), $this->payrollUsed((int) $e->id, $v['year'], $months))), true);
             // a month of Link to Payroll = Yes that the payroll paid uses the payroll: the record is kept, the month is not used (B4)
             $used = $this->payrollUsed((int) $e->id, $v['year'], array_merge($months, $r ? ($this->store->fields($r)['months'] ?? []) : []));
             $this->taxClosed((int) $e->id, $v['year'], array_diff(array_merge($months, $r ? ($this->store->fields($r)['months'] ?? []) : []), $used), 'save this record');
@@ -183,7 +189,9 @@ class PphIncomeController extends HrisController
             $this->audit->add(['action' => $r ? 'Edit' : 'Add', 'route' => self::MENU, 'record' => '#'.$id.' '.$e->employee_no.' '.$v['year'],
                 'detail' => 'months '.implode(',', $months)], $me);
 
-            return ['id' => $id] + $this->warning($v['year'], array_values(array_intersect($months, $used)), $this->upcoming((int) $e->id, $v['year'], $months));
+            // A4-08: the PPh 21 of the months as the payroll calculates it, at once with the save
+            return ['id' => $id, 'tax' => $this->tax((int) $e->id, $v['year'], ['kpp' => $kpp, 'kpps' => $kpps] + $amounts)]
+                + $this->warning($v['year'], array_values(array_intersect($months, $used)), $this->upcoming((int) $e->id, $v['year'], $months));
         }));
     }
 
@@ -324,14 +332,20 @@ class PphIncomeController extends HrisController
         return $e->resign_date !== null && (string) $e->resign_date >= (string) $e->join_date;
     }
 
-    /** @return array<int, string> the months (01..12) of the year in which the employee worked, up to this month */
-    private function workMonths(object $e, string $year): array
+    /**
+     * @return array<int, string> the months (01..12) of the year in which the employee worked, up to this month: from the PPh Start Date
+     * (PPh-21 Employee Define; else the join date). With $payroll (A4-08, the user 17-12-2026) only the months after the last month of
+     * the year with a processed salary result of the employee.
+     */
+    private function workMonths(object $e, string $year, bool $payroll = false): array
     {
         $today = substr(\App\Services\Hris\HrisTime::today(), 0, 7);
+        $start = $this->pphStart($e, $year) ?? (string) $e->join_date;
+        $after = $payroll ? (string) $this->lastProcessed((int) $e->id, $year) : '';
         $out = [];
         for ($k = 1; $k <= 12; $k++) {
             $p = sprintf('%s-%02d', $year, $k);
-            if ($p <= $today && (string) $e->join_date <= Rules::last($p) && (! $this->resigned($e) || (string) $e->resign_date >= $p.'-01')) {
+            if ($p <= $today && $p > $after && $start <= Rules::last($p) && (! $this->resigned($e) || (string) $e->resign_date >= $p.'-01')) {
                 $out[] = sprintf('%02d', $k);
             }
         }
@@ -343,12 +357,17 @@ class PphIncomeController extends HrisController
      * UAT 13-12-2026: an employee who resigned is refused, unless the months entered are months the employee worked; a month
      * after this month has nothing to enter yet.
      */
-    private function worked(?object $e, string $year, array $months): void
+    private function worked(?object $e, string $year, array $months, bool $payroll = false): void
     {
         if ($e === null) {
             throw new HrisStop(422, 'EMPLOYEE', 'This employee is not found.');
         }
         $bad = array_values(array_diff($months, $this->workMonths($e, $year)));
+        $last = $payroll ? $this->lastProcessed((int) $e->id, $year) : null;
+        if (! $bad && $last !== null && ($early = array_values(array_filter($months, fn ($m) => $year.'-'.$m <= $last)))) {
+            throw new HrisStop(422, 'PAYROLL_DONE', 'The payroll of this employee is processed up to '.date('F Y', strtotime($last.'-01')).': enter only months after it (month '
+                .implode(', ', $early).' cannot be entered).');
+        }
         if (! $bad) {
             return;
         }
@@ -357,7 +376,8 @@ class PphIncomeController extends HrisController
         if ($future) {
             throw new HrisStop(422, 'FUTURE', 'Month '.implode(', ', $future).' of '.$year.' has not come yet. Enter only months up to this month.');
         }
-        throw new HrisStop(422, 'NOT_ACTIVE', 'The employee did not work in month '.implode(', ', $bad).' of '.$year.' (joined '.$e->join_date
+        $start = $this->pphStart($e, $year);
+        throw new HrisStop(422, 'NOT_ACTIVE', 'The employee did not work in month '.implode(', ', $bad).' of '.$year.' ('.($start !== null ? 'PPh Start Date '.$start : 'joined '.$e->join_date)
             .($this->resigned($e) ? ', resigned '.$e->resign_date : '').'). Enter only months in which the employee was active.');
     }
 
@@ -568,6 +588,47 @@ class PphIncomeController extends HrisController
         $this->atomic(fn () => $this->audit->add(['action' => 'Export', 'route' => self::MENU, 'record' => 'PPh-21 Income Master '.$v['year'], 'detail' => count($out).' record(s)'], $me));
 
         return $this->ok(['items' => $this->items(), 'rows' => $out]);
+    }
+
+    /**
+     * A4-08 (the user, 17-12-2026): the PPh Start Date of the year: the start of the PPh method (PPh-21 Employee Define) that runs in
+     * the year, the earliest when there are more; 1 January when it started before the year. Null without a PPh method in the year.
+     */
+    private function pphStart(object $e, string $year): ?string
+    {
+        $from = $this->db()->table('employee_assignments')->where('employee_id', $e->id)->where('type', 'PPH_TEMPLATE')->where('is_active', true)
+            ->where('effective_from', '<=', $year.'-12-31')->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $year.'-01-01'))->min('effective_from');
+
+        return $from === null ? null : max(substr((string) $from, 0, 10), $year.'-01-01');
+    }
+
+    /** @return string|null the last month (YYYY-MM) of the year with a salary result of the employee that is processed or posted */
+    private function lastProcessed(int $employeeId, string $year): ?string
+    {
+        $p = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('p.type', 'Salary')->where('r.employee_id', $employeeId)
+            ->whereIn('r.status', ['Processed', 'Posted'])->where('p.period', 'like', $year.'-%')->max('p.period');
+
+        return $p === null ? null : (string) $p;
+    }
+
+    /** @return array<int, string> the months (01..12) whose amounts differ from the record $r (every month with an amount for a new record) */
+    private function changed(array $amounts, ?object $r): array
+    {
+        $old = $r ? $this->store->fields($r) : [];
+        $out = [];
+        for ($i = 0; $i < 12; $i++) {
+            foreach (['netto', 'gross'] as $k) {
+                foreach (array_unique(array_merge(array_keys($amounts[$k] ?? []), array_keys((array) ($old[$k] ?? [])))) as $code) {
+                    $a = $amounts[$k][$code][$i] ?? null;
+                    $b = ((array) ($old[$k][$code] ?? []))[$i] ?? null;
+                    if (($a === null ? null : (int) $a) !== ($b === null || $b === '' ? null : (int) $b)) {
+                        $out[$i] = sprintf('%02d', $i + 1);
+                    }
+                }
+            }
+        }
+
+        return array_values($out);
     }
 
     /** B5, the user 14-12-2026: only an Active employee can have a PPh-21 Income Master record. */

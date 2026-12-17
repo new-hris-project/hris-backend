@@ -64,6 +64,7 @@ class PphDetail
             }
         }
         $this->incomeMaster($ids, $from, $to, $out);
+        $this->finalTax($ids, $from, $to, $out);
         foreach ($out as $e => $ms) {
             ksort($ms);
             foreach ($ms as $p => $m) {
@@ -138,6 +139,41 @@ class PphDetail
                     }
                     $out[$id][$p] = $m;
                 }
+            }
+        }
+    }
+
+    /**
+     * A4-04 (the user, 17-12-2026): a posted PPh21 Final (run Final Tax) makes its month final in Display PPh-21 Monthly, Annual and
+     * Detail: the final calculation of the result in place of TER. The PPh 21 of the month is the PPh 21 after the final, the TER
+     * that was withheld stays as "PPh 21 TER of the month", and pph_final keeps before / after. The payroll itself never changes.
+     */
+    private function finalTax(array $ids, string $from, string $to, array &$out): void
+    {
+        foreach (array_chunk($ids, 500) as $part) {
+            $rows = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->whereIn('r.employee_id', $part)->where('p.type', 'Final Tax')
+                ->where('r.status', 'Posted')->whereBetween('p.period', [$from, $to])->orderBy('r.id')->get(['r.id', 'r.employee_id', 'r.status', 'r.totals_encrypted', 'r.company_code', 'p.period']);
+            foreach ($rows as $r) {
+                $t = json_decode($this->vault->open(SalaryVault::purpose('payroll_results.totals', $r->employee_id), $r->totals_encrypted), true, 64, JSON_THROW_ON_ERROR);
+                $b = $t['before'] ?? [];
+                $a = $t['after'] ?? [];
+                $d = $t['d'] ?? [];
+                $m = $out[$r->employee_id][$r->period] ?? $this->blank((object) ['period' => $r->period, 'company_code' => $r->company_code]);
+                $m['status'] = $m['status'] ?: 'Posted';
+                $m['ptkp'] = $m['ptkp'] ?: (string) ($t['ptkp'] ?? '');
+                // the Tunjangan PPh of a Gross Up final differs from the one paid: the bruto follows the final
+                $dx = Q::sub($a['tunj'] ?? 0, $b['tunj'] ?? 0);
+                $m['it']['02'] = Q::add($m['it']['02'], $dx);
+                $m['bruto'] = Q::add($m['bruto'], $dx);
+                $m['terMonthly'] = Q::text($m['pph']);
+                // "before" is all PPh 21 withheld in the month (with a THR / bonus run of the month, which stays in pphIrr)
+                $m['pph'] = Q::sub($a['pph'] ?? 0, $m['pphIrr']);
+                $m['final'] = ['reason' => (string) ($t['reason'] ?? ''), 'n' => (string) ($t['n'] ?? ''), 'bruto' => Q::text($d['bruto'] ?? 0), 'bj' => Q::text($d['bj'] ?? 0),
+                    'iur' => Q::text($d['iur'] ?? 0), 'neto' => Q::text($d['neto'] ?? 0), 'prevNeto' => '0', 'netoTax' => Q::text($d['netoTax'] ?? 0), 'pt' => Q::text($d['pt'] ?? 0),
+                    'pkp' => Q::text($d['pkp'] ?? 0), 'tax' => Q::text($d['tax'] ?? 0), 'prevTax' => '0', 'taxDue' => Q::text($d['tax'] ?? 0), 'terPaid' => Q::text($d['terPaid'] ?? 0),
+                    'last' => Q::text($a['pph'] ?? 0), 'by' => 'PPh21 Final'];
+                $m['pph_final'] = ['id' => (int) $r->id, 'before' => Q::text($b['pph'] ?? 0), 'after' => Q::text($a['pph'] ?? 0), 'difference' => Q::text(Q::sub($b['pph'] ?? 0, $a['pph'] ?? 0))];
+                $out[$r->employee_id][$r->period] = $m;
             }
         }
     }

@@ -360,7 +360,12 @@ class PayrollController extends HrisController
         $this->allow($request, self::FINAL, $this->schema->menus(self::FINAL)['open']);
 
         return $this->ok($this->final->query($this->user($request))->where('r.status', 'Posted')->orderByDesc('p.period')->orderBy('e.employee_no')
-            ->get(['r.*', 'p.period', 'e.employee_no', 'e.full_name'])->map(fn ($r) => $this->finalView($r)));
+            ->get(['r.*', 'p.period', 'e.employee_no', 'e.full_name'])->pipe(function ($rows) {
+                // A4-05: the job attributes, PPh template and PPh Start Date of each result
+                $more = $this->final->attributes($rows);
+
+                return $rows->map(fn ($r) => $this->finalView($r) + ($more[$r->id] ?? []));
+            }));
     }
 
     public function finalProcess(Request $request)
@@ -445,9 +450,31 @@ class PayrollController extends HrisController
                 }
             });
         }
+        $this->taxYearMore($request, (string) $v['year'], $m);
         ksort($m, SORT_STRING);
 
         return $this->ok(array_values($m));
+    }
+
+    /**
+     * Display PPh-21 Annual (A4-04 / A4-10, the user 17-12-2026): an employee with only an Approved PPh-21 Income Master in the year
+     * is listed too (its months come from pph/detail), and a posted PPh21 Final makes the year final.
+     */
+    private function taxYearMore(Request $request, string $year, array &$m): void
+    {
+        $scope = $this->scope->employees($this->user($request))->select('employees.id');
+        $income = $this->db()->table('module_records as r')->join('employees as e', 'e.id', '=', 'r.employee_id')->where('r.collection', \App\Services\Hris\Payroll\IncomeMaster::COLLECTION)
+            ->where('r.status', 'Approved')->where('r.record_date', $year.'-01-01')->whereIn('r.employee_id', $scope)->get(['e.employee_no', 'e.full_name', 'e.company_code']);
+        foreach ($income as $e) {
+            $m[$e->employee_no] ??= ['no' => $e->employee_no, 'name' => $e->full_name, 'co' => (string) $e->company_code, 'm' => 0, 'b' => 0.0, 'p' => 0.0, 'last' => '', 'fin' => false, 'corr' => []];
+        }
+        $final = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->join('employees as e', 'e.id', '=', 'r.employee_id')->where('p.type', 'Final Tax')
+            ->where('r.status', 'Posted')->where('p.period', 'like', $year.'-%')->whereIn('r.employee_id', $scope)->pluck('e.employee_no');
+        foreach ($final as $no) {
+            if (isset($m[$no])) {
+                $m[$no]['fin'] = true;
+            }
+        }
     }
 
     /** The counts of a run and the results with a net of zero or less, read in parts so a large run needs little memory. */

@@ -130,9 +130,13 @@ class PphIncomeTest extends HrisTestCase
 
             return $run;
         };
+        // A4-08 (the user, 17-12-2026): saved before the payroll of May; once May and June are processed, only July on can be entered
+        // (a saved month that does not change stays)
+        $this->save('E1', '2025', [1, 2, 3, 4])->assertOk();
         $post('2025-05', ['bruto' => '6000000', 'pph' => '0']);
         $post('2025-06', ['bruto' => '6000000', 'pph' => '0']);
-        $this->save('E1', '2025', [1, 2, 3, 4])->assertOk();
+        $this->save('E1', '2025', [1, 2, 3, 4], ['version' => 1])->assertOk();
+        $this->save('E1', '2025', [1, 2, 3], ['version' => 2])->assertStatus(422)->assertJsonPath('code', 'PAYROLL_DONE');
         // a processed December (the yearly tax) refuses
         $dec = $post('2025-12', ['bruto' => '6000000', 'pph' => '0', 'final' => ['reason' => 'December']], 'Processed');
         $rec = $db->table('module_records')->where('collection', '/pph_income_monthly')->where('employee_id', $this->active)->first(['id', 'version']);
