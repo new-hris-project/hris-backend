@@ -73,6 +73,11 @@ class PayrollService
             $setup['opt'] = $opt ?: ($run->settings_encrypted ? $this->runOpt($run) : []);
         }
         $salaryCut = $setup === null ? $this->salaryCutoff($run, $cutoff) : null;
+        // back to the Payroll Policy: the old date of this month must not be read as its own cut-off by load() (the user, 17-12-2026)
+        if ($setup === null && $salaryCut === null && $run->cutoff_date) {
+            $this->db()->table('payroll_runs')->where('id', $run->id)->update(['cutoff_date' => null]);
+            $run->cutoff_date = null;
+        }
         $this->data->load($ids, substr($period, 0, 4));
         if ($salaryCut !== null) {
             $this->data->cutoffDate($salaryCut);
@@ -1178,7 +1183,9 @@ class PayrollService
     {
         $have = $run->cutoff_date ? substr((string) $run->cutoff_date, 0, 10) : null;
         if ($asked === null || $asked === '') {
-            return $have;
+            // no date: a month not calculated (or ungenerated) follows the Payroll Policy again, e.g. cut-off day 23 pays a join on
+            // the 21st this month (the user, 17-12-2026); a date given before stayed for ever. A calculated month keeps its date.
+            return $this->results($run)->exists() ? $have : null;
         }
         if (substr($asked, 0, 7) !== $run->period) {
             throw new HrisStop(422, 'CUTOFF', 'The cut-off date must be in '.$run->period.'.');
