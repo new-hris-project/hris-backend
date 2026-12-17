@@ -28,6 +28,8 @@ Route::get('employees/{no}/subordinates', [V1::class, 'subordinates'])->where('n
 Route::get('employees/{no}/{type}', [V1::class, 'details'])->where(['no' => $no, 'type' => 'family|education|work-experience|id-cards'])
     ->middleware(K::class.':employees.details');
 Route::get('masters', [V1::class, 'masterList'])->middleware(K::class.':masters.read');
+// several masters in one call (Evan team, 17-12-2026); each name is checked against the key in the controller
+Route::get('masters-bundle', [V1::class, 'masterBundle'])->middleware(K::class.':masters.read');
 Route::get('masters/{name}', [V1::class, 'master'])->where('name', '[a-z-]{2,40}')->middleware(K::class.':masters.read');
 Route::get('masters/{name}/{code}', [V1::class, 'masterRecord'])->where(['name' => '[a-z-]{2,40}', 'code' => '[A-Za-z0-9._ -]{1,60}'])
     ->middleware(K::class.':masters.read');

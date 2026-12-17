@@ -9,6 +9,7 @@ use App\Services\Hris\Api\ApiMasters;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /** API v1 for the other applications (docs/KONTRAK-API-FULL-API.md parts 2 and 3). Reads only. */
@@ -236,6 +237,41 @@ class V1Controller extends Controller
 
         return $this->cached($r, ['data' => $rows->map(fn ($x) => $this->masters->present($x, $amounts))->values()->all(),
             'meta' => ['page' => $p[0], 'per_page' => $p[1], 'total' => $total]]);
+    }
+
+    /**
+     * GET masters-bundle?names=a,b[&codes=x,y] (Evan team, 17-12-2026): several masters in one call, {data: {name: rows}}, every row
+     * (active and inactive) in the shape of masters/{name}; codes = only these records. One call instead of one per master: the
+     * portal and ESS screens waited 20-30 s for 30 calls. A name this HRIS does not have is left out (the app keeps its default,
+     * e.g. ptk-verifiers); a master the key may not read is refused (403), as masters/{name}.
+     */
+    public function masterBundle(Request $r): JsonResponse
+    {
+        $names = array_values(array_unique(array_filter(array_map(fn ($n) => strtolower(trim($n)), explode(',', (string) $r->query('names', ''))))));
+        $codes = array_values(array_unique(array_filter(array_map(fn ($c) => strtoupper(trim($c)), explode(',', (string) $r->query('codes', ''))), 'strlen')));
+        if (! $names || count($names) > 50 || count($codes) > 2000) {
+            return ApiClients::error(400, 'bad_request', 'names (1-50) is required; at most 2000 codes', ['names' => 'invalid']);
+        }
+        $allowed = ApiClients::masterNames($r);
+        $payroll = ApiClients::can($r, 'masters.payroll');
+        $out = [];
+        foreach ($names as $name) {
+            $c = ApiMasters::collection($name);
+            if (! $c) {
+                continue;
+            }
+            $amounts = ApiMasters::isPayroll($name);
+            if ($amounts ? ! $payroll : ($allowed !== null && ! in_array($name, $allowed, true))) {
+                return ApiClients::error(403, 'forbidden', 'This key may not read the master '.$name);
+            }
+            $q = $this->masters->query($c)->orderBy('record_key');
+            if ($codes) {
+                $q->whereIn(DB::raw('UPPER(record_key)'), $codes);
+            }
+            $out[$name] = $q->get()->map(fn ($x) => $this->masters->present($x, $amounts))->values()->all();
+        }
+
+        return $this->cached($r, ['data' => (object) $out]);
     }
 
     public function masterRecord(Request $r, string $name, string $code): JsonResponse

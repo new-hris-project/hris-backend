@@ -87,10 +87,10 @@ class ApiVersionOneTest extends HrisTestCase
 
     public function test_rights_per_key_and_personal_fields(): void
     {
-        // api-users-new reads an employee but not the personal fields, and may not search
+        // api-users-new reads an employee but not the personal fields; it may search (login profile, 54c443a) but not read the details
         $d = $this->v1('api-users-new', 'GET', 'employees/9900000001')->assertOk()->json('data');
         $this->assertSame([null, null, null], [$d['birth_date'], $d['phone_1'], $d['npwp_address']]);
-        $this->v1('api-users-new', 'GET', 'employees')->assertStatus(403)->assertJsonPath('error.code', 'forbidden');
+        $this->v1('api-users-new', 'GET', 'employees/9900000001/family')->assertStatus(403)->assertJsonPath('error.code', 'forbidden');
         // psikotes reads only companies and locations
         $this->v1('psikotes', 'GET', 'masters/companies')->assertOk();
         $this->v1('psikotes', 'GET', 'masters/countries')->assertStatus(403);
@@ -152,6 +152,26 @@ class ApiVersionOneTest extends HrisTestCase
         $this->assertNotContains('ZZN', array_column($this->v1('api-ess', 'GET', 'masters/countries?active=1')->json('data'), 'code'));
         $this->v1('api-ess', 'GET', 'masters/companies/zzc1')->assertOk()->assertJsonPath('data.attributes.kode_grup_bisnis', 'ZZG');
         $this->v1('api-ess', 'GET', 'masters/unknown-list')->assertStatus(404)->assertJsonPath('error.code', 'master_not_found');
+    }
+
+    public function test_several_masters_in_one_call(): void
+    {
+        // Evan team (17-12-2026): GET masters-bundle, the same rows as masters/{name}, all of them, active and inactive
+        $r = $this->v1('api-ess', 'GET', 'masters-bundle?names=countries,companies,ptk-verifiers')->assertOk();
+        $this->assertContains('ZZN', array_column($r->json('data.countries'), 'code'));
+        $this->assertSame('ZZG', collect($r->json('data.companies'))->firstWhere('code', 'ZZC1')['attributes']['kode_grup_bisnis']);
+        // a master this HRIS does not have is left out (the app keeps its default)
+        $this->assertArrayNotHasKey('ptk-verifiers', $r->json('data'));
+        // codes: only these records, any case
+        $r = $this->v1('api-ess', 'GET', 'masters-bundle?names=companies,countries&codes=zzc1')->assertOk();
+        $this->assertSame(['ZZC1'], array_column($r->json('data.companies'), 'code'));
+        $this->assertSame([], $r->json('data.countries'));
+        // the rights of the key, per name; payroll masters need masters.payroll
+        $this->v1('psikotes', 'GET', 'masters-bundle?names=companies')->assertOk();
+        $this->v1('psikotes', 'GET', 'masters-bundle?names=companies,countries')->assertStatus(403);
+        $this->v1('api-ess', 'GET', 'masters-bundle?names=tax-rates')->assertStatus(403);
+        $this->v1('api-ess', 'GET', 'masters-bundle')->assertStatus(400);
+        $this->json('GET', '/hris-api/v1/masters-bundle?names=countries')->assertStatus(401);
     }
 
     public function test_districts_and_letterheads_for_the_recruitment_portal(): void
