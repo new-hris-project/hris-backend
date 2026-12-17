@@ -41,6 +41,73 @@ class FormerEmployeeController extends HrisController
         return $this->ok($this->tax((int) $e->id, $v['periode'], (string) $v['upah'], null));
     }
 
+    /**
+     * The tax profile of a former employee for the entry form (finding A4-23, 17-12-2026): the KPP, PTKP and NPWP on the resign
+     * date and the tax object the server fills in. The NPWP is whole only for a user with Export on this menu.
+     */
+    public function profile(Request $request)
+    {
+        $v = $request->validate(['employee_no' => ['required', 'string', 'max:30']]);
+        $this->allow($request, self::MENU, [self::MENU]);
+        $me = $this->user($request);
+        $e = $this->scope->employees($me)->where('employees.employee_no', $v['employee_no'])->first(['employees.id', 'employees.employee_no', 'employees.resign_date', 'employees.employment_status'])
+            ?? throw new HrisStop(404, 'NOT_FOUND', 'Employee not found or not in your data scope.');
+        $at = (string) ($e->resign_date ?: date('Y-m-d'));
+        $info = app(\App\Services\Hris\Payroll\PphDetail::class)->info([(int) $e->id], $at, $this->access->canUse($me, [self::MENU], 'Export'))[$e->id] ?? [];
+
+        return $this->ok(['employee_no' => $e->employee_no, 'resign_date' => $e->resign_date, 'status' => $e->employment_status, 'kpp' => (string) ($info['kpp'] ?? ''),
+            'kpp_name' => (string) ($info['kpp_name'] ?? ''), 'ptkp' => (string) ($info['ptkp'] ?? ''), 'npwp' => (string) ($info['npwp'] ?? ''),
+            'object_code' => \App\Services\Hris\Transactions\FormerEmployeeModule::OBJECT_CODE, 'object_name' => \App\Services\Hris\Transactions\FormerEmployeeModule::OBJECT_NAME]);
+    }
+
+    /**
+     * The list of the entries of tax periods $from..$to with their PPh 21, KPP, PTKP and NPWP (finding A4-26, 17-12-2026): the
+     * period filter of the screen and its Download Excel report. Canceled and deleted entries are left out unless asked.
+     */
+    public function list(Request $request)
+    {
+        $v = $request->validate(['from' => ['required', 'date_format:Y-m'], 'to' => ['required', 'date_format:Y-m', 'after_or_equal:from'], 'search' => ['nullable', 'string', 'max:100'],
+            'status' => ['nullable', 'in:Open,Approved,Posted,Canceled']]);
+        $this->allow($request, self::MENU, [self::MENU]);
+        $me = $this->user($request);
+        $q = $this->scope->transactions($me)->where('transactions.type', self::MENU)->whereBetween('transactions.period', [$v['from'], $v['to']])
+            ->when($v['status'] ?? null, fn ($q, $s) => $q->where('transactions.status', $s), fn ($q) => $q->where('transactions.status', '<>', 'Canceled'))
+            ->when(trim((string) ($v['search'] ?? '')) !== '', function ($q) use ($v) {
+                $s = '%'.addcslashes(trim((string) $v['search']), '%_\\').'%';
+                $q->where(fn ($w) => $w->where('transactions.number', 'like', $s)->orWhere('employees.employee_no', 'like', $s)->orWhere('employees.full_name', 'like', $s));
+            });
+        $rows = $q->orderBy('transactions.period')->orderBy('transactions.id')->limit(5001)
+            ->get(['transactions.id', 'transactions.number', 'transactions.period', 'transactions.status', 'transactions.version', 'transactions.transaction_date', 'transactions.employee_id', 'transactions.data',
+                'transactions.created_at', 'employees.employee_no', 'employees.full_name', 'employees.resign_date']);
+        if ($rows->count() > 5000) {
+            throw new HrisStop(422, 'TOO_MANY', 'More than 5,000 entries: choose a shorter period.');
+        }
+        $full = $this->access->canUse($me, [self::MENU], 'Export');
+        $info = [];
+        foreach ($rows->groupBy(fn ($r) => (string) ($r->resign_date ?: date('Y-m-d'))) as $at => $part) {
+            $info += app(\App\Services\Hris\Payroll\PphDetail::class)->info($part->pluck('employee_id')->map(fn ($x) => (int) $x)->unique()->values()->all(), $at, $full);
+        }
+        $data = [];
+        foreach ($rows->groupBy(fn ($r) => substr((string) $r->period, 0, 4)) as $year => $part) {
+            $data[$year] = app(PayrollData::class)->load($part->pluck('employee_id')->map(fn ($x) => (int) $x)->unique()->values()->all(), (string) $year);
+        }
+        $txt = fn ($x) => Q::text(Q::round($x));
+        $out = [];
+        foreach ($rows as $t) {
+            $d = $this->vault->openJson(json_decode((string) ($t->data ?? '{}'), true) ?: [], SalaryVault::purpose('transactions.data', (int) $t->employee_id));
+            $m = $data[substr((string) $t->period, 0, 4)]->formerTax((int) $t->employee_id, (string) $t->period, (string) ($d['upah'] ?? '0'), $t->status === 'Posted' ? (int) $t->id : null);
+            $i = $info[$t->employee_id] ?? [];
+            $out[] = ['id' => (int) $t->id, 'number' => $t->number, 'period' => $t->period, 'status' => $t->status, 'version' => (int) $t->version, 'employee_no' => $t->employee_no,
+                'full_name' => $t->full_name, 'resign_date' => $t->resign_date, 'date' => (string) ($d['tanggal'] ?? $t->transaction_date), 'description' => (string) ($d['deskripsi'] ?? ''),
+                'object_code' => (string) ($d['kode_objek'] ?? ''), 'kpp' => (string) ($i['kpp'] ?? ''), 'kpp_name' => (string) ($i['kpp_name'] ?? ''), 'ptkp' => (string) ($i['ptkp'] ?? ''),
+                'npwp' => (string) ($i['npwp'] ?? ''), 'bruto' => $txt($m['bruto']), 'pph' => $txt($m['tax']), 'rate' => Q::text($m['rate']), 'thp' => $txt(Q::sub($m['bruto'], $m['tax'])),
+                'data' => ['periode' => $t->period, 'tanggal' => (string) ($d['tanggal'] ?? ''), 'upah' => (string) ($d['upah'] ?? ''), 'deskripsi' => (string) ($d['deskripsi'] ?? ''),
+                    'kode_komponen_gaji' => (string) ($d['kode_komponen_gaji'] ?? '')]];
+        }
+
+        return $this->ok(['from' => $v['from'], 'to' => $v['to'], 'rows' => $out]);
+    }
+
     /** The tax of a saved entry. */
     public function show(Request $request, int $id)
     {

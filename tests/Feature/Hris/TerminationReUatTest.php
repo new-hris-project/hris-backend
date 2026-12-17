@@ -97,6 +97,25 @@ class TerminationReUatTest extends HrisTestCase
         $this->add('/employee_termination', self::TERM)->assertStatus(201);
     }
 
+    /** Finding A4-30 (17-12-2026): a salary of the effective month posted with this termination keeps it approved. */
+    public function test_a_salary_posted_with_the_termination_refuses_unapprove_and_unpost(): void
+    {
+        $id = $this->add('/employee_termination', self::TERM)->assertStatus(201)->json('data.id');
+        $row = fn () => DB::connection('hris')->table('transactions')->where('id', $id)->first(['status', 'version']);
+        $this->api('POST', "transactions/$id/approve", ['version' => $row()->version])->assertOk();
+        $undo = fn () => $row()->status === 'Posted'
+            ? $this->api('POST', "transactions/$id/unpost", ['version' => $row()->version, 'reason' => 'Test'])
+            : $this->api('POST', "transactions/$id/unapprove", ['version' => $row()->version, 'reason' => 'Test']);
+        // the salary of December was processed with the resign date of this termination, then posted
+        $result = $this->salaryRun('2026-12', 'Posted');
+        DB::connection('hris')->table('payroll_results')->where('id', $result)->update(['resign_date' => '2026-12-31']);
+        $undo()->assertStatus(409)->assertJsonPath('message', fn ($m) => str_contains($m, 'The salary of 2026-12 is already processed (2026-12 is posted)'));
+        $this->assertContains($row()->status, ['Approved', 'Posted']);
+        // a salary posted before the termination was known (a late resignation) does not keep it
+        DB::connection('hris')->table('payroll_results')->where('id', $result)->update(['resign_date' => null]);
+        $undo()->assertOk();
+    }
+
     public function test_the_last_working_date_defaults_to_the_effective_date(): void
     {
         $data = self::TERM;

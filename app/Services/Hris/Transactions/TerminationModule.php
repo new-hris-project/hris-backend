@@ -227,12 +227,23 @@ class TerminationModule extends EmployeeModule
         return $this->salaryDone((int) $row->employee_id, $data['tanggal_efektif'], 'unapproved');
     }
 
+    /**
+     * Finding A4-30 (17-12-2026): the salary of the effective month was processed or posted with this termination: its result
+     * recorded the resign date (a late resignation was posted before the termination, so its result has none).
+     */
+    private function paidWithResign(int $employee, string $date): bool
+    {
+        return DB::connection('hris')->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('r.employee_id', $employee)
+            ->where('p.type', 'Salary')->where('p.period', substr($date, 0, 7))->whereIn('r.status', ['Processed', 'Posted'])->where('r.resign_date', $date)->sharedLock()->exists();
+    }
+
     /** "Payroll 2026-11 is already processed …" when a salary result of the effective month or later exists, processed or posted */
     private function salaryDone(int $employee, string $date, string $what): ?string
     {
         $months = $this->payroll->results($employee, substr($date, 0, 7));
-        // the posted salary of the effective month itself: a late resignation, see payrollLocked
-        if (($months[substr($date, 0, 7)] ?? '') === 'Posted') {
+        // the posted salary of the effective month itself: a late resignation, see payrollLocked; unless that salary was processed
+        // with this termination (finding A4-30, 17-12-2026: prorated, final tax of the resign month)
+        if (($months[substr($date, 0, 7)] ?? '') === 'Posted' && ! $this->paidWithResign($employee, $date)) {
             unset($months[substr($date, 0, 7)]);
         }
         if (! $months) {

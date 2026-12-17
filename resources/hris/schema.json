@@ -6335,7 +6335,7 @@
     },
     "kode_komponen_gaji": {
      "type": "ref",
-     "required": true,
+     "required": false,
      "ref": "/komponen_gaji"
     },
     "upah": {

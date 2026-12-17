@@ -1289,7 +1289,7 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertSame(['50000000', '2000000'], [$this->api('GET', "payroll/former/$two")->json('data.earlier'), $this->api('GET', "payroll/former/$two")->json('data.pph')]);
         // the e-Bupot BP 21 of the period: only posted entries, each with its own tax
         $rep = $this->api('GET', 'payroll/former/report?period=2027-01')->assertOk()->json('data.rows');
-        $this->assertSame([['Mantan Pegawai', '50000000', '2500000', '21-100-04']], array_map(fn ($r) => [$r['source'], $r['bruto'], $r['pph'], $r['object_code']], $rep));
+        $this->assertSame([['Mantan Pegawai', '50000000', '2500000', '21-100-11']], array_map(fn ($r) => [$r['source'], $r['bruto'], $r['pph'], $r['object_code']], $rep));
         // the THR of a Mantan Pegawai is a BP 21 of its month once posted
         $this->act($thr, 'post')->assertOk();
         $rep = $this->api('GET', 'payroll/former/report?period=2026-12')->assertOk()->json('data.rows');

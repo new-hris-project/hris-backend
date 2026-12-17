@@ -302,6 +302,8 @@ Route::middleware('hris.session')->group(function () {
         // Mantan Pegawai: PPh 21 Pasal 17 x bruto and the BP 21 PDF (the user, 12-12-2026)
         Route::post('payroll/former/preview', [\App\Http\Controllers\Hris\FormerEmployeeController::class, 'preview']);
         Route::get('payroll/former/report', [\App\Http\Controllers\Hris\FormerEmployeeController::class, 'report']);
+        Route::get('payroll/former/profile', [\App\Http\Controllers\Hris\FormerEmployeeController::class, 'profile']);
+        Route::get('payroll/former/list', [\App\Http\Controllers\Hris\FormerEmployeeController::class, 'list']);
         Route::get('payroll/former/{id}', [\App\Http\Controllers\Hris\FormerEmployeeController::class, 'show'])->whereNumber('id');
         Route::get('payroll/former/{id}/pdf', [\App\Http\Controllers\Hris\FormerEmployeeController::class, 'pdf'])->whereNumber('id');
         Route::get('payroll/final', [PayrollController::class, 'finalResults']);
