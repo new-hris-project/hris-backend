@@ -85,6 +85,8 @@ class PayrollService
         $engine = new Engine($this->data);
         $thr = new Thr($this->data, $engine);
         $current = $this->db()->table('payroll_results')->where('run_id', $run->id)->where('status', '<>', 'Replaced')->whereIn('employee_id', $ids)->lockForUpdate()->get()->keyBy('employee_id');
+        // per employee (A4-11, 17-12-2026): an employee whose own later month has results is not calculated again here
+        $laterOf = $type === 'Salary' && config('hris.payroll_in_order', true) ? $this->laterResults($period, $ids) : [];
         $n = 0;
         foreach ($ids as $id) {
             $old = $current[$id] ?? null;
@@ -92,6 +94,11 @@ class PayrollService
             // an employee who moved to another company still has the old result: it is replaced too
             $mine = in_array($e['company'], $companies, true) || ($old && in_array($old->company_code, $companies, true));
             if (! $mine || ($old && $old->status === 'Posted')) {
+                continue;
+            }
+            if (isset($laterOf[$id])) {
+                $this->errors[] = ['employee_no' => $e['no'], 'message' => self::month($laterOf[$id]).' already has results for this employee: ungenerate that month first.'];
+
                 continue;
             }
             // no salary data (no basic salary and no posted Salary Decision up to the month): not processed (the user, 12-12-2026)
@@ -240,7 +247,7 @@ class PayrollService
             throw new HrisStop(409, 'BLOCKED', 'PPh21 Final is already processed for '.implode(', ', array_slice($final, 0, 10)).'. Cancel it in PPh21 Final first.');
         }
         $this->thrBeforeSalary($run, $rows->pluck('employee_id')->all());
-        $this->laterMonthOpen($run);
+        $this->laterMonthOpen($run, $rows->pluck('employee_id')->all());
         $this->salaryBeforeNext($run, $rows->pluck('employee_id')->all());
         if ($run->type === 'THR') {
             // a THR that paid a loan or is paid with the salary is part of the monthly payroll from its month: unpost that first
@@ -264,7 +271,7 @@ class PayrollService
     {
         [$run, $rows] = $this->open($user, $run, $employees, null);
         $this->thrBeforeSalary($run, $rows->pluck('employee_id')->all());
-        $this->laterMonthOpen($run);
+        $this->laterMonthOpen($run, $rows->pluck('employee_id')->all());
         $this->salaryBeforeNext($run, $rows->pluck('employee_id')->all());
         $posted = $rows->where('status', 'Posted')->count();
         if ($posted) {
@@ -388,6 +395,7 @@ class PayrollService
         $other = $this->other($part);
         if ($employees !== null) {
             [$run, $ids] = $this->some($user, $run, $employees, ['Transferred', 'Paid']);
+            $this->laterMonthOpen($run, $ids);
             $paid = $this->employeePayments($run, $ids, ['Paid', 'Not paid'], $part)->distinct()->pluck('e.employee_no')->all();
             if ($paid) {
                 throw new HrisStop(409, 'STATUS', 'Cancel the '.WageType::name($part).' payment of '.implode(', ', array_slice($paid, 0, 10)).' first.');
@@ -483,6 +491,7 @@ class PayrollService
         $other = $this->other($part);
         if ($employees !== null) {
             [$run, $ids] = $this->some($user, $run, $employees, ['Transferred', 'Paid']);
+            $this->laterMonthOpen($run, $ids);
             if ($part !== 'All' && ! $other && ($later = $this->otherParts($run)) && ($nu = $this->employeePayments($run, $ids, self::ACTIVE, $later)->distinct()->pluck('e.employee_no')->all())) {
                 throw new HrisStop(409, 'STATUS', 'Cancel the '.$this->names($later).' payment and transfer of '.implode(', ', array_slice($nu, 0, 10)).' first.');
             }
@@ -908,17 +917,47 @@ class PayrollService
      * menjaga kestabilan data"): a month is unposted, ungenerated or its transfer or payment canceled only while no later month
      * has results. Ungenerate the later month first.
      */
-    private function laterMonthOpen(object $run): void
+    /**
+     * Per employee (the user, 17-12-2026, A4-11: "penjagaan proses gaji harus berurut liatnya by employee saja"): only the employees
+     * concerned count - their own later month - not a later month of another employee. Null = every employee of the run.
+     *
+     * @param int[]|null $employees
+     */
+    private function laterMonthOpen(object $run, ?array $employees = null): void
     {
         if ($run->type !== 'Salary' || ! config('hris.payroll_in_order', true)) {
             return;
         }
-        $later = $this->db()->table('payroll_runs as p')->join('payroll_results as r', 'r.run_id', '=', 'p.id')->where('p.type', 'Salary')
-            ->where('p.period', '>', $run->period)->where('r.status', '<>', 'Replaced')->sharedLock()->max('p.period');
-        if ($later !== null) {
-            throw new HrisStop(409, 'LATER_MONTH', 'Monthly salary goes back month by month: '.self::month($later).' already has results. Ungenerate '
-                .self::month($later).' first, then change '.self::month($run->period).'. Nothing was changed.');
+        $ids = $employees ?? $this->db()->table('payroll_results')->where('run_id', $run->id)->where('status', '<>', 'Replaced')->pluck('employee_id')->all();
+        $later = $this->laterResults($run->period, $ids);
+        if ($later !== []) {
+            $nos = $this->db()->table('employees')->whereIn('id', array_slice(array_keys($later), 0, 10))->orderBy('employee_no')->pluck('employee_no', 'id');
+            $list = $nos->map(fn ($no, $id) => $no.' ('.self::month($later[$id]).')')->values()->implode(', ');
+            throw new HrisStop(409, 'LATER_MONTH', 'Monthly salary goes back month by month per employee: '.$list.(count($later) > 10 ? ' and '.(count($later) - 10).' more' : '')
+                .' already '.(count($later) === 1 ? 'has' : 'have').' a later month with results. Ungenerate that month for '.(count($later) === 1 ? 'this employee' : 'them')
+                .' first, then change '.self::month($run->period).'. Nothing was changed.');
         }
+    }
+
+    /**
+     * The employees who have a monthly salary result (any status but Replaced) in a month after the period, with their last such month.
+     *
+     * @param int[] $ids
+     * @return array<int, string> employee id => last later period
+     */
+    private function laterResults(string $period, array $ids): array
+    {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique(array_map('intval', $ids))), 1000) as $part) {
+            $rows = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('p.type', 'Salary')
+                ->where('p.period', '>', $period)->where('r.status', '<>', 'Replaced')->whereIn('r.employee_id', $part)
+                ->groupBy('r.employee_id')->selectRaw('r.employee_id, max(p.period) as period')->sharedLock()->get();
+            foreach ($rows as $r) {
+                $out[(int) $r->employee_id] = $r->period;
+            }
+        }
+
+        return $out;
     }
 
     private function salaryBeforeNext(object $run, array $employees): void

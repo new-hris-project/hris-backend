@@ -23,13 +23,14 @@ class CnbDiaryTest extends HrisTestCase
         // I58 by position (job title): J1 600,000, J2 800,000
         $this->master('/kriteria_gaji', 'I58', ['kode' => 'I58', 'kriteria' => 'Position', 'start_date' => '2026-01-01', 'end_date' => '2999-12-31',
             'amounts' => json_encode([['v' => ['J1'], 'upah' => 600000], ['v' => ['J2'], 'upah' => 800000]])]);
-        foreach (['/department' => ['D1'], '/posisi' => ['J1', 'J2'], '/lokasi' => ['KP01'], '/tingkat_jabatan' => ['C1'], '/tipe_karyawan' => ['PMN'], '/__terminasi' => ['T1'], '/kpp' => ['K1', 'K2'], '/bank' => ['BK1']] as $c => $keys) {
+        foreach (['/department' => ['D1'], '/posisi' => ['J1', 'J2'], '/lokasi' => ['KP01', 'KP02'], '/tingkat_jabatan' => ['C1'], '/tipe_karyawan' => ['PMN'], '/__terminasi' => ['T1'], '/kpp' => ['K1', 'K2'], '/bank' => ['BK1']] as $c => $keys) {
             foreach ($keys as $k) {
                 $this->master($c, $k, []);
             }
         }
         $this->master('/perusahaan', 'O01', []);
         $this->master('/detail_perusahaan', 'DP0', ['kode_perusahaan' => 'O01', 'kode_lokasi' => 'KP01']);
+        $this->master('/detail_perusahaan', 'DP1', ['kode_perusahaan' => 'O01', 'kode_lokasi' => 'KP02']);
         $this->master('/pcn_type', 'P-Free', []);
         $this->master('/bpjs_tk', 'TK', ['jkk' => '0.54', 'jk' => '0.3', 'jht_p' => '3.7', 'jht_tk' => '2', 'jp_p' => '2', 'jp_tk' => '1', 'maks_gaji_jp' => '11086300', 'maks_umur_jp' => '59', 'min_gaji' => '1000000']);
         $this->master('/bpjs_kesehatan', 'KS', ['perusahaan' => '4', 'karyawan' => '1', 'premi_maks' => '12000000', 'tipe_bpjs' => 'by Current Salary']);
@@ -172,7 +173,9 @@ class CnbDiaryTest extends HrisTestCase
         $this->employee('E1');
         $r = $this->posted(['code' => 'I58', 'type' => 'Fixed amount', 'amount' => '100000', 'from' => '2026-11-01']);
         $pcn = fn (string $choice, string $place = '2026-12-01') => $this->api('POST', 'transactions', ['type' => '/employee_movement', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
-            'data' => ['tipe_pcn' => 'P-Free', 'after' => 'J2', 'tanggal_efektif' => '2026-12-01', 'tanggal_awal_lokasi_fisik' => $place, 'cnb_replace' => $choice]]);
+            'data' => ['tipe_pcn' => 'P-Free', 'after' => 'J2', 'tanggal_efektif' => '2026-12-01', 'tanggal_awal_lokasi_fisik' => $place, 'cnb_replace' => $choice]
+                // another Work Location Start Date needs another work location (A4-13, 17-12-2026)
+                + ($place !== '2026-12-01' ? ['after_location' => 'KP02'] : [])]);
         // the form shows the exception of the C&B Diary that the PCN changes
         $fx = $this->api('POST', 'transactions/effects', ['type' => '/employee_movement', 'employee_no' => 'E1', 'data' => ['tipe_pcn' => 'P-Free', 'after' => 'J2', 'tanggal_efektif' => '2026-12-01']])
             ->assertOk()->json('data.cnb');

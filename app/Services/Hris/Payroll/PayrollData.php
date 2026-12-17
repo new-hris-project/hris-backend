@@ -564,7 +564,8 @@ class PayrollData
     {
         $e = $this->employees[$id] ?? throw new RuntimeException('This employee was not loaded.');
         $end = Rules::last($p);
-        $columns = ['company_code' => 'company', 'physical_location_code' => 'location', 'department_code' => 'department', 'job_title_code' => 'title', 'job_level_code' => 'level', 'employee_type_code' => 'type'];
+        // the payroll location too (the user, 17-12-2026, A4-19: a PCN to Pabrik MII from 01-01-2027, the payroll of February kept the old one)
+        $columns = ['company_code' => 'company', 'physical_location_code' => 'location', 'payroll_location_code' => 'payroll_location', 'department_code' => 'department', 'job_title_code' => 'title', 'job_level_code' => 'level', 'employee_type_code' => 'type'];
         $moves = $this->rows['moves'][$id] ?? [];
         foreach ($columns as $column => $k) {
             // the first posted move that only counts later says what the value was before it
@@ -1503,7 +1504,7 @@ class PayrollData
                     break;
                 case '/salary_by_schedule':
                     foreach ($own as [$code, $amount, $every]) {
-                        $add('schedules', ['code' => $code, 'amount' => $amount, 'every' => (int) $every ?: 1, 'from' => $t->effective_date, 'to' => $t->effective_to]);
+                        $add('schedules', ['code' => $code, 'amount' => $amount, 'every' => (int) $every ?: 1, 'from' => $t->effective_date, 'to' => $t->effective_to, 'tid' => (int) $t->id]);
                     }
                     break;
                 case '/ScreenSalaryAdjustment':
@@ -1532,13 +1533,21 @@ class PayrollData
                     // a PCN posted before its effective date that is not applied yet (the user, 12-12-2026): the master still has the
                     // old job, the PCN counts from its effective date (a move to another company in the year closes the old tax period)
                     if ($t->type === '/employee_movement' && ! empty($undo['scheduled'])) {
+                        $d = $opened($t, 'data');
                         $new = [];
                         foreach (self::PCN_FIELDS as $f => $column) {
-                            if ((string) ($opened($t, 'data')[$f] ?? '') !== '') {
-                                $new[$column] = [null, (string) $opened($t, 'data')[$f]];
+                            if ((string) ($d[$f] ?? '') !== '') {
+                                $new[$column] = [null, (string) $d[$f]];
                             }
                         }
+                        // the work location from its own start date, as an applied PCN (A4-14/16, 17-12-2026)
+                        $locFrom = (string) ($d['tanggal_awal_lokasi_fisik'] ?? '');
+                        if (isset($new['physical_location_code']) && $locFrom !== '' && $locFrom !== $t->effective_date) {
+                            $add('moves', ['from' => $locFrom, 'order' => $t->posted_at, 'changes' => ['physical_location_code' => $new['physical_location_code']], 'scheduled' => true]);
+                            unset($new['physical_location_code']);
+                        }
                         $add('moves', ['from' => $t->effective_date, 'order' => $t->posted_at, 'changes' => $new, 'scheduled' => true]);
+                        $this->scheduledPlan($t, $undo['plan']['amounts'] ?? null, $add);
                         break;
                     }
                     $changes = $undo['employee'] ?? [];
@@ -1552,14 +1561,15 @@ class PayrollData
                     $add('moves', ['from' => $t->effective_date, 'order' => $t->posted_at, 'changes' => $changes, 'migrated' => $t->type === '/employee_movement' && $t->is_historical && empty($undo['employee'])]);
                     // items of the salary decision that the PCN stops (MovementModule::criteriaStops): 0 from its date
                     if (! empty($undo['criteria_stop']) && $t->effective_date) {
-                        $add('salary', ['from' => $t->effective_date, 'id' => $t->id, 'basic' => null, 'items' => array_fill_keys($undo['criteria_stop'], Q::n(0))]);
+                        $add('salary', ['from' => $undo['criteria_from'] ?? $t->effective_date, 'id' => $t->id, 'basic' => null, 'items' => array_fill_keys($undo['criteria_stop'], Q::n(0))]);
                     }
                     // items the PCN gives another amount by Salary by Criteria (MovementModule::criteriaSets)
                     if (! empty($undo['criteria_set']) && $t->effective_date) {
-                        $add('salary', ['from' => $t->effective_date, 'id' => $t->id, 'basic' => null, 'items' => array_map(fn ($v) => Q::n((string) $v), $undo['criteria_set'])]);
+                        $add('salary', ['from' => $undo['criteria_from'] ?? $t->effective_date, 'id' => $t->id, 'basic' => null, 'items' => array_map(fn ($v) => Q::n((string) $v), $undo['criteria_set'])]);
                     }
             }
         }
+        $this->cutSchedules($ids);
         foreach ($ids as $id) {
             if (isset($this->rows['salary'][$id])) {
                 usort($this->rows['salary'][$id], fn ($a, $b) => [$a['from'], $a['id']] <=> [$b['from'], $b['id']]);
@@ -1597,6 +1607,105 @@ class PayrollData
         // BPJS Kesehatan additional members (UAT 09-12-2026)
         foreach ($this->db()->table('employee_bpjs_health_family')->whereIn('employee_id', $ids)->where('is_active', true)->get(['employee_id', 'effective_from', 'effective_to']) as $f) {
             $this->rows['BPJS_FAMILY'][$f->employee_id][] = ['from' => $f->effective_from, 'to' => $f->effective_to];
+        }
+        $this->planMemberships($ids);
+    }
+
+    /** @var array<int, list<array{0:string, 1:string, 2:string}>> employee => [kind, code, from] of scheduled PCNs (A4-21) */
+    private array $pcnMemberships = [];
+
+    /** @var array<int, array<int, ?string>> employee => schedule transaction id => the day before a scheduled PCN closes it, null = canceled */
+    private array $pcnScheduleCuts = [];
+
+    /**
+     * What a PCN posted before its effective date changes from its dates (MovementModule::scheduledPlan; the user, 17-12-2026,
+     * A4-17/21): the Salary by Criteria items it sets or stops, the Salary by Schedule rows it adds, closes or cancels, and the KPP,
+     * BU BPJS and PPh 21 template codes. PcnDue writes them for real on the effective date; until then the payroll reads them here.
+     */
+    private function scheduledPlan(object $t, mixed $plan, \Closure $add): void
+    {
+        if (! is_array($plan)) {
+            return;
+        }
+        $from = (string) (($plan['alw'] ?? '') ?: $t->effective_date);
+        if (! empty($plan['criteria_stop'])) {
+            $add('salary', ['from' => $from, 'id' => $t->id, 'basic' => null, 'items' => array_fill_keys(array_map('strval', $plan['criteria_stop']), Q::n(0))]);
+        }
+        if (! empty($plan['criteria_set'])) {
+            $add('salary', ['from' => $from, 'id' => $t->id, 'basic' => null, 'items' => array_map(fn ($v) => Q::n((string) $v), $plan['criteria_set'])]);
+        }
+        $before = (new \DateTimeImmutable($from))->modify('-1 day')->format('Y-m-d');
+        foreach ($plan['schedule']['close'] ?? [] as $c) {
+            $this->pcnScheduleCuts[(int) $t->employee_id][(int) $c[0]] = $before;
+        }
+        foreach ($plan['schedule']['cancel'] ?? [] as $c) {
+            $this->pcnScheduleCuts[(int) $t->employee_id][(int) $c[0]] = null;
+        }
+        foreach ($plan['schedule']['add'] ?? [] as [$item, $amount, $every, $start, $to]) {
+            $add('schedules', ['code' => (string) $item, 'amount' => Q::n((string) $amount), 'every' => max(1, (int) $every), 'from' => (string) $start, 'to' => $to, 'tid' => 0]);
+        }
+        foreach ($plan['memberships'] ?? [] as [$kind, $code, $date]) {
+            $this->pcnMemberships[(int) $t->employee_id][] = [(string) $kind, (string) $code, (string) $date];
+        }
+    }
+
+    /** The Salary by Schedule rows that scheduled PCNs close (end the day before) or cancel. @param int[] $ids */
+    private function cutSchedules(array $ids): void
+    {
+        foreach ($ids as $id) {
+            $cuts = $this->pcnScheduleCuts[$id] ?? [];
+            unset($this->pcnScheduleCuts[$id]);
+            if (! $cuts || ! isset($this->rows['schedules'][$id])) {
+                continue;
+            }
+            $rows = [];
+            foreach ($this->rows['schedules'][$id] as $s) {
+                $tid = (int) ($s['tid'] ?? 0);
+                if ($tid && array_key_exists($tid, $cuts)) {
+                    if ($cuts[$tid] === null || $cuts[$tid] < $s['from']) {
+                        continue;
+                    }
+                    $s['to'] = $s['to'] && $s['to'] < $cuts[$tid] ? $s['to'] : $cuts[$tid];
+                }
+                $rows[] = $s;
+            }
+            $this->rows['schedules'][$id] = $rows;
+        }
+    }
+
+    /** The KPP, BU BPJS and PPh 21 template codes of scheduled PCNs, from their dates, as Membership::apply would write them. @param int[] $ids */
+    private function planMemberships(array $ids): void
+    {
+        foreach ($ids as $id) {
+            $plans = $this->pcnMemberships[$id] ?? [];
+            unset($this->pcnMemberships[$id]);
+            usort($plans, fn ($a, $b) => strcmp($a[2], $b[2]));
+            foreach ($plans as [$kind, $code, $date]) {
+                $col = in_array($kind, ['BPJS_EMPLOYMENT', 'BPJS_HEALTH'], true) ? 'npp' : 'code';
+                $rows = $this->rows[$kind][$id] ?? [];
+                $old = null;
+                foreach ($rows as $i => $r) {
+                    if ($r['from'] <= $date && (! $r['to'] || $r['to'] >= $date)) {
+                        $old = $i;
+                    }
+                }
+                if ($old !== null ? (string) $rows[$old][$col] === $code : ! in_array($kind, ['KPP', 'PPH_TEMPLATE'], true)) {
+                    continue;
+                }
+                $new = ($old !== null ? $rows[$old] : ['code' => '', 'npp' => '', 'to' => null, 'member' => true]);
+                $new[$col] = $code;
+                $new['from'] = $date;
+                if ($old !== null) {
+                    if ($rows[$old]['from'] === $date) {
+                        unset($rows[$old]);
+                    } else {
+                        $rows[$old]['to'] = (new \DateTimeImmutable($date))->modify('-1 day')->format('Y-m-d');
+                    }
+                }
+                $rows[] = $new;
+                usort($rows, fn ($a, $b) => strcmp((string) $a['from'], (string) $b['from']));
+                $this->rows[$kind][$id] = array_values($rows);
+            }
         }
     }
 

@@ -252,6 +252,9 @@ class TransactionController extends HrisController
             if ($row->type !== $v['type']) {
                 throw new HrisStop(404, 'NOT_FOUND', 'This record is not found.');
             }
+            if ($row->status === 'Posted' && ($kept = $this->postedEffects($row, $me)) !== null) {
+                return $this->ok($kept);
+            }
             if ($row->status === 'Posted') {
                 // done: the job before the posting, and the records that the posting made
                 $made = $this->db()->table('employee_assignments')->where('source_transaction_id', $row->id)->where('is_active', true)->whereIn('type', ['KPP', 'BPJS_EMPLOYMENT', 'BPJS_HEALTH'])
@@ -277,6 +280,31 @@ class TransactionController extends HrisController
         $amounts = $this->access->canOpen($me, ['/salary_by_schedule']) && $this->access->canOpen($me, ['/kriteria_gaji']);
 
         return $this->ok($module->effects($module->prepare($data, $e), $e, $amounts));
+    }
+
+    /**
+     * The table "What the posting also changes" kept with a posted PCN (the user, 17-12-2026, A4-18: it stays as information),
+     * with the job before the posting; amounts only for a user who may open them. Null for a PCN posted before it was kept.
+     */
+    private function postedEffects(object $row, object $me): ?array
+    {
+        $undo = $row->undo_data ? $this->opened($row, 'undo_data') : [];
+        $kept = $undo['effects']['amounts'] ?? null;
+        if (! is_array($kept)) {
+            return null;
+        }
+        if (! ($this->access->canOpen($me, ['/salary_by_schedule']) && $this->access->canOpen($me, ['/kriteria_gaji']))) {
+            foreach ($kept['criteria'] ?? [] as $i => $c) {
+                $kept['criteria'][$i]['from'] = $kept['criteria'][$i]['to'] = null;
+            }
+            foreach (['add', 'close', 'cancel'] as $k) {
+                foreach ($kept['schedule'][$k] ?? [] as $i => $s) {
+                    $kept['schedule'][$k][$i]['amount'] = null;
+                }
+            }
+        }
+
+        return $kept + ['posted' => true, 'scheduled' => ! empty($undo['scheduled']), 'before' => $row->snapshot ? $this->opened($row, 'snapshot')['employee'] ?? null : null];
     }
 
     /** the next automatic number, or the number the user typed when the numbering is Manual (the user, 05-12-2026: every setup is settable) */

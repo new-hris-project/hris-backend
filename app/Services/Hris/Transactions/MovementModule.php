@@ -107,11 +107,17 @@ class MovementModule extends EmployeeModule
 
     public function problems(array $data, object $employee, ?int $id): array
     {
+        // no proposed change before the PCN Type is chosen (the user, 17-12-2026, A4-12): the type decides what may change
+        if (($why = $this->typeFirst($data)) !== null) {
+            return ['tipe_pcn' => $why];
+        }
         $type = $this->type($data['tipe_pcn']);
         // an earlier PCN of the employee is posted and waits for its date: the employee changes then, so only the dates now;
         // the rest is checked when this one is applied (the user, 12-12-2026)
         if (! $this->applying && $this->earlierScheduled($employee, (string) $data['tanggal_efektif'], $id)) {
-            return $this->dateProblems($type, $data, $employee, $id) + $this->companyProblem($type, $data, $employee) + $this->titleLevelProblem($data, $employee, true);
+            $loc = ($why = $this->locationDateProblem($data, $employee)) !== null ? ['tanggal_awal_lokasi_fisik' => $why] : [];
+
+            return $this->dateProblems($type, $data, $employee, $id) + $loc + $this->companyProblem($type, $data, $employee) + $this->titleLevelProblem($data, $employee, true);
         }
         $name = $data['tipe_pcn'];
         $list = fn (string $k) => array_values(array_filter(array_map('trim', explode(',', (string) ($type[$k] ?? ''))), fn ($x) => $x !== ''));
@@ -195,6 +201,9 @@ class MovementModule extends EmployeeModule
         foreach ($this->dateProblems($type, $data, $employee, $id) as $k => $why) {
             $out[$k] ??= $why;
         }
+        if (! $this->applying && ($why = $this->locationDateProblem($data, $employee)) !== null) {
+            $out['tanggal_awal_lokasi_fisik'] ??= $why;
+        }
 
         $level = $this->levelProblem($type, $data, $employee);
         if ($level !== null) {
@@ -264,9 +273,13 @@ class MovementModule extends EmployeeModule
     public function saveProblems(array $data, object $employee, ?int $id): array
     {
         if ($this->earlierPending($employee, (string) $data['tanggal_efektif'], $id) || $this->earlierScheduled($employee, (string) $data['tanggal_efektif'], $id)) {
+            if (($why = $this->typeFirst($data)) !== null) {
+                return ['tipe_pcn' => $why];
+            }
             $type = $this->type($data['tipe_pcn']);
+            $loc = ($why = $this->locationDateProblem($data, $employee)) !== null ? ['tanggal_awal_lokasi_fisik' => $why] : [];
 
-            return $this->dateProblems($type, $data, $employee, $id) + $this->companyProblem($type, $data, $employee) + $this->titleLevelProblem($data, $employee, true);
+            return $this->dateProblems($type, $data, $employee, $id) + $loc + $this->companyProblem($type, $data, $employee) + $this->titleLevelProblem($data, $employee, true);
         }
 
         return $this->problems($this->prepare($data, $employee), $employee, $id);
@@ -470,9 +483,11 @@ class MovementModule extends EmployeeModule
             }
         }
 
+        // the allowances follow the Work Location Start Date when the work location changes (the user, 17-12-2026, A4-16)
+        $alw = self::allowanceDate($data) ?: $date;
         // Salary by Criteria: the mapped amount before and after
         if (array_filter(array_keys(self::FIELDS), fn ($k) => ($data[$k] ?? '') !== '')) {
-            $p = substr($date, 0, 7);
+            $p = substr($alw, 0, 7);
             $pd = app(\App\Services\Hris\Payroll\PayrollData::class)->load([(int) $employee->id], substr($p, 0, 4));
             $e = $pd->employee((int) $employee->id, $p);
             $job = ['company' => $e['company'], 'location' => $e['location'], 'payroll_location' => $e['payroll_location'] ?? '', 'department' => $e['department'], 'title' => $e['title'], 'level' => $e['level'], 'type' => $e['type'], 'poh' => $e['poh'] ?? ''];
@@ -484,7 +499,7 @@ class MovementModule extends EmployeeModule
                 }
             }
             $after = $engine->criteriaMapped($job, $p);
-            $sk = $pd->individual((int) $employee->id, $date);
+            $sk = $pd->individual((int) $employee->id, $alw);
             foreach ($after as $code => $a) {
                 $b = $before[$code] ?? \App\Services\Hris\Payroll\Q::n(0);
                 if ($a->isEqualTo($b)) {
@@ -492,7 +507,8 @@ class MovementModule extends EmployeeModule
                 }
                 $fromSk = isset($sk[$code]);
                 $out['criteria'][] = ['code' => $code, 'name' => $name('/komponen_gaji', $code), 'from' => $amounts ? \App\Services\Hris\Payroll\Q::text($b) : null, 'to' => $amounts ? \App\Services\Hris\Payroll\Q::text($a) : null,
-                    'note' => $fromSk ? ($a->isZero() ? 'Paid from the salary decision: it stops from the PCN date (no amount at the new job and place).' : 'Paid from the salary decision: the new amount is paid from the PCN date.') : ''];
+                    'date' => $alw,
+                    'note' => $fromSk ? ($a->isZero() ? 'Paid from the salary decision: it stops from the date in From (no amount at the new job and place).' : 'Paid from the salary decision: the new amount is paid from the date in From.') : ''];
             }
         }
 
@@ -503,7 +519,7 @@ class MovementModule extends EmployeeModule
                 $after[$col] = (string) $data[$f];
             }
         }
-        $plan = $after ? PcnSchedule::plan($employee, $after, $date) : ['add' => [], 'close' => [], 'cancel' => [], 'warnings' => []];
+        $plan = $after ? PcnSchedule::plan($employee, $after, $alw) : ['add' => [], 'close' => [], 'cancel' => [], 'warnings' => []];
         array_push($out['warnings'], ...$plan['warnings']);
         foreach ($plan['add'] as [$item, $amount, $every, $from, $to]) {
             $out['schedule']['add'][] = ['code' => $item, 'name' => $name('/komponen_gaji', $item), 'amount' => $amounts ? (string) $amount : null, 'every' => $every, 'from' => $from, 'until' => $to];
@@ -513,7 +529,7 @@ class MovementModule extends EmployeeModule
         }
         foreach ($plan['close'] as [, $item, $amount, $every]) {
             $out['schedule']['close'][] = ['code' => $item, 'name' => $name('/komponen_gaji', $item), 'amount' => $amounts ? (string) $amount : null, 'every' => $every,
-                'to' => (new DateTimeImmutable($date))->modify('-1 day')->format('Y-m-d')];
+                'to' => (new DateTimeImmutable($alw))->modify('-1 day')->format('Y-m-d')];
         }
         // the C&B Diary exceptions of the employee that this PCN changes: the form asks Replace or not (the user, 16-12-2026)
         $out['cnb'] = \App\Services\Hris\Payroll\CnbDiary::pcnConflicts((int) $employee->id, $date, $out);
@@ -526,9 +542,25 @@ class MovementModule extends EmployeeModule
         // effective later than today: the employee master and its dated rows (KPP, BPJS, PPh template, Salary by Schedule, criteria
         // stops) stay as they are; PcnDue applies the PCN with this same code on its effective date (the user, 12-12-2026: Raw Data
         // of 20-11 still shows the old company of a move effective 01-12)
-        if ($data['tanggal_efektif'] > HrisTime::today()) {
-            return ['scheduled' => true] + ($this->earlierScheduled($employee, $data['tanggal_efektif'], (int) $row->id) ? ['recheck' => true] : []);
+        // the table of what the posting changes is kept (A4-18); the amounts sit under "amounts", which the vault encrypts
+        if (($row->status ?? '') === 'Posted' && self::waiting($row->undo_data ?? null)) {
+            // PcnDue applies a scheduled PCN: the table of its posting stays, and its plan is taken out first, so the payroll data
+            // read for the criteria below is the data without it
+            $old = app(\App\Services\Hris\SalaryVault::class)->openJson(json_decode((string) $row->undo_data, true) ?: [],
+                \App\Services\Hris\SalaryVault::purpose('transactions.undo_data', (int) $row->employee_id));
+            $kept = isset($old['effects']) ? ['effects' => $old['effects']] : [];
+            DB::connection('hris')->table('transactions')->where('id', $row->id)->update(['undo_data' => json_encode(['scheduled' => true])]);
+        } else {
+            $effects = $this->postedEffects($data, $employee);
+            $kept = $effects !== null ? ['effects' => ['amounts' => $effects]] : [];
         }
+        if ($data['tanggal_efektif'] > HrisTime::today()) {
+            // what the payroll of the months from its dates reads before PcnDue applies it (A4-17/19/21)
+            return ['scheduled' => true] + ($this->earlierScheduled($employee, $data['tanggal_efektif'], (int) $row->id) ? ['recheck' => true] : [])
+                + ['plan' => ['amounts' => $this->scheduledPlan($data, $employee)]] + $kept;
+        }
+        // the allowances follow the Work Location Start Date when the work location changes (the user, 17-12-2026, A4-16)
+        $alw = self::allowanceDate($data) ?: $data['tanggal_efektif'];
         $values = [];
         foreach (self::FIELDS as $field => [$column]) {
             if ($data[$field] !== '') {
@@ -577,21 +609,22 @@ class MovementModule extends EmployeeModule
         // Salary by Criteria paid by Salary by Schedule follows the new job and place (STT, communication allowance; UAT 09-12-2026)
         $moved = array_intersect_key($values, array_flip(array_column(self::FIELDS, 0)));
         if ($moved) {
-            $plan = PcnSchedule::plan($employee, $moved, $data['tanggal_efektif']);
-            $undo['schedule'] = PcnSchedule::apply($plan, (object) array_merge((array) $employee, $values), $data['tanggal_efektif'], $row, $user);
+            $plan = PcnSchedule::plan($employee, $moved, $alw);
+            $undo['schedule'] = PcnSchedule::apply($plan, (object) array_merge((array) $employee, $values), $alw, $row, $user);
         }
         // an item of Salary by Criteria paid from the salary decision with no amount at the new job and place stops from the PCN
         // date (the old HRIS: after = 0, not kept; the user, 10-12-2026); a later salary decision can give it again
         if ($moved) {
-            $undo['criteria_stop'] = $this->criteriaStops($employee, $values, $data['tanggal_efektif']);
+            $undo['criteria_stop'] = $this->criteriaStops($employee, $values, $alw);
             // and one with another amount at the new job and place takes that amount from the PCN date, like a new hire
             // (the user, 13-12-2026: "PCN bagian salary hrs loading salary by criteria")
-            $undo['criteria_set'] = $this->criteriaSets($employee, $values, $data['tanggal_efektif']);
+            $undo['criteria_set'] = $this->criteriaSets($employee, $values, $alw);
+            $undo['criteria_from'] = $alw;
         }
         // C&B Diary with Replace = Yes ends the day before the work location date of this PCN; No keeps it (the user, 16-12-2026)
         $undo['cnb'] = \App\Services\Hris\Payroll\CnbDiary::pcnApply((int) $employee->id, $data, $user, (string) ($row->number ?? '') ?: '#'.$row->id);
 
-        return $undo;
+        return $undo + $kept;
     }
 
     /** @return array<string, string> item => the amount Salary by Criteria gives at the new job and place, when it differs from the salary decision and is above 0 */
@@ -1093,6 +1126,113 @@ class MovementModule extends EmployeeModule
         $name = DB::connection('hris')->table('master_records')->where('collection', '/tipe_karyawan')->where('record_key', $type)->value('name');
 
         return $type === 'ACT' || stripos((string) $name, 'acting') !== false;
+    }
+
+    /** A proposed change without a PCN Type (the user, 17-12-2026, A4-12): refused, the type decides what may change. */
+    private function typeFirst(array $data): ?string
+    {
+        if (trim((string) ($data['tipe_pcn'] ?? '')) !== '') {
+            return null;
+        }
+        foreach (array_keys(self::FIELDS) as $f) {
+            if (trim((string) ($data[$f] ?? '')) !== '') {
+                return 'Choose the PCN Type first: the proposed changes depend on it.';
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The Work Location Start Date (the user, 17-12-2026):
+     * - A4-13: when the work location does not change it is the Effective Date;
+     * - A4-14: when it changes it may be before the Effective Date, but its month must come after the last processed monthly
+     *   salary of the employee (the posted and processed months keep their data).
+     */
+    private function locationDateProblem(array $data, object $employee): ?string
+    {
+        $loc = (string) ($data['tanggal_awal_lokasi_fisik'] ?? '');
+        $eff = (string) ($data['tanggal_efektif'] ?? '');
+        if (! preg_match('/^\d{4}-\d\d-\d\d$/', $loc) || ! preg_match('/^\d{4}-\d\d-\d\d$/', $eff)) {
+            return null;
+        }
+        $after = (string) ($data['after_location'] ?? '');
+        if ($after === '' || mb_strtolower($after) === mb_strtolower((string) $employee->physical_location_code)) {
+            return $loc === $eff ? null : 'The work location does not change: the Work Location Start Date must be the Effective Date ('.date('d-m-Y', strtotime($eff)).').';
+        }
+        $last = DB::connection('hris')->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->where('r.employee_id', $employee->id)
+            ->where('p.type', 'Salary')->where('r.status', '<>', 'Replaced')->max('p.period');
+        if ($last !== null && substr($loc, 0, 7) <= $last) {
+            return 'The monthly salary of '.date('F Y', strtotime($last.'-01')).' is already processed for this employee: the Work Location Start Date must be in a later month.';
+        }
+
+        return null;
+    }
+
+    /**
+     * The date from which the allowances that this PCN changes count (Salary by Criteria, Salary by Schedule; the user,
+     * 17-12-2026, A4-16): the Work Location Start Date when the work location changes, else the Effective Date.
+     */
+    public static function allowanceDate(array $data): string
+    {
+        $loc = (string) ($data['tanggal_awal_lokasi_fisik'] ?? '');
+
+        return ($data['after_location'] ?? '') !== '' && preg_match('/^\d{4}-\d\d-\d\d$/', $loc) ? $loc : (string) ($data['tanggal_efektif'] ?? '');
+    }
+
+    /**
+     * What a PCN posted before its effective date will change, kept with it so the payroll of the months from its dates reads it
+     * before PcnDue applies it (the user, 17-12-2026, A4-17/19/21): KPP, BU BPJS and PPh 21 template codes with their dates,
+     * the Salary by Criteria items it sets or stops and the Salary by Schedule plan, from the allowance date.
+     */
+    private function scheduledPlan(array $data, object $employee): array
+    {
+        $values = [];
+        foreach (self::FIELDS as $field => [$column]) {
+            if ((string) ($data[$field] ?? '') !== '') {
+                $values[$column] = (string) $data[$field];
+            }
+        }
+        $eff = (string) $data['tanggal_efektif'];
+        $alw = self::allowanceDate($data) ?: $eff;
+        $plan = ['alw' => $alw, 'memberships' => [], 'criteria_set' => [], 'criteria_stop' => [], 'schedule' => ['add' => [], 'close' => [], 'cancel' => []]];
+        if (isset($values['company_code']) || isset($values['physical_location_code']) || isset($values['payroll_location_code']) || isset($values['job_level_code'])) {
+            try {
+                $codes = Membership::resolve(['company' => (string) ($values['company_code'] ?? $employee->company_code), 'location' => (string) ($values['physical_location_code'] ?? $employee->physical_location_code),
+                    'payroll_location' => (string) ($values['payroll_location_code'] ?? $employee->payroll_location_code), 'level' => (string) ($values['job_level_code'] ?? $employee->job_level_code)]);
+                foreach ($codes as $kind => $code) {
+                    if ($code !== null) {
+                        $plan['memberships'][] = [$kind, (string) $code, in_array($kind, ['KPP', 'BPJS_EMPLOYMENT'], true) ? $this->membershipDate((int) $employee->id, $kind, $eff) : $eff];
+                    }
+                }
+            } catch (\App\Http\Controllers\Hris\HrisStop) {
+                // checked again when the PCN is applied on its date
+            }
+        }
+        if (isset($values['company_code'])) {
+            try {
+                $plan['memberships'][] = ['PPH_TEMPLATE', Membership::pphTemplate($values['company_code']), $eff];
+            } catch (\App\Http\Controllers\Hris\HrisStop) {
+            }
+        }
+        if ($values) {
+            $s = PcnSchedule::plan($employee, $values, $alw);
+            $plan['schedule'] = ['add' => $s['add'], 'close' => $s['close'], 'cancel' => $s['cancel']];
+            $plan['criteria_stop'] = $this->criteriaStops($employee, $values, $alw);
+            $plan['criteria_set'] = $this->criteriaSets($employee, $values, $alw);
+        }
+
+        return $plan;
+    }
+
+    /** The table "What the posting also changes" as it was when posted: the detail keeps showing it (the user, 17-12-2026, A4-18). */
+    private function postedEffects(array $data, object $employee): ?array
+    {
+        try {
+            return $this->effects($data, $employee, true);
+        } catch (\App\Http\Controllers\Hris\HrisStop) {
+            return null;
+        }
     }
 
     /** The settings of the type. The name is what a transaction keeps. */
