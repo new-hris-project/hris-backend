@@ -16,7 +16,7 @@ class ApiClients
 {
     /** the first rights per application; changed with --scopes */
     public const PRESETS = [
-        'api-users-new' => [['employees.status', 'employees.read', 'employees.batch', 'employees.superiors'], 6000],
+        'api-users-new' => [['employees.status', 'employees.read', 'employees.batch', 'employees.superiors', 'employees.search', 'masters.read:locations|departments|organization-types'], 6000],
         'api-ess' => [['employees.read', 'employees.batch', 'employees.search', 'employees.status', 'employees.superiors', 'employees.subordinates',
             'employees.details', 'employees.id-card', 'masters.read', 'fields.personal', 'org.read', 'pdc.read', 'pdc.write', 'payroll.periods',
             'employees.visible', 'employees.history', 'employees.appraisals', 'employees.ptkp', 'settings.report'], 6000],
