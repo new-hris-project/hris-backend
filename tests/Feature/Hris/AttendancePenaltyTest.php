@@ -128,7 +128,7 @@ class AttendancePenaltyTest extends HrisTestCase
             ]]),
             self::ESS.'/hris/time_rows' => Http::response(['success' => true, 'data' => ['shifts' => [], 'activities' => [
                 $act('E1', 'ACT021', '2026-11-09'), $act('E1', 'ACT021', '2026-11-10'), $act('E1', 'ACT021', '2026-11-20'), $act('E1', 'ACT020', '2026-11-11'),
-                $act('E2', 'ACT020', '2026-11-09'),
+                $act('E2', 'ACT020', '2026-11-09'), $act('E1', 'ACT020', '2026-12-13'),
             ]]]),
         ]);
     }
@@ -147,7 +147,8 @@ class AttendancePenaltyTest extends HrisTestCase
     {
         app()->instance(ApprovedCodes::class, new class($down) extends ApprovedCodes
         {
-            private const ROWS = [['nik' => 'E1', 'date' => '2026-10-10', 'code' => 'ACT021', 'approved' => '2026-10-20'], ['nik' => 'E1', 'date' => '2026-11-10', 'code' => 'ACT021', 'approved' => '2026-11-18']];
+            private const ROWS = [['nik' => 'E1', 'date' => '2026-10-10', 'code' => 'ACT021', 'approved' => '2026-10-20'], ['nik' => 'E1', 'date' => '2026-11-10', 'code' => 'ACT021', 'approved' => '2026-11-18'],
+                ['nik' => 'E1', 'date' => '2026-12-13', 'code' => 'ACT020', 'approved' => '2026-12-17']];
 
             public function __construct(private bool $down)
             {
@@ -348,5 +349,32 @@ class AttendancePenaltyTest extends HrisTestCase
         $this->api('PUT', 'masters/'.$row['id'], ['version' => $row['version'], 'status' => 'Active', 'data' => ['nama' => 'Penalty 2', 'metode' => 'System']])->assertOk();
         // System without Calculated by another module is refused
         $this->api('POST', 'masters', ['collection' => '/komponen_gaji', 'data' => ['kode' => 'D72', 'sistem' => '', 'metode' => 'System'] + $item])->assertStatus(422)->assertJsonValidationErrors('metode');
+    }
+
+    public function test_a_request_counts_in_the_cut_off_of_its_last_approval_and_the_cut_off_is_global(): void
+    {
+        $this->fakeEss();
+        $this->fakeApprovals();
+        $a = $this->employee('E1');
+        $this->api('POST', 'time/daily-setup/item', ['item_code' => 'I32', 'active' => true, 'statuses' => ['ACT020'], 'basis' => DailyWages::PAY_FIXED, 'amount' => 100000])->assertOk();
+        // the user's example (O-26): daily cut-off 16; WFH for 13-12-2026 approved on 17-12-2026 is paid in January, not December
+        $this->calculate('2026-12')->assertOk();
+        $days = fn (string $p) => DB::connection('hris')->table('daily_wage_results')->where('employee_id', $a)->where('period', $p)->where('item_code', 'I32')->first();
+        $this->assertSame(0, (int) $days('2026-12')->days);
+        $this->calculate('2027-01')->assertOk();
+        $this->assertSame(1, (int) $days('2027-01')->days);
+        $this->assertSame(['2026-12-13' => 'ACT020 approved 2026-12-17'], json_decode((string) $days('2027-01')->data, true));
+        // the cut-off is global (O-27): no day per company; an old stored day is ignored
+        $this->api('POST', 'time/daily-setup/cutoff', ['company_code' => 'O01', 'cutoff_day' => 1])->assertStatus(422)->assertJsonPath('code', 'CUTOFF_GLOBAL');
+        DB::connection('hris')->table('daily_cutoffs')->insert(['company_code' => 'O01', 'cutoff_day' => 1, 'created_at' => now()]);
+        try {
+            $this->api('GET', 'time/daily-wages/employees', ['period' => '2026-12'])->assertOk()->assertJsonPath('data.rows.0.from', '2026-11-16');
+        } finally {
+            DB::connection('hris')->table('daily_cutoffs')->delete();
+        }
+        // Upload Other Income takes only Editable items (O-28): an item calculated by another module is refused
+        $this->api('POST', 'transactions', ['type' => '/ScreenSalaryAdjustment', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
+            'data' => ['periode' => '2026-11', 'kode_komponen_gaji' => 'D60', 'upah' => '50000']])->assertStatus(422)
+            ->assertJsonPath('errors.kode_komponen_gaji.0', 'D60 is not an Editable item: it is calculated by Attendance Penalty.');
     }
 }

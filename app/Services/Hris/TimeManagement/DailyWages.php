@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\DB;
  *   the divisor of the row, or a fixed amount per day). It is a deduction of the running payroll month.
  * - A day of an approved request of ESS (leave or permit) counts by the date its LAST approver approved it, not by its own date
  *   (ApprovedCodes); any other day (taps, ESS activity without a request, Schedule Leave & Absence, system) by its own date.
- * - The cut-off day of a company (Attendance Payment) or else the Daily cut-off of Payroll Policy (else its Monthly cut-off):
+ * - The Daily cut-off of Payroll Policy, the same for every company (O-27, 17-12-2026; empty = its Monthly cut-off):
  *   period 2026-11 with cut-off 16 is 16-10-2026 to 15-11-2026; cut-off 1 is the calendar month.
  * - Daily Wages Calculation saves the result per employee, period and item; the monthly payroll pays (or deducts) only these
  *   results, so nothing comes into the payroll before the calculation. A month with a processed or posted payroll is not
@@ -114,10 +114,13 @@ class DailyWages
         return min(28, max(1, (int) ($pay['daily_cutoff'] ?? $pay['cutoff'] ?? 16) ?: 16));
     }
 
-    /** @return array<string, int> company => cut-off day */
+    /**
+     * @return array<string, int> company => cut-off day: none any more. The Daily cut-off is global (the user, O-27, 17-12-2026):
+     * one day in Payroll Policy for Attendance Payment, Attendance Penalty and Daily Wages; old rows of daily_cutoffs are ignored.
+     */
     public function cutoffs(): array
     {
-        return $this->db()->table('daily_cutoffs')->pluck('cutoff_day', 'company_code')->map(fn ($d) => (int) $d)->all();
+        return [];
     }
 
     /** @return array{0:string, 1:string} the first and the last day of the period for the cut-off day */

@@ -217,28 +217,12 @@ class TimeManagementController extends HrisController
         }));
     }
 
+    /** the Daily cut-off is global (the user, O-27, 17-12-2026): Payroll Policy only, no day per company; old rows are ignored */
     public function saveCutoff(Request $request)
     {
-        $v = $request->validate(['company_code' => ['required', 'string', 'max:30'], 'cutoff_day' => ['required', 'integer', 'between:1,28']]);
         $this->may($request, self::PAYMENT, 'Edit');
-        $me = $this->user($request);
-        if (! $this->db()->table('master_records')->where('collection', '/perusahaan')->where('record_key', $v['company_code'])->exists()) {
-            throw ValidationException::withMessages(['company_code' => ['This company is not found.']]);
-        }
 
-        return $this->ok($this->atomic(function () use ($v, $me) {
-            $db = $this->db();
-            $now = HrisTime::now();
-            $old = $db->table('daily_cutoffs')->where('company_code', $v['company_code'])->lockForUpdate()->first(['id', 'version', 'cutoff_day']);
-            if ($old) {
-                $db->table('daily_cutoffs')->where('id', $old->id)->update(['cutoff_day' => $v['cutoff_day'], 'version' => $old->version + 1, 'updated_at' => $now, 'updated_by' => $me->id]);
-            } else {
-                $db->table('daily_cutoffs')->insert(['company_code' => $v['company_code'], 'cutoff_day' => $v['cutoff_day'], 'created_at' => $now, 'created_by' => $me->id, 'updated_at' => $now, 'updated_by' => $me->id]);
-            }
-            $this->audit->add(['action' => 'Edit', 'route' => self::PAYMENT, 'record' => 'Cut-off '.$v['company_code'], 'before' => ['cutoff_day' => $old?->cutoff_day], 'after' => ['cutoff_day' => $v['cutoff_day']]], $me);
-
-            return ['saved' => true];
-        }));
+        throw new HrisStop(422, 'CUTOFF_GLOBAL', 'The daily cut-off is the same for every company: set it in Payroll Policy › Proration & Cut-off › Daily cut-off day.');
     }
 
     /* ---------- Daily Wages Calculation ---------- */
