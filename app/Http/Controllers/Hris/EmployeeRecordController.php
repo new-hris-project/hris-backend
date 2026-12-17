@@ -535,12 +535,6 @@ class EmployeeRecordController extends HrisController
             : 'This employee is inactive. Only the PPh End Date can be changed.');
     }
 
-    private function notPrepared(object $e, object $old): void
-    {
-        $prepared = ($old->account_hash ?? null) !== null && $this->db()->table('payroll_payments as p')->join('payroll_results as r', 'r.id', '=', 'p.result_id')
-            ->where('r.employee_id', $e->id)->where('p.status', 'Prepared')->where('p.account_hash', $old->account_hash)->exists();
-        if ($prepared) {
-            throw new HrisStop(409, 'IN_USE', 'A prepared transfer uses this account. Confirm or cancel that transfer first, or make the account inactive.');
     /** The parts of the period $from..$to that the record $old did not cover yet: every part for a new record. @return array<int, array{0:string,1:string}> */
     private function added(?object $old, string $from, string $to): array
     {
@@ -600,6 +594,12 @@ class EmployeeRecordController extends HrisController
         }
     }
 
+    private function notPrepared(object $e, object $old): void
+    {
+        $prepared = ($old->account_hash ?? null) !== null && $this->db()->table('payroll_payments as p')->join('payroll_results as r', 'r.id', '=', 'p.result_id')
+            ->where('r.employee_id', $e->id)->where('p.status', 'Prepared')->where('p.account_hash', $old->account_hash)->exists();
+        if ($prepared) {
+            throw new HrisStop(409, 'IN_USE', 'A prepared transfer uses this account. Confirm or cancel that transfer first, or make the account inactive.');
         }
     }
 
@@ -692,12 +692,6 @@ class EmployeeRecordController extends HrisController
         if ($kind === 'PTKP' && $data['effective_from'] !== '') {
             $this->ptkpYear($e, $data, $old, $errors);
         }
-        // the employee is locked, so nobody adds another period now
-        $end = $data['effective_to'] === '' ? '9999-12-31' : $data['effective_to'];
-        // a new record ends the one that runs then on the day before (the user, 05-12-2026: the old one becomes inactive by itself);
-        // a bank account is ended by hand
-        if (! $old && $kind !== self::BANK && ! $errors && $data['effective_from'] !== '') {
-            $run = $this->records($e->id, $kind)->where('is_active', true)->where('effective_from', '<', $data['effective_from'])
         if ($kind === 'BPJS_EMPLOYMENT' && ($data['code'] ?? '') !== '' && $data['effective_from'] !== '' && (! $old || (string) $old->code !== $data['code'] || substr((string) $old->effective_from, 0, 10) !== $data['effective_from'])) {
             // a BPJS TK Template is not used after its End Date (UAT 16-12-2026)
             $ends = $this->db()->table('master_records')->where('collection', '/bpjs_tk')->where('record_key', $data['code'])->value('effective_to');
@@ -705,6 +699,12 @@ class EmployeeRecordController extends HrisController
                 $errors['code'] = 'This BPJS TK Template ends on '.date('d M Y', strtotime($ends)).'. Choose another template.';
             }
         }
+        // the employee is locked, so nobody adds another period now
+        $end = $data['effective_to'] === '' ? '9999-12-31' : $data['effective_to'];
+        // a new record ends the one that runs then on the day before (the user, 05-12-2026: the old one becomes inactive by itself);
+        // a bank account is ended by hand
+        if (! $old && $kind !== self::BANK && ! $errors && $data['effective_from'] !== '') {
+            $run = $this->records($e->id, $kind)->where('is_active', true)->where('effective_from', '<', $data['effective_from'])
                 ->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $data['effective_from']))->lockForUpdate()->get();
             if (count($run) === 1) {
                 $prev = $run[0];
