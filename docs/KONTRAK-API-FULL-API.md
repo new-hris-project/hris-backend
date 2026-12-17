@@ -177,6 +177,7 @@ Isi satu record master: `code` (string), `name` (string), `active` (boolean), `u
 | `mst_kop_surat` + `mst_logo_perusahaan` (tim Evan, 12-12-2026) | `letterheads`: code = kode perusahaan; attributes `kota_alamat_1`, `alamat_1`, `kota_alamat_2`, `alamat_2`, `show_alamat_di_kop` (Yes/No), `logo` (data URI, kosong = tanpa logo). Koleksi `/kop_surat`; `districts` = koleksi `/kecamatan` (`parent_code` = kode kota). Keduanya diubah HR di Recruitment › Configuration › Letterhead & District; isi awal `database/full-api/recruitment-letterhead-district-from-hr-master.sql`. |
 | `trn_cutoff_period` | `payroll-cutoffs?year=` |
 | `mst_talent_request_rule` | `ptk-rules` |
+| — (baru 17-12-2026) | `ptk-verifiers` (kode = `<lokasi>|<NIK>`; `attributes.kode_lokasi`, `attributes.nik`) |
 
 **Master payroll (scope `masters.payroll`, dibuat tim Evan 12-12-2026, untuk C&B portal):** `bpjs-employment`, `bpjs-health`, `bpjs-employment-npp`, `bpjs-health-npp`, `salary-templates`, `salary-criteria`, `salary-item-groups`, `tax-templates`, `tax-ter-rates`, `ptkp`, `job-allowance-rates`, `minimum-wages`. Nominal ikut dikirim; nilai yang disegel kunci gaji (`s1:...`) tidak. `masters.read` saja tidak membuka master ini.
 

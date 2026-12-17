@@ -136,6 +136,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **pph-display:** Display PPh-21 Monthly / Annual / Detail show a payment of Monthly Salary Terminated Employee in the resign month it corrects (also paid in Jan/Feb of the next year), with Processed In and PPh 21 before / after / difference; payroll/tax-year counts it in the corrected year (totals = the A1)
 - **other-income:** an Individual item is no longer uploaded, also not with Monthly Upload Replaces (refused per row: change it with Individual Salary Changes); Editable, THR and Tunjangan Prestasi stay; posted uploads keep replacing (O-30)
 - **medical:** tell the employee when Medical Process decides a claim
+- **recruitment:** add the PTK Verification master
 
 ### Changed
 

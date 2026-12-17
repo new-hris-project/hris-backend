@@ -2,7 +2,7 @@
 
 **Untuk AI rekan: baca file ini setiap selesai `git pull`.** Kode tim Evan memakai kolom di bawah. Kalau kolomnya belum ada di database Anda, layar yang memakainya gagal.
 
-Diperbarui terakhir: 16-12-2026.
+Diperbarui terakhir: 17-12-2026.
 
 ## Yang harus dilakukan
 
@@ -24,6 +24,11 @@ Folder file SQL: `hris-ess-recruitment/api-employee-self-service/database/sql/`.
 
 | Tanggal | Database.tabel | Kolom | Tipe | Wajib diisi | Dipakai untuk | File SQL |
 |---|---|---|---|---|---|---|
+| 17-12-2026 | `talent_recruitment_api.trn_talent_request` | `verified_required` | tinyint(1) NOT NULL DEFAULT 0 | - | 1 = PTK diverifikasi dulu sebelum OD | `2026_12_17_ptk_verifikasi.sql` |
+| 17-12-2026 | sama | `verified_status` | varchar(10) NULL | Tidak | `verified` / `rejected` | sama |
+| 17-12-2026 | sama | `verified_at` | datetime NULL | Tidak | Waktu keputusan | sama |
+| 17-12-2026 | sama | `verified_by` | varchar(20) NULL | Tidak | NIK yang memutuskan | sama |
+| 17-12-2026 | sama | `verified_catatan` | text NULL | Saat menolak | Alasan penolakan | sama |
 | 16-12-2026 | `ess_transaction_api.trn_dinas_transport_passenger` | `rental_tipe_mobil` | varchar(100) NULL | Ya, di form | Form Issue Rental Car: Car type | `2026_12_16_rental_car_driver.sql` |
 | 16-12-2026 | sama | `rental_plat_nomor` | varchar(30) NULL | Ya, di form | Car plate no. | sama |
 | 16-12-2026 | sama | `rental_nama_driver` | varchar(100) NULL | Ya, di form | Driver name | sama |
