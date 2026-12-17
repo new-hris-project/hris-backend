@@ -111,7 +111,7 @@ class MovementModule extends EmployeeModule
         // an earlier PCN of the employee is posted and waits for its date: the employee changes then, so only the dates now;
         // the rest is checked when this one is applied (the user, 12-12-2026)
         if (! $this->applying && $this->earlierScheduled($employee, (string) $data['tanggal_efektif'], $id)) {
-            return $this->dateProblems($type, $data, $employee, $id);
+            return $this->dateProblems($type, $data, $employee, $id) + $this->companyProblem($type, $data, $employee) + $this->titleLevelProblem($data, $employee, true);
         }
         $name = $data['tipe_pcn'];
         $list = fn (string $k) => array_values(array_filter(array_map('trim', explode(',', (string) ($type[$k] ?? ''))), fn ($x) => $x !== ''));
@@ -151,13 +151,11 @@ class MovementModule extends EmployeeModule
             $out['after_type'] = $data['after_type']." is not allowed for $name.";
         }
 
-        // company
-        $company = $type['r_company'] ?? '';
-        if ($company === 'Must change' && $data['after_company'] === '') {
+        // company (PCN Type › Company Rule)
+        if (self::companyRule($type) === 'Must change' && $data['after_company'] === '') {
             $out['after_company'] = "$name needs another company.";
-        } elseif ($company === 'No change' && $data['after_company'] !== '') {
-            $out['after_company'] = "$name may not change the company.";
         }
+        $out += $this->companyProblem($type, $data, $employee);
 
         // the payroll location is a location of the company (Company Location); the work location may be any location of the data access
         if ($data['after_company'] !== '' || $data['after_payroll_location'] !== '') {
@@ -201,6 +199,7 @@ class MovementModule extends EmployeeModule
         if ($level !== null) {
             $out['after_level'] = "$name needs $level.";
         }
+        $out += $this->titleLevelProblem($data, $employee, false);
 
         if ($actingRun && $this->months($data['acting_bulan'] ?? '') < 1) {
             $out['acting_bulan'] = 'Fill the acting period in months (it starts on the effective date).';
@@ -240,7 +239,9 @@ class MovementModule extends EmployeeModule
     public function saveProblems(array $data, object $employee, ?int $id): array
     {
         if ($this->earlierPending($employee, (string) $data['tanggal_efektif'], $id) || $this->earlierScheduled($employee, (string) $data['tanggal_efektif'], $id)) {
-            return $this->dateProblems($this->type($data['tipe_pcn']), $data, $employee, $id);
+            $type = $this->type($data['tipe_pcn']);
+
+            return $this->dateProblems($type, $data, $employee, $id) + $this->companyProblem($type, $data, $employee) + $this->titleLevelProblem($data, $employee, true);
         }
 
         return $this->problems($this->prepare($data, $employee), $employee, $id);
@@ -675,6 +676,48 @@ class MovementModule extends EmployeeModule
     }
 
     /**
+     * The Company Rule of a PCN type (the user, 17-12-2026): Must change / May change / Must not change. Only a type meant for
+     * Transfer Company may move the employee to another company, so a type without a rule must not change the company unless
+     * its name or code says Transfer Company. The old values No change / Free mean Must not change / May change.
+     */
+    public static function companyRule(array $type): string
+    {
+        return match (trim((string) ($type['r_company'] ?? ''))) {
+            'Must change' => 'Must change',
+            'May change', 'Free' => 'May change',
+            'Must not change', 'No change' => 'Must not change',
+            default => preg_match('/transfer\s*company/i', ($type['nama'] ?? '').' '.($type['kode'] ?? '')) ? 'Must change' : 'Must not change',
+        };
+    }
+
+    /** @return array<string, string> a company change that the Company Rule of the type does not allow (a proposed company equal to the current one is no change) */
+    private function companyProblem(array $type, array $data, object $employee): array
+    {
+        $co = trim((string) ($data['after_company'] ?? ''));
+        if ($co === '' || mb_strtolower($co) === mb_strtolower((string) $employee->company_code) || self::companyRule($type) !== 'Must not change') {
+            return [];
+        }
+
+        return ['after_company' => ($data['tipe_pcn'] ?? 'This PCN type').' may not change the company (Company Rule: Must not change): use a PCN type for Transfer Company.'];
+    }
+
+    /**
+     * @return array<string, string> the job level must be one of the job title (Job Title › Job Level Start to End, the user
+     *                               17-12-2026), checked when the PCN changes the job title or the job level. $given: only with
+     *                               both given (an earlier PCN of the employee may still change the other)
+     */
+    private function titleLevelProblem(array $data, object $employee, bool $given): array
+    {
+        [$title, $level] = [trim((string) ($data['after'] ?? '')), trim((string) ($data['after_level'] ?? ''))];
+        if (($title === '' && $level === '') || ($given && ($title === '' || $level === ''))) {
+            return [];
+        }
+        $why = \App\Services\Hris\JobLevelRange::titleLevelProblem($title !== '' ? $title : (string) $employee->job_title_code, $level !== '' ? $level : (string) $employee->job_level_code);
+
+        return $why === null ? [] : ['after_level' => $why];
+    }
+
+    /**
      * The fields that the type may not change (PCN Type › Must not change). The employment type after posting of the type
      * itself is always allowed (Lulus Probation: only the employment type changes, UAT 09-12-2026).
      */
@@ -997,9 +1040,10 @@ class MovementModule extends EmployeeModule
     /** The settings of the type. The name is what a transaction keeps. */
     private function type(string $name): array
     {
-        $data = DB::connection('hris')->table('master_records')->where('collection', '/pcn_type')->where('status', '!=', 'Deleted')->where('name', $name)
-            ->orderByRaw("status = 'Active' DESC")->orderBy('id')->value('data');
+        $row = DB::connection('hris')->table('master_records')->where('collection', '/pcn_type')->where('status', '!=', 'Deleted')->where('name', $name)
+            ->orderByRaw("status = 'Active' DESC")->orderBy('id')->first(['record_key', 'name', 'data']);
 
-        return $data === null ? [] : (json_decode($data, true) ?: []);
+        // the name and code count for the default Company Rule (companyRule)
+        return $row === null ? [] : (json_decode((string) $row->data, true) ?: []) + ['nama' => (string) $row->name, 'kode' => (string) $row->record_key];
     }
 }

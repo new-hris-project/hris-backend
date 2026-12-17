@@ -24,7 +24,7 @@ class EmployeePostingTest extends HrisTestCase
         foreach (['PMN' => ['Permanent', 0], 'PRB' => ['Probation', 3], 'CON' => ['Contract', 12], 'XAC' => ['Acting Post', 6]] as $k => [$n, $months]) {
             $this->master('/tipe_karyawan', $k, $n, ['bulan' => $months]);
         }
-        foreach (['Free' => [], 'Promotion' => ['r_level' => 'Higher golongan', 'r_acting' => 'Yes'], 'Step Up' => ['r_level' => 'Higher level'], 'Demotion' => ['r_level' => 'Lower level'], 'Lower Group' => ['r_level' => 'Lower golongan'],
+        foreach (['Free' => ['r_company' => 'May change'], 'Promotion' => ['r_level' => 'Higher golongan', 'r_acting' => 'Yes'], 'Step Up' => ['r_level' => 'Higher level'], 'Demotion' => ['r_level' => 'Lower level'], 'Lower Group' => ['r_level' => 'Lower golongan'],
             'Mutation' => ['r_level' => 'No change', 'r_company' => 'No change', 'r_nochange' => 'after_type'], 'Company Move' => ['r_company' => 'Must change'], 'Pass' => ['r_from' => 'PRB', 'r_to' => 'PMN'],
             'Extension' => ['r_contract' => 'Yes', 'r_from' => 'CON', 'r_to' => 'CON'], 'Title' => ['req_changes' => 'after,after_department', 'emp_types' => 'CON']] as $n => $d) {
             $this->master('/pcn_type', 'P-'.$n, $n, $d);
@@ -286,7 +286,7 @@ class EmployeePostingTest extends HrisTestCase
 
         $good('Mutation', ['after_department' => 'D2', 'after_level' => 'C2', 'after_company' => 'O01']);
         $bad('Mutation', ['after_level' => 'D1'], 'after_level', 'Mutation needs no change of the job level.');
-        $bad('Mutation', ['after' => 'J2', 'after_company' => 'J26'], 'after_company', 'Mutation may not change the company.');
+        $bad('Mutation', ['after' => 'J2', 'after_company' => 'J26'], 'after_company', 'Mutation may not change the company (Company Rule: Must not change): use a PCN type for Transfer Company.');
         $bad('Mutation', ['after_type' => 'CON'], 'after_type', 'Employment Type may not be changed by Mutation.');
         $bad('Company Move', ['after' => 'J2'], 'after_company', 'Company Move needs another company.');
         $good('Company Move', ['after_company' => 'J26']);

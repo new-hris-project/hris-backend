@@ -35,7 +35,7 @@ class ScheduledPcnTest extends HrisTestCase
             }
         }
         $this->master('/tipe_karyawan', 'PMN', ['bulan' => 0]);
-        $this->master('/pcn_type', 'P-Free', [], 'Free');
+        $this->master('/pcn_type', 'P-Free', ['r_company' => 'May change'], 'Free');
         $this->master('/pph_template', 'T1', ['companies' => 'O01,J26']);
         $this->account('admin1', $this->group('ADM', 'Administrator'));
         $this->signIn('admin1')->assertOk();

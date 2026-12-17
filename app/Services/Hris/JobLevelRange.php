@@ -111,4 +111,46 @@ class JobLevelRange
 
         return $groups;
     }
+
+    /**
+     * The job levels a job title allows (the user, 17-12-2026): Job Level Start..Job Level End of the Job Title master in the
+     * order of the Job Level master codes (A1 < A2 < … < C1 < … < D4, as New Employee); only one of them = that level; neither
+     * = the single Job Level of the title; none at all = null (no check). A start or end that is not an active level still
+     * counts itself. @return list<string>|null
+     */
+    public static function titleLevels(?string $title): ?array
+    {
+        if ((string) $title === '') {
+            return null;
+        }
+        $d = json_decode((string) DB::connection('hris')->table('master_records')->where('collection', '/posisi')->where('record_key', (string) $title)
+            ->where('status', '!=', 'Deleted')->orderByRaw("status = 'Active' DESC")->value('data'), true) ?: [];
+        [$a, $z] = [trim((string) ($d['level_start'] ?? '')), trim((string) ($d['level_end'] ?? ''))];
+        if ($a === '' && $z === '') {
+            $one = trim((string) ($d['kode_tingkat_jabatan'] ?? ''));
+
+            return $one === '' ? null : [$one];
+        }
+        [$a, $z] = [$a ?: $z, $z ?: $a];
+        $levels = DB::connection('hris')->table('master_records')->where('collection', '/tingkat_jabatan')->where('status', 'Active')->pluck('record_key')->map(fn ($x) => (string) $x)->all();
+        usort($levels, 'strnatcasecmp');
+        [$i, $j] = [array_search($a, $levels, true), array_search($z, $levels, true)];
+        if ($i === false || $j === false) {
+            return array_values(array_unique([$a, $z]));
+        }
+
+        return array_slice($levels, min($i, $j), abs($j - $i) + 1);
+    }
+
+    /** The refusal when a job level is not one of the job title (null = allowed or no check). */
+    public static function titleLevelProblem(?string $title, ?string $level): ?string
+    {
+        $allowed = self::titleLevels($title);
+        if ($allowed === null || (string) $level === '' || in_array((string) $level, $allowed, true)) {
+            return null;
+        }
+        $range = count($allowed) === 1 ? $allowed[0] : $allowed[0].' to '.$allowed[count($allowed) - 1];
+
+        return "Job level $level is not a level of job title $title: choose $range (Job Title › Job Level Start to End).";
+    }
 }

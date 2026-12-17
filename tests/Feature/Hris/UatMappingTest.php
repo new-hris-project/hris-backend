@@ -27,7 +27,7 @@ class UatMappingTest extends HrisTestCase
         $this->master('/npp_bpjs_tk', 'NT2', 'BU NT2', ['kode_perusahaan' => 'J26']);
         $this->master('/npp_bpjs_kes', 'NK1', 'BU NK1', ['kode_perusahaan' => 'O01']);
         $this->master('/tipe_karyawan', 'PMN', 'Permanent', ['bulan' => 0]);
-        $this->master('/pcn_type', 'P-Free', 'Free');
+        $this->master('/pcn_type', 'P-Free', 'Free', ['r_company' => 'May change']);
         $this->account('admin1', $this->group('ADM', 'Administrator'));
         $this->signIn('admin1')->assertOk();
     }

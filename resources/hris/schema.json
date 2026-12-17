@@ -2805,9 +2805,9 @@
      "type": "sel",
      "required": false,
      "options": [
-      "Free",
       "Must change",
-      "No change"
+      "May change",
+      "Must not change"
      ]
     },
     "r_nochange": {
