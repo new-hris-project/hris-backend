@@ -246,7 +246,8 @@ class PayrollData
             }
         }
         foreach ($this->masters['/komponen_gaji'] as $code => $m) {
-            if (($m['value_type'] ?? '') === 'Daily' || ($m['sistem'] ?? '') === self::ATTENDANCE_PAYMENT) {
+            // an item of Attendance Penalty is deducted only from Daily Wages Calculation too (findings A2-25, 16-12-2026)
+            if (($m['value_type'] ?? '') === 'Daily' || in_array($m['sistem'] ?? '', [self::ATTENDANCE_PAYMENT, self::ATTENDANCE_PENALTY], true)) {
                 $this->dailyCodes[(string) $code] = true;
             }
         }
@@ -307,17 +308,10 @@ class PayrollData
     private function loadPenalties(array $ids, string $year): void
     {
         $this->penaltyDays = [];
-        // the table comes with migration 2026_12_14_000230; a database without it has no penalties (never stops the payroll)
-        try {
-            $this->penalties = $this->db()->table('attendance_penalties')->orderBy('effective_from')->orderBy('id')->get()->map(fn ($r) => (array) $r)->all();
-        } catch (\Illuminate\Database\QueryException) {
-            $this->penalties = [];
-        }
-        if (! $this->penalties) {
-            return;
-        }
-        $w = app(\App\Services\Hris\TimeManagement\DailyWages::class);
-        $this->penaltyCut = [$w->cutoffs(), $w->defaultCutoff()];
+        // findings A2-25 (16-12-2026): the payroll no longer counts the days itself; the penalty comes only from Daily Wages
+        // Calculation (daily(), an item calculated by Attendance Penalty is a daily code), counted by the date of the last approval
+        // in the daily cut-off. unpaidDays() stays empty.
+        $this->penalties = [];
     }
 
     /**

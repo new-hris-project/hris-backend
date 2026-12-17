@@ -116,17 +116,21 @@ class TimeManagementController extends HrisController
     public function setup(Request $request)
     {
         $this->may($request, self::PAYMENT);
-        $items = [];
+        $items = $base = [];
         foreach ($this->db()->table('master_records')->where('collection', '/komponen_gaji')->where('status', 'Active')->orderBy('record_key')->get(['record_key', 'name', 'data']) as $m) {
             $d = json_decode((string) $m->data, true) ?: [];
-            // an item of no other module, or calculated by Attendance Payment; never one set to Monthly (the user, 14-12-2026)
-            if (in_array($d['sistem'] ?? '', ['', PayrollData::ATTENDANCE_PAYMENT], true) && ($d['value_type'] ?? '') !== 'Monthly' && (string) $m->record_key !== self::BASIC) {
+            // only an item calculated by Attendance Payment (findings A2-24, 16-12-2026); never one set to Monthly (the user, 14-12-2026)
+            if (($d['sistem'] ?? '') === PayrollData::ATTENDANCE_PAYMENT && ($d['value_type'] ?? '') !== 'Monthly' && (string) $m->record_key !== self::BASIC) {
                 $items[] = ['code' => (string) $m->record_key, 'name' => (string) ($m->name ?: ($d['nama'] ?? '')), 'iod' => (string) ($d['iod'] ?? ''), 'method' => (string) ($d['metode'] ?? '')];
+            } elseif (($d['iod'] ?? '') === 'Income' && (($d['sistem'] ?? '') === '' || in_array((string) $m->record_key, config('hris.basic_items'), true))) {
+                $base[] = ['code' => (string) $m->record_key, 'name' => (string) ($m->name ?: ($d['nama'] ?? ''))];
             }
         }
         $daily = [];
+        $forms = $this->wages->formulas();
         foreach ($this->db()->table('daily_items')->orderBy('item_code')->get(['item_code', 'is_active', 'updated_at', 'updated_by', 'version']) as $r) {
-            $daily[(string) $r->item_code] = ['code' => (string) $r->item_code, 'active' => (bool) $r->is_active, 'statuses' => [], 'updated_at' => $r->updated_at, 'version' => (int) $r->version];
+            $daily[(string) $r->item_code] = ['code' => (string) $r->item_code, 'active' => (bool) $r->is_active, 'statuses' => [], 'updated_at' => $r->updated_at, 'version' => (int) $r->version]
+                + ($forms[(string) $r->item_code] ?? []);
         }
         foreach ($this->db()->table('daily_item_statuses')->where('is_active', true)->orderBy('status_code')->get(['item_code', 'status_code']) as $s) {
             if (isset($daily[(string) $s->item_code])) {
@@ -137,14 +141,20 @@ class TimeManagementController extends HrisController
         $companies = $this->db()->table('master_records')->where('collection', '/perusahaan')->where('status', 'Active')->orderBy('record_key')->get(['record_key', 'name'])
             ->map(fn ($c) => ['code' => (string) $c->record_key, 'name' => (string) $c->name, 'cutoff' => $cut[(string) $c->record_key] ?? null])->all();
 
-        return $this->ok(['items' => $items, 'daily' => array_values($daily), 'codes' => array_values($this->status->codes()), 'companies' => $companies,
+        return $this->ok(['items' => $items, 'base_items' => $base, 'bases' => DailyWages::PAY_BASES, 'daily' => array_values($daily), 'codes' => array_values($this->status->codes()), 'companies' => $companies,
             'default_cutoff' => $this->wages->defaultCutoff(), 'ess_error' => $this->status->essError]);
     }
 
+    /**
+     * A daily item of Attendance Payment: only an item calculated by Attendance Payment (findings A2-24, 16-12-2026), its paid
+     * attendance codes (many at once) and the formula of the rate per day: the amount of the item, a base item / a divisor the
+     * user gives, or a fixed amount per day (DailyWages).
+     */
     public function saveItem(Request $request)
     {
         $v = $request->validate(['item_code' => ['required', 'string', 'max:50'], 'active' => ['required', 'boolean'], 'statuses' => ['present', 'array', 'max:200'],
-            'statuses.*' => ['string', 'max:50', 'distinct']]);
+            'statuses.*' => ['string', 'max:50', 'distinct'], 'basis' => ['nullable', 'in:'.implode(',', DailyWages::PAY_BASES)], 'base_item_code' => ['nullable', 'string', 'max:50'],
+            'divisor' => ['nullable', 'numeric', 'gt:0', 'max:999.99', 'regex:/^\d{1,3}(\.\d{1,2})?$/'], 'amount' => ['nullable', 'numeric', 'gt:0', 'max:999999999999']]);
         $this->may($request, self::PAYMENT, 'Edit');
         $me = $this->user($request);
         $item = $this->db()->table('master_records')->where('collection', '/komponen_gaji')->where('status', 'Active')->where('record_key', $v['item_code'])->first(['data']);
@@ -152,8 +162,8 @@ class TimeManagementController extends HrisController
             throw ValidationException::withMessages(['item_code' => ['This salary item is not found or not active.']]);
         }
         $data = json_decode((string) $item->data, true) ?: [];
-        if (! in_array($data['sistem'] ?? '', ['', PayrollData::ATTENDANCE_PAYMENT], true) || $v['item_code'] === self::BASIC) {
-            throw ValidationException::withMessages(['item_code' => ['The basic salary or a system item (loan, BPJS, tax ...) cannot be paid per day.']]);
+        if (($data['sistem'] ?? '') !== PayrollData::ATTENDANCE_PAYMENT || $v['item_code'] === self::BASIC) {
+            throw ValidationException::withMessages(['item_code' => ['Choose a salary item with Calculated by another module = Attendance Payment.']]);
         }
         if (($data['value_type'] ?? '') === 'Monthly') {
             throw ValidationException::withMessages(['item_code' => ['This salary item is Monthly: it does not read the attendance. Set it to Daily in Salary Items first.']]);
@@ -166,15 +176,31 @@ class TimeManagementController extends HrisController
         if ($v['active'] && ! $v['statuses']) {
             throw ValidationException::withMessages(['statuses' => ['Choose at least one attendance status that is paid.']]);
         }
+        $basis = $v['basis'] ?? DailyWages::PAY_ITEM;
+        if ($basis === DailyWages::PAY_BASE) {
+            $b = $this->db()->table('master_records')->where('collection', '/komponen_gaji')->where('status', 'Active')->where('record_key', (string) ($v['base_item_code'] ?? ''))->first(['record_key', 'data']);
+            $bd = $b ? json_decode((string) $b->data, true) ?: [] : [];
+            if (! $b || ($bd['iod'] ?? '') !== 'Income' || (($bd['sistem'] ?? '') !== '' && ! in_array((string) $b->record_key, config('hris.basic_items'), true))) {
+                throw ValidationException::withMessages(['base_item_code' => ['Choose the base item (an active Income item).']]);
+            }
+            if (($v['divisor'] ?? null) === null) {
+                throw ValidationException::withMessages(['divisor' => ['Give the number the base item is divided by (e.g. 25 days).']]);
+            }
+        }
+        if ($basis === DailyWages::PAY_FIXED && ($v['amount'] ?? null) === null) {
+            throw ValidationException::withMessages(['amount' => ['Give the amount per day.']]);
+        }
+        $form = ['basis' => $basis, 'base_item_code' => $basis === DailyWages::PAY_BASE ? $v['base_item_code'] : null, 'divisor' => $basis === DailyWages::PAY_BASE ? (string) $v['divisor'] : null,
+            'amount' => $basis === DailyWages::PAY_FIXED ? (string) $v['amount'] : null];
 
-        return $this->ok($this->atomic(function () use ($v, $me) {
+        return $this->ok($this->atomic(function () use ($v, $me, $form) {
             $db = $this->db();
             $now = HrisTime::now();
-            $old = $db->table('daily_items')->where('item_code', $v['item_code'])->lockForUpdate()->first(['id', 'version', 'is_active']);
+            $old = $db->table('daily_items')->where('item_code', $v['item_code'])->lockForUpdate()->first(['id', 'version', 'is_active', 'basis', 'base_item_code', 'divisor', 'amount']);
             if ($old) {
-                $db->table('daily_items')->where('id', $old->id)->update(['is_active' => $v['active'], 'version' => $old->version + 1, 'updated_at' => $now, 'updated_by' => $me->id]);
+                $db->table('daily_items')->where('id', $old->id)->update($form + ['is_active' => $v['active'], 'version' => $old->version + 1, 'updated_at' => $now, 'updated_by' => $me->id]);
             } else {
-                $db->table('daily_items')->insert(['item_code' => $v['item_code'], 'is_active' => $v['active'], 'created_at' => $now, 'created_by' => $me->id, 'updated_at' => $now, 'updated_by' => $me->id]);
+                $db->table('daily_items')->insert($form + ['item_code' => $v['item_code'], 'is_active' => $v['active'], 'created_at' => $now, 'created_by' => $me->id, 'updated_at' => $now, 'updated_by' => $me->id]);
             }
             $before = $db->table('daily_item_statuses')->where('item_code', $v['item_code'])->where('is_active', true)->pluck('status_code')->all();
             $db->table('daily_item_statuses')->where('item_code', $v['item_code'])->whereNotIn('status_code', $v['statuses'] ?: ['~'])
@@ -184,7 +210,8 @@ class TimeManagementController extends HrisController
                     ['item_code', 'status_code'], ['is_active', 'updated_at', 'updated_by']);
             }
             $this->audit->add(['action' => 'Edit', 'route' => self::PAYMENT, 'record' => 'Daily item '.$v['item_code'],
-                'before' => ['active' => $old ? (bool) $old->is_active : null, 'statuses' => $before], 'after' => ['active' => $v['active'], 'statuses' => $v['statuses']]], $me);
+                'before' => ['active' => $old ? (bool) $old->is_active : null, 'statuses' => $before] + ($old ? array_intersect_key((array) $old, $form) : []),
+                'after' => ['active' => $v['active'], 'statuses' => $v['statuses']] + $form], $me);
 
             return ['saved' => true];
         }));
@@ -239,7 +266,7 @@ class TimeManagementController extends HrisController
                 'from' => $f, 'to' => $t, 'calculated_at' => $done[$e->id] ?? null];
         })->all();
 
-        return $this->ok(['total' => $total, 'pages' => max(1, (int) ceil($total / self::PER)), 'rows' => $rows, 'items' => array_keys($this->wages->items())]);
+        return $this->ok(['total' => $total, 'pages' => max(1, (int) ceil($total / self::PER)), 'rows' => $rows, 'items' => array_values(array_unique(array_merge(array_keys($this->wages->items()), array_column($this->wages->penaltyRows($z), 'item_code'))))]);
     }
 
     /** one batch: all employees of the scope (offset) or the chosen ones; the screen calls it again with next until done */
@@ -249,8 +276,9 @@ class TimeManagementController extends HrisController
             'offset' => ['nullable', 'integer', 'min:0']]);
         $this->may($request, self::CALC, 'Edit');
         $me = $this->user($request);
-        if (! $this->wages->items()) {
-            throw new HrisStop(422, 'NO_DAILY_ITEM', 'No salary item is paid per day yet. Set one in Attendance Payment first.');
+        [$a0, $z0] = $this->periodRange($v['period']);
+        if (! $this->wages->items() && ! $this->wages->penaltyRows($z0)) {
+            throw new HrisStop(422, 'NO_DAILY_ITEM', 'No salary item is paid or deducted per day yet. Set one in Attendance Payment or Attendance Penalty first.');
         }
         // the user, 11-12-2026: no change that makes a processed or posted payroll inconsistent - the daily wages of its month stay
         $lock = app(\App\Services\Hris\PayrollMonthLock::class);

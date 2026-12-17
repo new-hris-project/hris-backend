@@ -7,6 +7,7 @@ use App\Services\Hris\HrisTime;
 use App\Services\Hris\Payroll\PayrollService;
 use App\Services\Hris\Payroll\Q;
 use App\Services\Hris\SalaryVault;
+use App\Services\Hris\TimeManagement\ApprovedCodes;
 use App\Services\Hris\TimeManagement\DailyWages;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -34,7 +35,7 @@ class AttendancePenaltyTest extends HrisTestCase
         parent::setUp();
         $this->clean();
         foreach (['I01' => ['Individual', 'Income', ''], 'I12' => ['Editable', 'Income', ''], 'I13' => ['Individual', 'Income', ''], 'I31' => ['Individual', 'Income', ''],
-            'D60' => ['System', 'Deduction', 'Attendance Penalty'], 'D61' => ['System', 'Deduction', 'Attendance Penalty'], 'D62' => ['Editable', 'Deduction', '']] as $k => [$m, $iod, $sys]) {
+            'D60' => ['System', 'Deduction', 'Attendance Penalty'], 'D61' => ['System', 'Deduction', 'Attendance Penalty'], 'D62' => ['Editable', 'Deduction', ''], 'I32' => ['System', 'Income', 'Attendance Payment']] as $k => [$m, $iod, $sys]) {
             $this->master('/komponen_gaji', $k, ['metode' => $m, 'iod' => $iod, 'pph21' => 'Taxable', 'bpjs_base' => 'No', 'sistem' => $sys]);
         }
         $this->master('/bpjs_tk', 'TK', ['jkk' => '0.54', 'jk' => '0.3', 'jht_p' => '3.7', 'jht_tk' => '2', 'jp_p' => '2', 'jp_tk' => '1', 'maks_gaji_jp' => '11086300', 'maks_umur_jp' => '59', 'min_gaji' => '1000000']);
@@ -135,7 +136,53 @@ class AttendancePenaltyTest extends HrisTestCase
     private function save(array $data)
     {
         return $this->api('POST', 'time/penalty-setup', $data + ['attendance_code' => 'ACT021', 'item_code' => 'D60', 'basis' => AttendancePenaltyController::ITEM, 'base_item_code' => 'I01',
-            'active' => true, 'effective_from' => '2026-01-01']);
+            'divisor' => 25, 'active' => true, 'effective_from' => '2026-01-01']);
+    }
+
+    /**
+     * The approved requests of ESS (findings A2-25): E1 has Izin tugas kuliah (ACT021) on 10-10-2026 approved by the last approver on
+     * 20-10-2026 (in the November cut-off 16-10..15-11), and on 10-11-2026 approved on 18-11-2026 (the December cut-off).
+     */
+    private function fakeApprovals(bool $down = false): void
+    {
+        app()->instance(ApprovedCodes::class, new class($down) extends ApprovedCodes
+        {
+            private const ROWS = [['nik' => 'E1', 'date' => '2026-10-10', 'code' => 'ACT021', 'approved' => '2026-10-20'], ['nik' => 'E1', 'date' => '2026-11-10', 'code' => 'ACT021', 'approved' => '2026-11-18']];
+
+            public function __construct(private bool $down)
+            {
+            }
+
+            public function approvedIn(array $niks, string $from, string $to): array
+            {
+                $this->error = $this->down ? 'The approved requests of ESS could not be read.' : null;
+                $out = [];
+                foreach (self::ROWS as $r) {
+                    if (in_array($r['nik'], $niks, true) && $r['approved'] >= $from && $r['approved'] <= $to) {
+                        $out[$r['nik']][] = ['date' => $r['date'], 'code' => $r['code'], 'approved' => $r['approved']];
+                    }
+                }
+
+                return $this->down ? [] : $out;
+            }
+
+            public function requestDays(array $niks, string $from, string $to): array
+            {
+                $out = [];
+                foreach (self::ROWS as $r) {
+                    if (in_array($r['nik'], $niks, true) && $r['date'] >= $from && $r['date'] <= $to) {
+                        $out[$r['nik']][$r['date']] = true;
+                    }
+                }
+
+                return $this->down ? [] : $out;
+            }
+        });
+    }
+
+    private function calculate(string $period = '2026-11')
+    {
+        return $this->api('POST', 'time/daily-wages/calculate', ['period' => $period]);
     }
 
     private function ungenerate(): void
@@ -144,44 +191,63 @@ class AttendancePenaltyTest extends HrisTestCase
         $this->api('POST', "payroll/runs/{$run->id}/ungenerate", ['version' => (int) $run->version])->assertOk();
     }
 
-    public function test_the_days_of_an_attendance_code_are_deducted_in_its_cut_off_period_divided_by_25(): void
+    public function test_a_penalty_comes_into_the_payroll_only_after_daily_wages_calculation_by_the_date_of_the_last_approval(): void
     {
         $this->fakeEss();
+        $this->fakeApprovals();
         $a = $this->employee('E1');
         $b = $this->employee('E2');
         $this->save([])->assertOk();
-        $this->save(['item_code' => 'D61', 'basis' => AttendancePenaltyController::FIXED, 'amount' => 50000, 'base_item_code' => null])->assertOk();
-        // cut-off 16: November 2026 = 16-10-2026 to 15-11-2026; 09-11 and 10-11 are in it, 20-11 is next month's; WFH is not deducted
-        $t = $this->totals([$a, $b]);
-        // 10,000,000 / 25 (not the 21 working days of the period) x 2 days
-        $this->assertSame('-800000', $this->amount($t[$a], 'D60'));
-        $this->assertSame('-100000', $this->amount($t[$a], 'D61'));
-        $this->assertSame('0', $this->amount($t[$b], 'D60'));
-        $this->assertSame((string) Q::n(900000), (string) Q::n($t[$a]['ded']));
-        $this->assertSame((string) Q::sub($t[$b]['thp'], 900000), (string) Q::n($t[$a]['thp']));
-        // the divisor is a setting of Payroll Policy (1-31, default 25)
+        // Add: one salary item and rule for many attendance codes at once (A2-24): one row each
+        $this->save(['attendance_code' => null, 'attendance_codes' => ['ACT021', 'ACT020'], 'item_code' => 'D61', 'basis' => AttendancePenaltyController::FIXED, 'amount' => 50000,
+            'base_item_code' => null, 'divisor' => null])->assertOk()->assertJsonCount(2, 'data.ids');
+        $this->assertSame(3, DB::connection('hris')->table('attendance_penalties')->count());
+        // no Daily Wages Calculation yet: no deduction in the payroll (A2-25)
+        $t = $this->totals([$a]);
+        $this->assertSame('0', $this->amount($t[$a], 'D60'));
         $this->ungenerate();
-        $this->api('PUT', 'policies/pay', ['version' => 0, 'data' => ['penalty_div' => 40]])->assertStatus(422)->assertJsonValidationErrors('penalty_div');
-        $this->api('PUT', 'policies/pay', ['version' => 0, 'data' => ['penalty_div' => 20]])->assertOk();
+        // cut-off 16: November 2026 = 16-10-2026 to 15-11-2026. ACT021 of E1: 09-11 (no request: its own date) and 10-10 (approved
+        // 20-10); 10-11 was approved on 18-11, so it belongs to December; 20-11 is December's. WFH (ACT020) only in D61.
+        $this->calculate()->assertOk()->assertJsonPath('data.calculated', 2);
+        $t = $this->totals([$a, $b]);
+        // 10,000,000 / 25 (the divisor of the row, not the working days) x 2 days
+        $this->assertSame('-800000', $this->amount($t[$a], 'D60'));
+        $this->assertSame('-150000', $this->amount($t[$a], 'D61'));
+        $this->assertSame('0', $this->amount($t[$b], 'D60'));
+        $this->assertSame('-50000', $this->amount($t[$b], 'D61'));
+        $this->assertSame((string) Q::sub($t[$b]['thp'], 900000), (string) Q::n($t[$a]['thp']));
+        // the divisor is the user's per row (A2-24): 20
+        $this->ungenerate();
+        $row = DB::connection('hris')->table('attendance_penalties')->where('item_code', 'D60')->first();
+        $this->save(['id' => $row->id, 'version' => $row->version, 'divisor' => 20])->assertOk();
+        $this->save(['effective_from' => '2026-02-01', 'divisor' => 0])->assertStatus(422)->assertJsonValidationErrors('divisor');
+        $this->save(['effective_from' => '2026-02-01', 'divisor' => null])->assertStatus(422)->assertJsonValidationErrors('divisor');
+        $this->calculate()->assertOk();
         $this->assertSame('-1000000', $this->amount($this->totals([$a])[$a], 'D60'));
+        // December: 10-11 (approved 18-11) and 20-11
+        $this->calculate('2026-12')->assertOk();
+        $this->assertSame(2, (int) DB::connection('hris')->table('daily_wage_results')->where('employee_id', $a)->where('period', '2026-12')->where('item_code', 'D60')->value('days'));
+        // a processed month is not calculated again
+        $this->calculate()->assertStatus(409);
         // an inactive newer row stops the penalty from its date
         $this->ungenerate();
-        $this->save(['item_code' => 'D61', 'basis' => AttendancePenaltyController::FIXED, 'amount' => 50000, 'base_item_code' => null, 'active' => false, 'effective_from' => '2026-11-01'])->assertOk();
-        $this->assertSame('0', $this->amount($this->totals([$a])[$a], 'D61'));
+        $this->save(['item_code' => 'D61', 'basis' => AttendancePenaltyController::FIXED, 'amount' => 50000, 'base_item_code' => null, 'divisor' => null, 'active' => false, 'effective_from' => '2026-11-01'])->assertOk();
+        $this->calculate()->assertOk();
+        $this->assertSame('-50000', $this->amount($this->totals([$a])[$a], 'D61'));
     }
 
-    public function test_ess_that_cannot_be_read_stops_a_payroll_with_a_penalty_and_the_setup(): void
+    public function test_ess_that_cannot_be_read_stops_daily_wages_calculation_and_the_setup(): void
     {
         // ESS is down from the start (a second Http::fake would not replace the first)
         $this->fakeEss(true);
-        $this->employee('E1');
+        $this->fakeApprovals(true);
+        $a = $this->employee('E1');
         DB::connection('hris')->table('attendance_penalties')->insert(['leave_type' => 'ACT021', 'item_code' => 'D60', 'basis' => AttendancePenaltyController::ITEM, 'base_item_code' => 'I01',
-            'effective_from' => '2026-01-01', 'is_active' => true, 'created_at' => now()]);
-        // the employee is not calculated and the screen says why (no payroll without the deduction)
-        $out = $this->api('POST', 'payroll/generate', ['type' => 'Salary', 'period' => '2026-11', 'companies' => ['O01']])->assertOk()->json('data');
-        $this->assertSame(0, $out['employees']);
-        $this->assertSame('E1', $out['errors'][0]['employee_no']);
-        $this->assertStringStartsWith('Attendance Penalty needs the attendance codes of ESS', $out['errors'][0]['message']);
+            'divisor' => 25, 'effective_from' => '2026-01-01', 'is_active' => true, 'created_at' => now()]);
+        // nothing is calculated and the screen says why; the payroll itself does not read ESS
+        $this->calculate()->assertStatus(503)->assertJsonPath('code', 'ESS_UNAVAILABLE');
+        $this->assertSame(0, DB::connection('hris')->table('daily_wage_results')->count());
+        $this->assertSame('0', $this->amount($this->totals([$a])[$a], 'D60'));
         $this->save(['effective_from' => '2026-12-01'])->assertStatus(422)->assertJsonValidationErrors('attendance_code');
         $this->api('GET', 'time/penalty-setup')->assertOk()->assertJsonPath('data.codes', [])->assertJsonPath('data.divisor', 25);
     }
@@ -248,5 +314,39 @@ class AttendancePenaltyTest extends HrisTestCase
         $this->master('/group_komponen_gaji', 'G1', ['nama' => 'Group']);
         $this->api('POST', 'masters', ['collection' => '/komponen_gaji', 'data' => ['kode' => 'D70', 'nama' => 'Penalty', 'iod' => 'Income', 'type' => 'Upah', 'sistem' => 'Attendance Penalty',
             'metode' => 'Editable', 'kode_grup_komponen_gaji' => 'G1']])->assertStatus(422)->assertJsonValidationErrors('iod');
+    }
+
+    public function test_attendance_payment_takes_only_its_items_with_a_user_divisor_and_the_daily_cut_off_of_the_policy(): void
+    {
+        $this->fakeEss();
+        $this->fakeApprovals();
+        $a = $this->employee('E1');
+        // only an item calculated by Attendance Payment (A2-24)
+        $this->api('POST', 'time/daily-setup/item', ['item_code' => 'I13', 'active' => true, 'statuses' => ['ACT020']])->assertStatus(422)->assertJsonValidationErrors('item_code');
+        $this->assertSame(['I32'], array_column($this->api('GET', 'time/daily-setup')->assertOk()->json('data.items'), 'code'));
+        $pay = ['item_code' => 'I32', 'active' => true, 'statuses' => ['ACT020', 'ACT021'], 'basis' => DailyWages::PAY_BASE, 'base_item_code' => 'I01'];
+        $this->api('POST', 'time/daily-setup/item', $pay)->assertStatus(422)->assertJsonValidationErrors('divisor');
+        $this->api('POST', 'time/daily-setup/item', $pay + ['divisor' => 20])->assertOk();
+        $this->assertSame('20', rtrim(rtrim((string) DB::connection('hris')->table('daily_items')->value('divisor'), '0'), '.'));
+        // 10,000,000 / 20 x 3 days (WFH 11-11, ACT021 09-11 and the one approved on 20-10)
+        $this->calculate()->assertOk();
+        $this->assertSame('1500000', $this->amount($this->totals([$a])[$a], 'I32'));
+        // Payroll Policy > Daily cut-off (A2-22): 1 = the calendar month; the Monthly cut-off stays
+        $this->api('PUT', 'policies/pay', ['version' => 0, 'data' => ['daily_cutoff' => 29]])->assertStatus(422)->assertJsonValidationErrors('daily_cutoff');
+        $this->api('PUT', 'policies/pay', ['version' => 0, 'data' => ['daily_cutoff' => 1]])->assertOk();
+        $this->api('GET', 'time/daily-setup')->assertOk()->assertJsonPath('data.default_cutoff', 1);
+        $this->api('GET', 'time/daily-wages/employees', ['period' => '2026-12'])->assertOk()->assertJsonPath('data.rows.0.from', '2026-12-01');
+    }
+
+    public function test_an_item_calculated_by_another_module_is_saved_with_the_method_system(): void
+    {
+        $this->master('/group_komponen_gaji', 'G1', ['nama' => 'Group']);
+        $item = ['kode' => 'D71', 'nama' => 'Penalty', 'iod' => 'Deduction', 'type' => 'Upah', 'sistem' => 'Attendance Penalty', 'metode' => 'Editable', 'kode_grup_komponen_gaji' => 'G1'];
+        $row = $this->api('POST', 'masters', ['collection' => '/komponen_gaji', 'data' => $item])->assertStatus(201)->json('data');
+        $this->assertSame('System', json_decode((string) DB::connection('hris')->table('master_records')->where('record_key', 'D71')->value('data'), true)['metode']);
+        // the form sends System once Calculated by another module is chosen (findings A2-23: it could not be saved)
+        $this->api('PUT', 'masters/'.$row['id'], ['version' => $row['version'], 'status' => 'Active', 'data' => ['nama' => 'Penalty 2', 'metode' => 'System']])->assertOk();
+        // System without Calculated by another module is refused
+        $this->api('POST', 'masters', ['collection' => '/komponen_gaji', 'data' => ['kode' => 'D72', 'sistem' => '', 'metode' => 'System'] + $item])->assertStatus(422)->assertJsonValidationErrors('metode');
     }
 }

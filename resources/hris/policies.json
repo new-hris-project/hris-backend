@@ -188,6 +188,9 @@
    "cutoff": {
     "type": "num"
    },
+   "daily_cutoff": {
+    "type": "num"
+   },
    "penalty_div": {
     "type": "num"
    },

@@ -16,7 +16,7 @@ class PolicyController extends HrisController
     private const COLLECTION = '/policy';
 
     /** field => lowest and highest value */
-    private const RANGE = ['retire_age' => [40, 70], 'cutoff' => [1, 31], 'penalty_div' => [1, 31], 'bpc_month' => [1, 12], 'thr_join_day' => [0, 31], 'thr_min_mos' => [0, 120], 'thr_min_days' => [0, 31]];
+    private const RANGE = ['retire_age' => [40, 70], 'cutoff' => [1, 31], 'daily_cutoff' => [1, 28], 'penalty_div' => [1, 31], 'bpc_month' => [1, 12], 'thr_join_day' => [0, 31], 'thr_min_mos' => [0, 120], 'thr_min_days' => [0, 31]];
 
     public function index(Request $request)
     {

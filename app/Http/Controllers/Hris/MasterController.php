@@ -127,6 +127,7 @@ class MasterController extends HrisController
             $data = app(JobProfile::class)->check($name, $data, [], $v['data']);
             $this->inScope($me, $c, $data);
             $key = $this->key($c, $data);
+            $data = $this->salaryMethod($name, $data);
             $this->salaryItem($name, $data, $key);
             WageType::check($name, $data, $key, $v['status'] ?? 'Active');
             \App\Services\Hris\Transactions\ViolationModule::checkLevel($name, $data);
@@ -161,6 +162,7 @@ class MasterController extends HrisController
             $data = $this->sparepart($name, app(RecruitmentSetup::class)->check($name, $this->rules->check($c['fields'], $v['data'], $old)));
             $data = app(JobProfile::class)->check($name, $data, $old, $v['data']);
             $this->inScope($me, $c, $data);
+            $data = $this->salaryMethod($name, $data);
             $this->salaryItem($name, $data, (string) $row->record_key);
             WageType::check($name, $data, (string) $row->record_key, $v['status'], $old);
             \App\Services\Hris\Transactions\ViolationModule::checkLevel($name, $data, $old);
@@ -556,6 +558,24 @@ class MasterController extends HrisController
      * Salary Item (the user, 14-12-2026): Calculated by Attendance Penalty is a Deduction; an item calculated by Attendance Penalty
      * or Attendance Payment reads the attendance, so it is not Monthly; a daily item of Attendance Payment cannot be set to Monthly.
      */
+    /**
+     * Findings A2-23 (16-12-2026): an item calculated by another module (Attendance Penalty, BPJS, Loan ...) has the Method System,
+     * as the form shows ("Calculated by ..."); System is only for such an item.
+     */
+    private function salaryMethod(string $name, array $data): array
+    {
+        if ($name !== '/komponen_gaji') {
+            return $data;
+        }
+        if ((string) ($data['sistem'] ?? '') !== '') {
+            $data['metode'] = 'System';
+        } elseif (($data['metode'] ?? '') === 'System') {
+            throw ValidationException::withMessages(['metode' => ['System is only for an item calculated by another module: choose the method, or Calculated by another module.']]);
+        }
+
+        return $data;
+    }
+
     private function salaryItem(string $name, array $data, string $key): void
     {
         if ($name !== '/komponen_gaji') {
