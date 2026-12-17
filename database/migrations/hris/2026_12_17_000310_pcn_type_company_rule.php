@@ -1,6 +1,5 @@
 <?php
 
-use App\Services\Hris\Transactions\MovementModule;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 
@@ -22,7 +21,13 @@ return new class extends Migration
                 if (! is_array($d)) {
                     continue;
                 }
-                $rule = MovementModule::companyRule($d);
+                // the rule of that day (later replaced by Required Changes › Company, 2026_12_17_000320)
+                $rule = match (trim((string) ($d['r_company'] ?? ''))) {
+                    'Must change' => 'Must change',
+                    'May change', 'Free' => 'May change',
+                    'Must not change', 'No change' => 'Must not change',
+                    default => preg_match('/transfer\s*company/i', ($d['nama'] ?? '').' '.($d['kode'] ?? '')) ? 'Must change' : 'Must not change',
+                };
                 if (($d['r_company'] ?? null) === $rule) {
                     continue;
                 }

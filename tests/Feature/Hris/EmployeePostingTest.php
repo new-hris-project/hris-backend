@@ -24,8 +24,8 @@ class EmployeePostingTest extends HrisTestCase
         foreach (['PMN' => ['Permanent', 0], 'PRB' => ['Probation', 3], 'CON' => ['Contract', 12], 'XAC' => ['Acting Post', 6]] as $k => [$n, $months]) {
             $this->master('/tipe_karyawan', $k, $n, ['bulan' => $months]);
         }
-        foreach (['Free' => ['r_company' => 'May change'], 'Promotion' => ['r_level' => 'Higher golongan', 'r_acting' => 'Yes'], 'Step Up' => ['r_level' => 'Higher level'], 'Demotion' => ['r_level' => 'Lower level'], 'Lower Group' => ['r_level' => 'Lower golongan'],
-            'Mutation' => ['r_level' => 'No change', 'r_company' => 'No change', 'r_nochange' => 'after_type'], 'Company Move' => ['r_company' => 'Must change'], 'Pass' => ['r_from' => 'PRB', 'r_to' => 'PMN'],
+        foreach (['Free' => [], 'Promotion' => ['r_level' => 'Higher golongan', 'r_acting' => 'Yes'], 'Step Up' => ['r_level' => 'Higher level'], 'Demotion' => ['r_level' => 'Lower level'], 'Lower Group' => ['r_level' => 'Lower golongan'],
+            'Mutation' => ['r_level' => 'No change', 'r_company' => 'No change', 'r_nochange' => 'after_type'], 'Company Move' => ['req_changes' => 'after_company'], 'Pass' => ['r_from' => 'PRB', 'r_to' => 'PMN'],
             'Extension' => ['r_contract' => 'Yes', 'r_from' => 'CON', 'r_to' => 'CON'], 'Title' => ['req_changes' => 'after,after_department', 'emp_types' => 'CON']] as $n => $d) {
             $this->master('/pcn_type', 'P-'.$n, $n, $d);
         }
@@ -139,8 +139,8 @@ class EmployeePostingTest extends HrisTestCase
         // refused when it is saved (UAT 11-12-2026), no longer only on approval
         $last = fn () => DB::connection('hris')->table('transactions')->orderByDesc('id')->value('id');
         $this->pcn('Free', ['after_payroll_location' => 'OF01'])->assertStatus(422)->assertJsonPath('errors.after_payroll_location.0', 'This is not a location of the company (Company Location).');
-        $this->pcn('Free', ['after_company' => 'J26'], 'E1', '2026-11-16')->assertStatus(422)->assertJsonPath('errors.after_payroll_location.0', 'The current payroll location is not a location of the new company: choose its payroll location.');
-        $id = $this->posted($this->pcn('Free', ['after_company' => 'J26', 'after_payroll_location' => 'OF01', 'after_location' => 'KP01']));
+        $this->pcn('Company Move', ['after_company' => 'J26'], 'E1', '2026-11-16')->assertStatus(422)->assertJsonPath('errors.after_payroll_location.0', 'The current payroll location is not a location of the new company: choose its payroll location.');
+        $id = $this->posted($this->pcn('Company Move', ['after_company' => 'J26', 'after_payroll_location' => 'OF01', 'after_location' => 'KP01']));
         $f = $this->facts('E1');
         $this->assertSame(['J26', 'OF01', 'KP01'], [$f['company_code'], $f['payroll_location_code'], $f['physical_location_code']]);
         $this->act($id, 'unpost', 'Wrong')->assertOk();
@@ -163,7 +163,7 @@ class EmployeePostingTest extends HrisTestCase
     public function test_a_pcn_changes_only_its_own_data_and_puts_it_back(): void
     {
         $before = $this->facts('E1');
-        $r = $this->pcn('Free', ['after_company' => 'J26', 'after_location' => 'OF01', 'after_department' => 'D2', 'after' => 'J2', 'after_level' => 'D1', 'after_type' => 'CON', 'tanggal_awal_lokasi_fisik' => '2026-11-20']);
+        $r = $this->pcn('Company Move', ['after_company' => 'J26', 'after_location' => 'OF01', 'after_department' => 'D2', 'after' => 'J2', 'after_level' => 'D1', 'after_type' => 'CON', 'tanggal_awal_lokasi_fisik' => '2026-11-20']);
         $id = $this->posted($r);
         $result = ['company_code' => 'J26', 'physical_location_code' => 'OF01', 'department_code' => 'D2', 'job_title_code' => 'J2', 'job_level_code' => 'D1', 'grade_code' => 'D',
             'employee_type_code' => 'CON', 'contract_start' => '2026-11-15', 'contract_end' => '2027-11-14'];
@@ -286,7 +286,7 @@ class EmployeePostingTest extends HrisTestCase
 
         $good('Mutation', ['after_department' => 'D2', 'after_level' => 'C2', 'after_company' => 'O01']);
         $bad('Mutation', ['after_level' => 'D1'], 'after_level', 'Mutation needs no change of the job level.');
-        $bad('Mutation', ['after' => 'J2', 'after_company' => 'J26'], 'after_company', 'Mutation may not change the company (Company Rule: Must not change): use a PCN type for Transfer Company.');
+        $bad('Mutation', ['after' => 'J2', 'after_company' => 'J26'], 'after_company', 'Mutation may not change the company: use a PCN type for Transfer Company.');
         $bad('Mutation', ['after_type' => 'CON'], 'after_type', 'Employment Type may not be changed by Mutation.');
         $bad('Company Move', ['after' => 'J2'], 'after_company', 'Company Move needs another company.');
         $good('Company Move', ['after_company' => 'J26']);

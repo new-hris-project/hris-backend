@@ -35,7 +35,8 @@ class ScheduledPcnTest extends HrisTestCase
             }
         }
         $this->master('/tipe_karyawan', 'PMN', ['bulan' => 0]);
-        $this->master('/pcn_type', 'P-Free', ['r_company' => 'May change'], 'Free');
+        $this->master('/pcn_type', 'P-Free', [], 'Free');
+        $this->master('/pcn_type', 'P-Move', ['req_changes' => 'after_company'], 'Move');
         $this->master('/pph_template', 'T1', ['companies' => 'O01,J26']);
         $this->account('admin1', $this->group('ADM', 'Administrator'));
         $this->signIn('admin1')->assertOk();
@@ -92,7 +93,7 @@ class ScheduledPcnTest extends HrisTestCase
     public function test_a_pcn_posted_before_its_date_waits_and_is_applied_on_its_date(): void
     {
         $this->employee('E1');
-        $id = $this->pcn(['after_company' => 'J26', 'after' => 'J2'], '2026-12-01')->assertStatus(201)->json('data.id');
+        $id = $this->pcn(['tipe_pcn' => 'Move', 'after_company' => 'J26', 'after' => 'J2'], '2026-12-01')->assertStatus(201)->json('data.id');
         $this->postPcn($id);
         // the master and the dated rows stay until 01-12
         $this->assertSame(['O01', 'J1'], array_values((array) DB::connection('hris')->table('employees')->where('employee_no', 'E1')->first(['company_code', 'job_title_code'])));
@@ -123,7 +124,7 @@ class ScheduledPcnTest extends HrisTestCase
     public function test_unposting_a_scheduled_pcn_removes_only_the_schedule(): void
     {
         $this->employee('E1');
-        $id = $this->pcn(['after_company' => 'J26'], '2026-12-01')->assertStatus(201)->json('data.id');
+        $id = $this->pcn(['tipe_pcn' => 'Move', 'after_company' => 'J26'], '2026-12-01')->assertStatus(201)->json('data.id');
         $this->postPcn($id);
         $before = (array) DB::connection('hris')->table('employees')->where('employee_no', 'E1')->first();
         $this->act($id, 'unpost', ['reason' => 'Wrong'])->assertOk()->assertJsonPath('data.status', 'Approved');
@@ -144,7 +145,7 @@ class ScheduledPcnTest extends HrisTestCase
         foreach (['2026-09', '2026-10'] as $p) {
             $this->runAct($this->generate($p, 'O01')->assertOk()->json('data.id'), 'post');
         }
-        $this->postPcn($this->pcn(['after_company' => 'J26'], '2026-12-01')->assertStatus(201)->json('data.id'));
+        $this->postPcn($this->pcn(['tipe_pcn' => 'Move', 'after_company' => 'J26'], '2026-12-01')->assertStatus(201)->json('data.id'));
         $this->assertSame('O01', $this->company());
         // November is generated while the PCN still waits: the old company, and the final Transfer tax there
         $nov = $this->generate('2026-11', 'O01')->assertOk()->json('data.id');

@@ -2782,6 +2782,10 @@
      "type": "area",
      "required": false
     },
+    "may_change": {
+     "type": "text",
+     "required": false
+    },
     "req_changes": {
      "type": "text",
      "required": false

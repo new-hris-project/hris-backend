@@ -30,7 +30,7 @@ class UatPcnTest extends HrisTestCase
         foreach (['PMN' => ['Permanent', 0], 'PBT' => ['Probation', 3], 'CON' => ['Contract', 12], 'ACT' => ['Acting', 6]] as $k => [$n, $months]) {
             $this->master('/tipe_karyawan', $k, $n, ['bulan' => $months]);
         }
-        foreach (['Free' => ['r_company' => 'May change'], 'Promotion' => ['r_level' => 'Higher golongan', 'r_acting' => 'Yes'], 'Demotion' => ['r_level' => 'Lower level', 'r_company' => 'No change'],
+        foreach (['Free' => [], 'Move' => ['req_changes' => 'after_company'], 'Promotion' => ['r_level' => 'Higher golongan', 'r_acting' => 'Yes'], 'Demotion' => ['r_level' => 'Lower level', 'r_company' => 'No change'],
             'Mutation' => ['r_level' => 'No change', 'r_company' => 'No change', 'r_day' => 'First day of the month'], 'Pass' => ['r_from' => 'PBT', 'r_to' => 'PMN'],
             'Extension' => ['r_contract' => 'Yes', 'r_from' => 'CON', 'r_to' => 'CON'], 'Acting' => ['r_to' => 'ACT']] as $n => $d) {
             $this->master('/pcn_type', 'P-'.$n, $n, $d);
@@ -106,7 +106,7 @@ class UatPcnTest extends HrisTestCase
         // a rule that was only checked on Approve is checked on save (Demotion needs a lower level)
         $this->assertSame('Demotion needs a lower job level.', $this->refused($this->pcn('Demotion', ['after_level' => 'D1']), 'after_level'));
         // a demotion that moves to another company is refused by the type (Demotion › Company = No change)
-        $this->assertSame('Demotion may not change the company (Company Rule: Must not change): use a PCN type for Transfer Company.', $this->refused($this->pcn('Demotion', ['after_level' => 'C10', 'after_company' => 'J26', 'after_location' => 'LS01']), 'after_company'));
+        $this->assertSame('Demotion may not change the company: use a PCN type for Transfer Company.', $this->refused($this->pcn('Demotion', ['after_level' => 'C10', 'after_company' => 'J26', 'after_location' => 'LS01']), 'after_company'));
     }
 
     public function test_the_effective_date_follows_the_closed_payroll_and_the_day_of_the_type(): void
@@ -120,7 +120,7 @@ class UatPcnTest extends HrisTestCase
         $this->assertStringContainsString('first day of a month', $this->refused($this->pcn('Mutation', ['after' => 'J2'], date: '2026-12-10'), 'tanggal_efektif'));
         $this->pcn('Mutation', ['after' => 'J2'], date: '2026-12-01')->assertStatus(201);
         // the type can allow the closed month
-        $this->master('/pcn_type', 'P-Free', 'Free', ['r_closed' => 'Allowed', 'r_company' => 'May change']);
+        $this->master('/pcn_type', 'P-Free', 'Free', ['r_closed' => 'Allowed']);
         $this->pcn('Free', ['after' => 'J3'], date: '2026-11-21')->assertStatus(201);
     }
 
@@ -152,7 +152,7 @@ class UatPcnTest extends HrisTestCase
         // a KPP setting that has no row for company J26
         $this->master('/kpp', 'K1', 'KPP K1');
         $this->api('PUT', 'settings/values/kppMem', ['version' => 0, 'value' => [['kpp' => 'K1', 'co' => ['O01'], 'loc' => [], 'lvl' => []]]])->assertOk();
-        $text = $this->refused($this->pcn('Free', ['after_company' => 'J26', 'after_location' => 'LS01', 'after_payroll_location' => 'LS01']), 'after_company');
+        $text = $this->refused($this->pcn('Move', ['after_company' => 'J26', 'after_location' => 'LS01', 'after_payroll_location' => 'LS01']), 'after_company');
         $this->assertStringContainsString('No KPP matches company J26', $text);
     }
 
@@ -165,14 +165,14 @@ class UatPcnTest extends HrisTestCase
         $this->employee('E5');
         $this->assertStringContainsString('business group', $this->refused($this->pcn('Free', ['after_location' => 'XX01'], 'E5'), 'after_location'));
         // to J26 with the work location LS01: the payroll location becomes LS01 (Company Location of J26)
-        $id = $this->pcn('Free', ['after_company' => 'J26', 'after_location' => 'LS01'], 'E5')->assertStatus(201)->json('data.id');
+        $id = $this->pcn('Move', ['after_company' => 'J26', 'after_location' => 'LS01'], 'E5')->assertStatus(201)->json('data.id');
         $this->assertSame('LS01', $this->act($id, 'approve')->assertOk()->json('data.data.after_payroll_location'));
     }
 
-    public function test_the_company_rule_decides_the_company_and_a_stale_must_not_change_tick_is_ignored(): void
+    public function test_required_company_decides_the_company_and_a_stale_must_not_change_tick_is_ignored(): void
     {
-        // Company Rule Free, Job Level Rule Free, but an old r_nochange still holds after_company and after_level
-        $this->master('/pcn_type', 'P-Stale', 'Stale', ['r_company' => 'May change', 'r_nochange' => 'after_company,after_level,after_department']);
+        // Required Changes › Company ticked (Transfer Company), but an old r_nochange still holds after_company and after_level
+        $this->master('/pcn_type', 'P-Stale', 'Stale', ['req_changes' => 'after_company', 'r_nochange' => 'after_company,after_level,after_department']);
         $this->pcn('Stale', ['after_company' => 'J26', 'after_location' => 'LS01', 'after_level' => 'D1'])->assertStatus(201);
         // the other ticks still hold
         $this->employee('E6');
@@ -225,20 +225,20 @@ class UatPcnTest extends HrisTestCase
 
     public function test_only_a_pcn_type_for_transfer_company_may_change_the_company(): void
     {
-        // a type without a Company Rule (Lulus Probation on 3388, UAT 17-12-2026: T13 → B01 was posted) may not change the company
+        // a type without Company in Required Changes (Lulus Probation, UAT 17-12-2026: T13 → B01) may not change the company
         $this->employee('E7', ['employee_type_code' => 'PBT']);
-        $this->assertSame('Pass may not change the company (Company Rule: Must not change): use a PCN type for Transfer Company.',
+        $this->assertSame('Pass may not change the company: use a PCN type for Transfer Company.',
             $this->refused($this->pcn('Pass', ['after_company' => 'J26', 'after_location' => 'LS01', 'after_payroll_location' => 'LS01'], 'E7'), 'after_company'));
         // the same company typed again is no change
         $this->pcn('Pass', ['after_company' => 'O01'], 'E7')->assertStatus(201);
-        // a type for Transfer Company without a rule must change it
-        $this->master('/pcn_type', 'P-MTC', 'Mutasi with Transfer Company', []);
+        // a type with Company in Required Changes must change it
+        $this->master('/pcn_type', 'P-MTC', 'Mutasi with Transfer Company', ['req_changes' => 'after_company']);
         $this->assertSame('Mutasi with Transfer Company needs another company.', $this->refused($this->pcn('Mutasi with Transfer Company', ['after' => 'J2']), 'after_company'));
         $this->pcn('Mutasi with Transfer Company', ['after_company' => 'J26', 'after_location' => 'LS01'])->assertStatus(201);
-        // the rule is checked again on approval: a type that became Must not change after the save is refused
+        // the rule is checked again on approval: a type whose Company was unticked after the save is refused
         $this->employee('E8');
-        $id = $this->pcn('Free', ['after_company' => 'J26', 'after_location' => 'LS01'], 'E8')->assertStatus(201)->json('data.id');
-        $this->master('/pcn_type', 'P-Free', 'Free', ['r_company' => 'Must not change']);
+        $id = $this->pcn('Move', ['after_company' => 'J26', 'after_location' => 'LS01'], 'E8')->assertStatus(201)->json('data.id');
+        $this->master('/pcn_type', 'P-Move', 'Move', []);
         $this->assertStringContainsString('may not change the company', $this->refused($this->act($id, 'approve'), 'after_company'));
         $this->assertSame('O01', DB::connection('hris')->table('employees')->where('employee_no', 'E8')->value('company_code'));
     }
@@ -248,7 +248,7 @@ class UatPcnTest extends HrisTestCase
         // Asst. Manager D1..D2 (by the order of the level codes), a title with only its own Job Level, a title without levels
         $this->master('/posisi', 'AM', 'Asst. Manager', ['level_start' => 'D1', 'level_end' => 'D2']);
         $this->master('/posisi', 'ONE', 'One Level', ['kode_tingkat_jabatan' => 'C2']);
-        $this->assertSame('Job level C2 is not a level of job title AM: choose D1 to D2 (Job Title › Job Level Start to End).',
+        $this->assertSame('Job level C2 is not a level of job title AM: choose D1 to D2 (Job Title › Job Level Start to End). Correct the job level in this PCN.',
             $this->refused($this->pcn('Free', ['after' => 'AM', 'after_level' => 'C2']), 'after_level'));
         // the current level is checked against a new title too
         $this->assertStringContainsString('choose D1 to D2', $this->refused($this->pcn('Free', ['after' => 'AM']), 'after_level'));
@@ -259,8 +259,39 @@ class UatPcnTest extends HrisTestCase
         // a new level for the current title
         $this->assertStringContainsString('choose D1 to D2', $this->refused($this->pcn('Free', ['after_level' => 'C10'], 'E1', '2026-11-21'), 'after_level'));
         $this->posted($this->pcn('Free', ['after_level' => 'D2'], 'E1', '2026-11-21'));
-        // posted records are not changed: an employee outside the range keeps it until a PCN changes the title or the level
+        // posted records are not changed, but every new PCN of an employee outside the range is refused until the level is
+        // corrected (the user, 17-12-2026): in this PCN, or first with a type that changes the job level
         $this->employee('E9', ['job_title_code' => 'AM', 'job_level_code' => 'C2']);
-        $this->posted($this->pcn('Free', ['after_department' => 'D2'], 'E9'));
+        $this->assertStringContainsString('Correct the job level in this PCN.', $this->refused($this->pcn('Free', ['after_department' => 'D2'], 'E9'), 'after_level'));
+        $this->master('/pcn_type', 'P-Dept', 'Dept Only', ['may_change' => 'after_department']);
+        $this->assertStringContainsString('Correct the job level first with a PCN type that changes the job level.', $this->refused($this->pcn('Dept Only', ['after_department' => 'D2'], 'E9'), 'after_level'));
+        $this->posted($this->pcn('Free', ['after_department' => 'D2', 'after_level' => 'D1'], 'E9'));
+    }
+
+    public function test_the_data_that_a_pcn_type_changes_are_ticked_and_the_rest_is_locked(): void
+    {
+        // Lulus Probation changes only the employment type (the user, 17-12-2026)
+        $this->master('/pcn_type', 'P-LP', 'Lulus Probation', ['may_change' => 'after_type', 'r_from' => 'PBT', 'r_to' => 'PMN']);
+        $this->employee('E11', ['employee_type_code' => 'PBT']);
+        $this->assertSame('Job Title may not be changed by Lulus Probation.', $this->refused($this->pcn('Lulus Probation', ['after' => 'J2'], 'E11'), 'after'));
+        $this->assertSame('Work Location may not be changed by Lulus Probation.', $this->refused($this->pcn('Lulus Probation', ['after_location' => 'OF01'], 'E11'), 'after_location'));
+        $this->assertSame('Lulus Probation may not change the company: use a PCN type for Transfer Company.',
+            $this->refused($this->pcn('Lulus Probation', ['after_company' => 'J26', 'after_location' => 'LS01'], 'E11'), 'after_company'));
+        $this->posted($this->pcn('Lulus Probation', [], 'E11'));
+        $this->assertSame('PMN', DB::connection('hris')->table('employees')->where('employee_no', 'E11')->value('employee_type_code'));
+        // Mutasi: ticked fields may change, at least one must; the level is locked; Company ticked = it must change
+        $this->master('/pcn_type', 'P-MU', 'Mutasi', ['may_change' => 'after_location,after_payroll_location,after_department,after']);
+        $this->assertStringContainsString('Nothing changes', $this->refused($this->pcn('Mutasi', []), 'after'));
+        $this->assertSame('Job Level may not be changed by Mutasi.', $this->refused($this->pcn('Mutasi', ['after' => 'J2', 'after_level' => 'D1']), 'after_level'));
+        $this->pcn('Mutasi', ['after' => 'J2', 'after_department' => 'D2'])->assertStatus(201);
+        $this->master('/pcn_type', 'P-MUT', 'Mutasi with Transfer Company', ['may_change' => 'after_company,after_location,after_payroll_location,after_department,after']);
+        $this->employee('E12');
+        $this->assertSame('Mutasi with Transfer Company needs another company.', $this->refused($this->pcn('Mutasi with Transfer Company', ['after' => 'J2'], 'E12'), 'after_company'));
+        $this->pcn('Mutasi with Transfer Company', ['after_company' => 'J26', 'after_location' => 'LS01'], 'E12')->assertStatus(201);
+        // Perpanjangan Kontrak: no data changes, only the extension
+        $this->master('/pcn_type', 'P-PK', 'Perpanjangan Kontrak', ['may_change' => '', 'r_from' => 'CON', 'r_to' => 'CON', 'r_contract' => 'Yes']);
+        $this->employee('E13', ['employee_type_code' => 'CON', 'contract_start' => '2026-01-01', 'contract_end' => '2026-12-31']);
+        $this->assertSame('Job Title may not be changed by Perpanjangan Kontrak.', $this->refused($this->pcn('Perpanjangan Kontrak', ['after' => 'J2', 'kontrak_bulan' => '12'], 'E13'), 'after'));
+        $this->assertStringContainsString('Fill the extension', $this->refused($this->pcn('Perpanjangan Kontrak', [], 'E13'), 'kontrak_bulan'));
     }
 }

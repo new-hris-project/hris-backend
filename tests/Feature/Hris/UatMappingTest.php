@@ -27,7 +27,8 @@ class UatMappingTest extends HrisTestCase
         $this->master('/npp_bpjs_tk', 'NT2', 'BU NT2', ['kode_perusahaan' => 'J26']);
         $this->master('/npp_bpjs_kes', 'NK1', 'BU NK1', ['kode_perusahaan' => 'O01']);
         $this->master('/tipe_karyawan', 'PMN', 'Permanent', ['bulan' => 0]);
-        $this->master('/pcn_type', 'P-Free', 'Free', ['r_company' => 'May change']);
+        $this->master('/pcn_type', 'P-Free', 'Free');
+        $this->master('/pcn_type', 'P-Move', 'Move', ['req_changes' => 'after_company']);
         $this->account('admin1', $this->group('ADM', 'Administrator'));
         $this->signIn('admin1')->assertOk();
     }
@@ -124,7 +125,7 @@ class UatMappingTest extends HrisTestCase
         $now = fn () => $db->table('employee_assignments')->where('employee_id', $emp)->where('type', 'PPH_TEMPLATE')->where('is_active', true)
             ->where('effective_from', '<=', '2026-11-15')->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', '2026-11-15'))->orderByDesc('effective_from')->value('code');
 
-        $id = $pcn(['after_company' => 'J26'])->assertStatus(201)->json('data.id');
+        $id = $pcn(['tipe_pcn' => 'Move', 'after_company' => 'J26'])->assertStatus(201)->json('data.id');
         $act($id, 'approve')->assertOk();
         $act($id, 'post')->assertOk()->assertJsonPath('data.status', 'Posted');
         $this->assertSame('TJ2', $now());
@@ -137,7 +138,7 @@ class UatMappingTest extends HrisTestCase
             'job_title_code' => 'J1', 'job_level_code' => 'C1', 'employee_type_code' => 'PMN', 'physical_location_code' => 'KP01', 'payroll_location_code' => 'KP01', 'grade_code' => 'C',
             'join_date' => '2026-01-01', 'created_at' => HrisTime::now()]);
         $db->table('master_records')->where('collection', '/pph_template')->where('record_key', 'TJ2')->update(['status' => 'Inactive']);
-        $r = $pcn(['after_company' => 'J26', 'tanggal_efektif' => '2026-11-20'], 'E2');
+        $r = $pcn(['tipe_pcn' => 'Move', 'after_company' => 'J26', 'tanggal_efektif' => '2026-11-20'], 'E2');
         // refused when it is saved, or else when it is approved
         ($r->status() === 201 ? $act($r->json('data.id'), 'approve') : $r)->assertStatus(422)->assertJsonPath('errors.after_company.0', 'No PPh 21 template has company J26 as a member. Add the company in PPh 21 Template › Members first.');
     }

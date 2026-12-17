@@ -117,8 +117,9 @@ class MovementModule extends EmployeeModule
         $list = fn (string $k) => array_values(array_filter(array_map('trim', explode(',', (string) ($type[$k] ?? ''))), fn ($x) => $x !== ''));
         $to = (string) ($type['r_to'] ?? '');
         $extends = ($type['r_contract'] ?? '') === 'Yes';
-        // a field that the type may not change is never required (the PCN Type master can tick both by mistake)
-        $required = array_values(array_diff($list('req_changes'), $this->noChange($type)));
+        // a field that the type may not change is never required (the PCN Type master can tick both by mistake). A type with the
+        // list "Data that this type changes" (may_change, 17-12-2026) requires nothing; only its Company must change when ticked
+        $required = self::mayChange($type) !== null ? [] : array_values(array_diff($list('req_changes'), $this->noChange($type)));
         $out = [];
 
         foreach ($required as $k) {
@@ -199,7 +200,10 @@ class MovementModule extends EmployeeModule
         if ($level !== null) {
             $out['after_level'] = "$name needs $level.";
         }
-        $out += $this->titleLevelProblem($data, $employee, false);
+        // every new PCN ends with a job level of the job title (the user, 17-12-2026); a posted PCN applied on its date is not checked again
+        if (! $this->applying) {
+            $out += $this->titleLevelProblem($data, $employee, false, $type);
+        }
 
         if ($actingRun && $this->months($data['acting_bulan'] ?? '') < 1) {
             $out['acting_bulan'] = 'Fill the acting period in months (it starts on the effective date).';
@@ -676,18 +680,36 @@ class MovementModule extends EmployeeModule
     }
 
     /**
-     * The Company Rule of a PCN type (the user, 17-12-2026): Must change / May change / Must not change. Only a type meant for
-     * Transfer Company may move the employee to another company, so a type without a rule must not change the company unless
-     * its name or code says Transfer Company. The old values No change / Free mean Must not change / May change.
+     * The company of a PCN type (the user, 17-12-2026): Data that this type changes (or the old Required Changes) › Company ticked = the company must change (the types
+     * for Transfer Company); not ticked = the company may not change. The old Company Rule (r_company) is no longer read.
      */
     public static function companyRule(array $type): string
     {
-        return match (trim((string) ($type['r_company'] ?? ''))) {
-            'Must change' => 'Must change',
-            'May change', 'Free' => 'May change',
-            'Must not change', 'No change' => 'Must not change',
-            default => preg_match('/transfer\s*company/i', ($type['nama'] ?? '').' '.($type['kode'] ?? '')) ? 'Must change' : 'Must not change',
-        };
+        $req = self::mayChange($type) ?? array_map('trim', explode(',', (string) ($type['req_changes'] ?? '')));
+
+        return in_array('after_company', $req, true) ? 'Must change' : 'Must not change';
+    }
+
+    /**
+     * PCN Type › Data that this type changes (may_change, the user 17-12-2026): ticked = may change in this type, not ticked = locked;
+     * Company ticked = it must change. The employment type may also change when the type gives one after posting or has Allowed
+     * Employment Types. Null for a type saved before this list (then the old rules apply).
+     *
+     * @return list<string>|null
+     */
+    public static function mayChange(array $type): ?array
+    {
+        if (! array_key_exists('may_change', $type) || $type['may_change'] === null) {
+            return null;
+        }
+        $list = array_values(array_filter(array_map('trim', explode(',', (string) $type['may_change'])), fn ($x) => $x !== ''));
+        // a type that keeps the employment type (Perpanjangan Kontrak: only for CONTRACT, becomes CONTRACT) changes no employment type
+        $to = trim((string) ($type['r_to'] ?? ''));
+        if (($to !== '' && trim((string) ($type['r_from'] ?? '')) !== $to) || trim((string) ($type['emp_types'] ?? '')) !== '') {
+            $list[] = 'after_type';
+        }
+
+        return array_values(array_unique($list));
     }
 
     /** @return array<string, string> a company change that the Company Rule of the type does not allow (a proposed company equal to the current one is no change) */
@@ -698,7 +720,7 @@ class MovementModule extends EmployeeModule
             return [];
         }
 
-        return ['after_company' => ($data['tipe_pcn'] ?? 'This PCN type').' may not change the company (Company Rule: Must not change): use a PCN type for Transfer Company.'];
+        return ['after_company' => ($data['tipe_pcn'] ?? 'This PCN type').' may not change the company: use a PCN type for Transfer Company.'];
     }
 
     /**
@@ -706,15 +728,21 @@ class MovementModule extends EmployeeModule
      *                               17-12-2026), checked when the PCN changes the job title or the job level. $given: only with
      *                               both given (an earlier PCN of the employee may still change the other)
      */
-    private function titleLevelProblem(array $data, object $employee, bool $given): array
+    private function titleLevelProblem(array $data, object $employee, bool $given, array $type = []): array
     {
         [$title, $level] = [trim((string) ($data['after'] ?? '')), trim((string) ($data['after_level'] ?? ''))];
-        if (($title === '' && $level === '') || ($given && ($title === '' || $level === ''))) {
+        if ($given && ($title === '' || $level === '')) {
             return [];
         }
         $why = \App\Services\Hris\JobLevelRange::titleLevelProblem($title !== '' ? $title : (string) $employee->job_title_code, $level !== '' ? $level : (string) $employee->job_level_code);
 
-        return $why === null ? [] : ['after_level' => $why];
+        if ($why === null) {
+            return [];
+        }
+        // an employee whose current level is outside the range: the PCN is refused until the level is corrected (the user, 17-12-2026)
+        $locked = $level === '' && $type && in_array('after_level', $this->noChange($type), true);
+
+        return ['after_level' => $why.($locked ? ' Correct the job level first with a PCN type that changes the job level.' : ' Correct the job level in this PCN.')];
     }
 
     /**
@@ -723,6 +751,10 @@ class MovementModule extends EmployeeModule
      */
     private function noChange(array $type): array
     {
+        // PCN Type › Data that this type changes (the user, 17-12-2026): what is not ticked is locked; the company has its own rule
+        if (($may = self::mayChange($type)) !== null) {
+            return array_values(array_diff(array_keys(self::FIELDS), $may, ['after_company']));
+        }
         $list = array_values(array_filter(array_map('trim', explode(',', (string) ($type['r_nochange'] ?? ''))), fn ($x) => $x !== ''));
         // the company and the job level have their own rules (Company Rule, Job Level Rule): a stale tick of the old form is
         // ignored, so a type with Company Rule = Free may change the company (UAT 14-12-2026, the form has no such ticks)
@@ -1043,7 +1075,6 @@ class MovementModule extends EmployeeModule
         $row = DB::connection('hris')->table('master_records')->where('collection', '/pcn_type')->where('status', '!=', 'Deleted')->where('name', $name)
             ->orderByRaw("status = 'Active' DESC")->orderBy('id')->first(['record_key', 'name', 'data']);
 
-        // the name and code count for the default Company Rule (companyRule)
         return $row === null ? [] : (json_decode((string) $row->data, true) ?: []) + ['nama' => (string) $row->name, 'kode' => (string) $row->record_key];
     }
 }
