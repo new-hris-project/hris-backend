@@ -20,6 +20,7 @@ class RecruitmentAccess
         'recruitment_dashboard.view' => ['/recruitment_dashboard', null],
 
         'recruitment_employee_request.view' => ['/recruitment_employee_request', null],
+        'recruitment_employee_request.create' => ['/recruitment_employee_request', 'Add'],
         'recruitment_employee_request.view_all' => [self::PROCESS, 'Approve'],
         'recruitment_employee_request.od_verify' => ['/recruitment_employee_request', 'Approve'],
         'recruitment_employee_request.assign_recruiter' => ['/recruitment_employee_request', 'Edit'],

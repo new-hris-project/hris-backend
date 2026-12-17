@@ -72,6 +72,8 @@ return [
     // An action that needs its own right (* = one part of the address, ** = the rest). The value is a key of
     // App\Services\Hris\RecruitmentAccess::MAP (the old app's action, granted by a menu button in User Group). The last match wins.
     'actions' => [
+        // Add PTK: positions nobody above them can request in MSS (the user, 17-12-2026)
+        'talent-requests#POST' => 'recruitment_employee_request.create',
         'talent-requests/*/od-verify' => 'recruitment_employee_request.od_verify',
         'talent-requests/*/od-reject' => 'recruitment_employee_request.od_verify',
         'talent-requests/*/recruiter' => 'recruitment_employee_request.assign_recruiter',

@@ -137,6 +137,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **other-income:** an Individual item is no longer uploaded, also not with Monthly Upload Replaces (refused per row: change it with Individual Salary Changes); Editable, THR and Tunjangan Prestasi stay; posted uploads keep replacing (O-30)
 - **medical:** tell the employee when Medical Process decides a claim
 - **recruitment:** add the PTK Verification master
+- **recruitment:** add the Minimum Approver Group to PTK Rule
 
 ### Changed
 

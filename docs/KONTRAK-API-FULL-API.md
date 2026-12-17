@@ -191,7 +191,7 @@ Master kecil dari `hr_master_2026` (`mst_kop_surat`, `mst_tipe_ptkp`, `mst_termi
 |---|---|---|
 | GET | `/org/structure?company_code=` | Pohon SO |
 | GET | `/org/slots?department_code=&position_code=&vacant=1&under=` | Slot dan pemegangnya. `vacant=1` untuk PTK. `under=<so_detail_id>` untuk daftar recruiter (slot di bawah `recruiter_root_so_detail_id`). |
-| — | (tidak ada `ptk-approvers`) | Approver PTK tetap dihitung aplikasi rekrutmen seperti sebelumnya (Evan, 11-12-2026). HRIS memberi datanya: `masters/ptk-rules` (`attributes.approvers_needed`, `levels_above_requester`, `lowest_requester_group`), `org/slots` dan `employees`. |
+| — | (tidak ada `ptk-approvers`) | Approver PTK tetap dihitung aplikasi rekrutmen seperti sebelumnya (Evan, 11-12-2026). HRIS memberi datanya: `masters/ptk-rules` (`attributes.approvers_needed`, `lowest_requester_group`, `lowest_approver_group`; sejak 17-12-2026 `levels_above_requester` tidak dipakai lagi), `org/slots` dan `employees`. |
 | GET | `/org/report-to?employee_no=` | Report-to menurut SO |
 | GET | `/org/role-holders?role=` | Pemegang peran. Bentuk sama dengan `hris-ess/role-holders` yang sudah ada. Kunci penyetuju (`ess.leave.unpaid_approve`, 12-12-2026) wajib `&employee_no=`: hanya pemegang hak yang data scope-nya mencakup karyawan itu; tanpa `employee_no` = daftar kosong. |
 

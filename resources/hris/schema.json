@@ -801,9 +801,14 @@
     },
     "levels_above_requester": {
      "type": "num",
-     "required": true
+     "required": false
     },
     "lowest_requester_group": {
+     "type": "ref",
+     "ref": "/jl_group",
+     "required": true
+    },
+    "lowest_approver_group": {
      "type": "ref",
      "ref": "/jl_group",
      "required": true
