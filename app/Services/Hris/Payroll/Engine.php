@@ -410,6 +410,8 @@ class Engine
         foreach ($back as $b) {
             $comp[] = [$this->rapelCode(), Q::n($b['amount'])];
         }
+        // Monthly Salary Terminated Employee: only the items of the salary template of the resign month (findings A2-29, 16-12-2026)
+        $comp = $this->terminatedItems($e, $p, $comp);
         $x = ['basic' => Q::round(Q::mul($e['basic'], Q::add($plan['now'], $plan['carry']))), 'comp' => $comp];
         if ($back) {
             $x['rapel'] = $back;
@@ -479,6 +481,24 @@ class Engine
         $x['thp'] = $unit > 1 ? Q::mul(Q::round(Q::div($x['thp'], $unit)), $unit) : $x['thp'];
 
         return $x;
+    }
+
+    /**
+     * A payment of Monthly Salary Terminated Employee (month after the resign month) pays only the items of the salary template
+     * the employee had in the resign month (findings A2-29, 16-12-2026); without a template with items nothing is left out.
+     *
+     * @param  array<int, array{0:string, 1:mixed}>  $comp
+     * @return array<int, array{0:string, 1:mixed}>
+     */
+    private function terminatedItems(array $e, string $p, array $comp): array
+    {
+        $resign = substr((string) ($e['resign'] ?? ''), 0, 10);
+        if ($resign === '' || $resign >= $p.'-01' || ! $this->data->terminatedPay((int) $e['id'], $p)) {
+            return $comp;
+        }
+        $items = TerminatedPay::items((int) $e['id'], $resign);
+
+        return $items === null ? $comp : array_values(array_filter($comp, fn ($c) => in_array((string) $c[0], $items, true)));
     }
 
     /** @return array<int, array{0:string, 1:BigRational}> */

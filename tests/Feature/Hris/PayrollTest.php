@@ -1293,8 +1293,8 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertSame('application/pdf', $pdf->headers->get('Content-Type'));
     }
 
-    /** Monthly Salary Terminated Employee lists like an editor (the user, 15-12-2026): a posted termination of the year, also with a later
-     * end date (not payable in the month), searched and paged on the server; processed employees are in the Process Result tab. */
+    /** Monthly Salary Terminated Employee (findings A2-29/A2-31, 16-12-2026): listed at once (no search needed), only in the 2 months after
+     * the resign month, searched, filtered by resign month and paged on the server; processed employees are in the Process Result tab. */
     public function test_the_terminated_employee_list_is_searched_and_paged_on_the_server(): void
     {
         $db = DB::connection('hris');
@@ -1311,23 +1311,77 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $leave('E3', '2026-11-10', false);
         $leave('E4', '2025-06-01');
         $this->employee('E5');
+        $leave('E6', '2026-10-05');
+        $leave('E7', '2026-09-30');
+        $this->master('/template_gaji', 'SILVER', ['tpl_items' => 'I01,I12']);
+        $db->table('employee_assignments')->insert(['employee_id' => $a, 'type' => 'SALARY_TEMPLATE', 'code' => 'SILVER', 'effective_from' => '2025-01-01', 'is_active' => true, 'created_at' => HrisTime::now()]);
         $get = fn (string $q = '') => $this->api('GET', 'payroll/terminated?period=2026-12'.$q)->assertOk()->json('data');
+        // December: resigned in October or November only (not September, not a later end date)
         $d = $get();
         $this->assertSame(['open' => 2, 'res' => 0], $d['counts']);
-        $this->assertSame(['E1', 'E2'], array_column($d['rows'], 'employee_no'));
-        $this->assertSame([true, false], array_column($d['rows'], 'payable'));
-        $this->assertSame(['E2'], array_column($get('&search=E2')['rows'], 'employee_no'));
+        $this->assertSame(['2026-10', '2026-11'], $d['resign_months']);
+        $this->assertSame(['E1', 'E6'], array_column($d['rows'], 'employee_no'));
+        $this->assertSame([true, true], array_column($d['rows'], 'payable'));
+        $this->assertSame(['SILVER', null], array_column($d['rows'], 'template'));
+        $this->assertSame(['E6'], array_column($get('&resign_month=2026-10')['rows'], 'employee_no'));
+        $this->api('GET', 'payroll/terminated?period=2026-12&resign_month=2026-09')->assertStatus(422)->assertJsonValidationErrors('resign_month');
+        $this->assertSame(['E6'], array_column($get('&search=E6')['rows'], 'employee_no'));
         $this->assertSame(['E1'], array_column($get('&search=Person%20E1')['rows'], 'employee_no'));
         $page = $get('&limit=1&page=2');
-        $this->assertSame([2, ['E2']], [$page['total'], array_column($page['rows'], 'employee_no')]);
+        $this->assertSame([2, ['E6']], [$page['total'], array_column($page['rows'], 'employee_no')]);
         $this->assertSame([], $get('&tab=res')['rows']);
+        // not in the resign month itself, nor in the third month after it
+        $this->assertSame(['E6', 'E7'], array_column($this->api('GET', 'payroll/terminated?period=2026-11')->json('data.rows'), 'employee_no'));
+        $this->assertSame([], $this->api('GET', 'payroll/terminated?period=2026-09&search=E7')->json('data.rows'));
+        $this->api('POST', 'payroll/terminated/process', ['period' => '2026-12', 'employees' => ['E7']])->assertOk()
+            ->assertJsonPath('data.errors.0.message', fn ($m) => str_contains($m, 'only in 2026-10 or 2026-11'));
         $db->table('transactions')->insert(['type' => '/terminated_salary', 'employee_id' => $a, 'transaction_date' => '2026-12-01', 'period' => '2026-12', 'status' => 'Posted', 'data' => '{}', 'created_at' => HrisTime::now()]);
         $res = $get('&tab=res');
         $this->assertSame([['open' => 1, 'res' => 1], ['E1'], true], [$res['counts'], array_column($res['rows'], 'employee_no'), $res['rows'][0]['processed']]);
-        $this->assertSame(['E2'], array_column($get()['rows'], 'employee_no'));
-        // the year of the month only: in January 2027 E2 is payable, E1 is a closed year
+        $this->assertSame(['E6'], array_column($get()['rows'], 'employee_no'));
+        // January 2027: E1 (November) is listed but a closed tax year; February 2027: E2 is payable
+        $jan = $this->api('GET', 'payroll/terminated?period=2027-01')->json('data.rows');
+        $this->assertSame([['E1', false]], array_map(fn ($r) => [$r['employee_no'], $r['payable']], $jan));
+        $this->assertStringContainsString('Mantan Pegawai', $jan[0]['why']);
         $this->assertSame(['E2'], array_column($this->api('GET', 'payroll/terminated?period=2027-02')->json('data.rows'), 'employee_no'));
         $this->api('GET', 'payroll/terminated?period=2026-12&tab=all')->assertStatus(422);
+    }
+
+    /** A2-29/A2-30: the payment pays only the items of the salary template of the resign month; Other Income refuses another item;
+     * the tax correction report gives the yearly tax before and after, the month processed and the month to correct. */
+    public function test_a_terminated_payment_pays_the_template_items_and_reports_the_tax_correction(): void
+    {
+        $db = DB::connection('hris');
+        $a = $this->employee('E1', '10000000', ['join_date' => '2026-10-01']);
+        $oct = $this->generate('2026-10')->assertOk()->json('data.id');
+        $this->act($oct, 'post')->assertOk();
+        $db->table('employees')->where('id', $a)->update(['employment_status' => 'Inactive', 'resign_date' => '2026-11-25', 'termination_code' => 'RSG']);
+        $nov = $this->generate('2026-11')->assertOk()->json('data.id');
+        $this->act($nov, 'post')->assertOk();
+        $db->table('transactions')->insert(['type' => '/employee_termination', 'employee_id' => $a, 'transaction_date' => '2026-11-25', 'effective_date' => '2026-11-25', 'status' => 'Posted', 'data' => '{}', 'created_at' => HrisTime::now()]);
+        $db->table('transactions')->insert(['type' => '/terminated_salary', 'employee_id' => $a, 'transaction_date' => '2026-12-01', 'period' => '2026-12', 'status' => 'Posted', 'data' => '{}', 'created_at' => HrisTime::now()]);
+        // two items entered before the template existed; the template of the resign month has only I12
+        $this->income($a, '2000000', 'I12', '2026-12');
+        $this->income($a, '100000', 'D51', '2026-12');
+        $this->master('/template_gaji', 'SILVER', ['tpl_items' => 'I01,I12']);
+        $db->table('employee_assignments')->insert(['employee_id' => $a, 'type' => 'SALARY_TEMPLATE', 'code' => 'SILVER', 'effective_from' => '2026-10-01', 'is_active' => true, 'created_at' => HrisTime::now()]);
+        $this->api('POST', 'transactions', ['type' => '/ScreenSalaryAdjustment', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(),
+            'data' => ['periode' => '2026-12', 'kode_komponen_gaji' => 'D51', 'upah' => '50000']])->assertStatus(422)->assertJsonPath('errors.kode_komponen_gaji.0', fn ($m) => str_contains($m, 'salary template'));
+        $this->api('POST', 'payroll/terminated/process', ['period' => '2026-12', 'employees' => ['E1']])->assertOk()->assertJsonPath('data.errors', []);
+        $dec = $db->table('payroll_runs')->where('type', 'Salary')->where('period', '2026-12')->value('id');
+        $t = app(PayrollService::class)->totals($db->table('payroll_results')->where('run_id', $dec)->where('employee_id', $a)->where('status', '<>', 'Replaced')->first());
+        $this->assertSame([['I12', '2000000']], array_map(fn ($c) => [$c[0], (string) Q::n($c[1])], $t['comp']));
+        $this->assertTrue($t['final']['refinal']);
+        // the report: processed in December, the tax of November (resign month) is corrected; the difference is this payment and its tax
+        $rows = $this->api('GET', 'payroll/terminated/tax?year=2026')->assertOk()->json('data.rows');
+        $this->assertCount(1, $rows);
+        $r = $rows[0];
+        $this->assertSame(['E1', '2026-12', '2026-11', '2026-10'], [$r['employee_no'], $r['processed_period'], $r['correction_period'], $r['m1']]);
+        $this->assertSame(['2000000', (string) Q::n($t['pph'])], [$r['difference']['bruto'], (string) Q::n($r['difference']['pph'])]);
+        $this->assertSame((string) Q::n($t['final']['bruto']), (string) Q::add($r['before']['bruto'], $r['difference']['bruto']));
+        $this->assertSame((string) Q::n($r['after']['pph']), (string) Q::add($r['before']['pph'], $r['difference']['pph']));
+        $this->assertSame([], $this->api('GET', 'payroll/terminated/tax?year=2025')->json('data.rows'));
+        $this->api('GET', 'payroll/terminated/tax?year=26')->assertStatus(422);
     }
 
     /** A move to another company in the group (also without a PCN, as in imported history): the old one gives the final tax, the new one starts again (the user, 08-12-2026). */

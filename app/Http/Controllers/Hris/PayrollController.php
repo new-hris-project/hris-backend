@@ -235,7 +235,10 @@ class PayrollController extends HrisController
             ?? throw new HrisStop(404, 'NOT_FOUND', 'This result is not found.');
         $totals = $this->payroll->totals($r);
 
-        return $this->ok($this->row($run, $r) + ['totals' => array_diff_key($totals, ['row' => 1]),
+        // a payment after leaving (Monthly Salary Terminated Employee): the editor offers only the items of the salary template of the resign month
+        $only = ! empty($totals['final']['refinal']) && $r->resign_date ? \App\Services\Hris\Payroll\TerminatedPay::items((int) $r->employee_id, (string) $r->resign_date) : null;
+
+        return $this->ok($this->row($run, $r) + ['template_items' => $only, 'totals' => array_diff_key($totals, ['row' => 1]),
             'slip' => array_map(fn ($x) => ['item' => $x[0], 'kind' => $x[1], 'amount' => $x[2]], PayrollService::slip($run->type, $totals))]);
     }
 
@@ -459,16 +462,23 @@ class PayrollController extends HrisController
     public function terminatedList(Request $request)
     {
         $v = $request->validate(['period' => ['required', 'date_format:Y-m'], 'search' => ['nullable', 'string', 'max:100'], 'tab' => ['nullable', 'in:open,res'],
-            'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,500']]);
+            'resign_month' => ['nullable', 'date_format:Y-m'], 'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,500']]);
         $this->allow($request, self::TERMINATED, $this->schema->menus(self::TERMINATED)['open']);
         $p = $v['period'];
-        $year = substr($p, 0, 4).'-01-01';
+        // only the 2 months after the resign month (findings A2-29, 16-12-2026): resign August -> September and October
+        [$from, $to] = \App\Services\Hris\Payroll\TerminatedPay::window($p);
+        if (($v['resign_month'] ?? '') !== '') {
+            if (! in_array($v['resign_month'], \App\Services\Hris\Payroll\TerminatedPay::resignMonths($p), true)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['resign_month' => 'Choose one of the 2 months before '.$p.'.']);
+            }
+            [$from, $to] = [$v['resign_month'].'-01', date('Y-m-t', strtotime($v['resign_month'].'-01'))];
+        }
         $run = $this->db()->table('payroll_runs')->where('type', 'Salary')->where('period', $p)->first();
         $marks = $this->db()->table('transactions')->where('type', self::TERMINATED)->where('status', 'Posted')->where('period', $p)->pluck('employee_id')->all();
-        $base = $this->scope->employees($this->user($request))->whereNotNull('employees.resign_date')->where('employees.resign_date', '>=', $year)
+        $base = $this->scope->employees($this->user($request))->whereNotNull('employees.resign_date')->whereBetween('employees.resign_date', [$from, $to])
             ->whereColumn('employees.resign_date', '>=', 'employees.join_date')
             ->whereExists(fn ($q) => $q->from('transactions as tt')->whereColumn('tt.employee_id', 'employees.id')->where('tt.type', '/employee_termination')
-                ->where('tt.status', 'Posted')->where('tt.effective_date', '>=', $year));
+                ->where('tt.status', 'Posted'));
         $res = (clone $base)->whereIn('employees.id', $marks ?: [0])->count('employees.id');
         $open = (clone $base)->count('employees.id') - $res;
         $q = (clone $base)->when(($v['tab'] ?? 'open') === 'res', fn ($q) => $q->whereIn('employees.id', $marks ?: [0]), fn ($q) => $q->whereNotIn('employees.id', $marks ?: [0]));
@@ -482,11 +492,47 @@ class PayrollController extends HrisController
             'employees.company_code', 'employees.join_date', 'employees.resign_date', 'employees.job_title_code', 'employees.department_code']);
         $results = $run && $rows->isNotEmpty() ? $this->payroll->results($run)->whereIn('employee_id', $rows->pluck('id'))->pluck('status', 'employee_id') : collect();
         $marks = array_flip($marks);
+        $resign = $rows->mapWithKeys(fn ($e) => [(int) $e->id => (string) $e->resign_date])->all();
+        $templates = \App\Services\Hris\Payroll\TerminatedPay::templates($resign);
+        $decisions = \App\Services\Hris\Payroll\TerminatedPay::decisions($resign);
 
-        return $this->ok(['period' => $p, 'run' => $run ? ['id' => $run->id, 'status' => $run->status, 'version' => $run->version] : null,
+        return $this->ok(['period' => $p, 'resign_months' => \App\Services\Hris\Payroll\TerminatedPay::resignMonths($p), 'run' => $run ? ['id' => $run->id, 'status' => $run->status, 'version' => $run->version] : null,
             'counts' => ['open' => $open, 'res' => $res], 'total' => $total, 'rows' => $rows->map(fn ($e) => ['employee_no' => $e->employee_no, 'full_name' => $e->full_name,
                 'company_code' => $e->company_code, 'join_date' => $e->join_date, 'resign_date' => $e->resign_date, 'job_title_code' => $e->job_title_code, 'department_code' => $e->department_code,
-                'payable' => (string) $e->resign_date < $p.'-01', 'processed' => isset($marks[$e->id]), 'status' => $results[$e->id] ?? null])->values()->all()]);
+                'template' => $templates[$e->id]['code'] ?? null, 'decision_no' => $decisions[$e->id]['number'] ?? null, 'decision_date' => $decisions[$e->id]['effective_date'] ?? null,
+                'payable' => ($why = \App\Services\Hris\Payroll\TerminatedPay::refusal((string) $e->resign_date, $p)) === null, 'why' => $why, 'processed' => isset($marks[$e->id]), 'status' => $results[$e->id] ?? null])->values()->all()]);
+    }
+
+    /**
+     * The tax correction of Monthly Salary Terminated Employee (findings A2-30, 16-12-2026): per payment after the resign month of the
+     * year, the yearly tax before and after it (as the PPh21 Final report), the month it was processed in and the month whose SPT
+     * Masa and 1721-A1 must be corrected (Pembetulan: the resign month, the end of the tax period).
+     */
+    public function terminatedTax(Request $request)
+    {
+        $v = $request->validate(['year' => ['required', 'regex:/^(19|20)\d\d$/']]);
+        $this->allow($request, self::TERMINATED, $this->schema->menus(self::TERMINATED)['open']);
+        $out = [];
+        $runs = $this->db()->table('payroll_runs')->where('type', 'Salary')->where('period', 'like', $v['year'].'-%')->orderBy('period')->get();
+        foreach ($runs as $run) {
+            $marks = $this->db()->table('transactions')->where('type', self::TERMINATED)->where('status', 'Posted')->where('period', $run->period)->pluck('employee_id')->all();
+            if (! $marks) {
+                continue;
+            }
+            $rows = $this->payroll->results($run)->join('employees as e', 'e.id', '=', 'payroll_results.employee_id')->whereIn('payroll_results.employee_id', $marks)
+                ->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'))
+                ->orderBy('e.employee_no')->get(['payroll_results.*', 'e.employee_no', 'e.full_name', 'e.resign_date as e_resign', 'e.company_code as e_company']);
+            foreach ($rows as $r) {
+                $c = \App\Services\Hris\Payroll\TerminatedPay::correction($this->payroll->totals($r));
+                if ($c === null) {
+                    continue;
+                }
+                $out[] = ['employee_no' => $r->employee_no, 'full_name' => $r->full_name, 'company_code' => $r->company_code ?: $r->e_company, 'resign_date' => $r->e_resign,
+                    'processed_period' => $run->period, 'correction_period' => $c['to'], 'm1' => $c['from'], 'ptkp' => $r->tax_status_code, 'status' => $r->status] + $c;
+            }
+        }
+
+        return $this->ok(['year' => $v['year'], 'rows' => $out]);
     }
 
     /** Process (put in the payroll of the month) or cancel chosen employees who left; the others are reported as not processed. */
@@ -510,8 +556,9 @@ class PayrollController extends HrisController
                 $posted = $e && $run && $this->payroll->results($run)->where('employee_id', $e->id)->where('status', 'Posted')->exists();
                 $why = match (true) {
                     ! $e => 'Not found or not in your data scope.',
+                    // cancel / ungenerate stay possible; process only in the 2 months after the resign month, in the same tax year
+                    $action === 'process' && ($no_ = \App\Services\Hris\Payroll\TerminatedPay::refusal($e->resign_date ? (string) $e->resign_date : null, $p)) !== null => $no_,
                     ! $e->resign_date || $e->resign_date >= $p.'-01' => 'Did not leave before '.$p.': this employee is in the Monthly Salary of the month.',
-                    substr((string) $e->resign_date, 0, 4) !== substr($p, 0, 4) => 'Resigned in '.substr((string) $e->resign_date, 0, 4).': that tax year is closed. Pay it with Mantan Pegawai.',
                     $posted => 'The salary of '.$p.' of this employee is posted. Unpost it first.',
                     default => null,
                 };

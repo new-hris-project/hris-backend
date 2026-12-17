@@ -51,6 +51,10 @@ class OtherIncomeModule extends Module
                 ->where('period', $p)->where('status', 'Posted')->exists()) {
             return ['periode' => 'This employee left on '.date('d-m-Y', strtotime($resign)).'. Process him first in Monthly Salary Terminated Employee for '.$p.', or pay with Mantan Pegawai.'];
         }
+        // after leaving only the items of the salary template of the resign month are paid (findings A2-29, 16-12-2026)
+        if ($resign !== '' && $resign < $p.'-01' && ($items = \App\Services\Hris\Payroll\TerminatedPay::items((int) $employee->id, substr($resign, 0, 10))) !== null && ! in_array($code, $items, true)) {
+            return ['kode_komponen_gaji' => "$code is not in the salary template of this employee in the resign month."];
+        }
         $paid = $this->paid((int) $employee->id, $data['periode'], $data['periode']);
 
         return $paid ? ['periode' => $paid] : [];
