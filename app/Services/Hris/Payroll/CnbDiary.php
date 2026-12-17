@@ -87,6 +87,10 @@ final class CnbDiary
         if ($to !== '' && $to < $from) {
             throw ValidationException::withMessages(['to' => ['To: not before From.']]);
         }
+        // To is the last day of a month (the user, 17-12-2026); a To that the edit keeps is not checked again
+        if ($to !== '' && ! self::monthEnd($to) && ($old === null || substr((string) ($old['to'] ?? ''), 0, 10) !== $to)) {
+            throw ValidationException::withMessages(['to' => ['To: the last day of a month ('.date('t-m-Y', strtotime($to)).').']]);
+        }
         $start = substr((string) ($employee->start_date ?: $employee->join_date), 0, 10);
         if ($start !== '' && $from < $start) {
             throw ValidationException::withMessages(['from' => ['From: not before the start date of the employee ('.date('d-m-Y', strtotime($start)).').']]);
@@ -98,6 +102,12 @@ final class CnbDiary
         if ($last !== null && substr($from, 0, 7) < $last) {
             throw ValidationException::withMessages(['from' => ['From: not before the last payroll month processed for the employee ('.date('m-Y', strtotime($last.'-01')).').']]);
         }
+    }
+
+    /** Whether a date (YYYY-MM-DD) is the last day of its month. The automatic ends (resign date, PCN Replace) are not checked. */
+    public static function monthEnd(string $date): bool
+    {
+        return $date !== '' && date('Y-m-t', strtotime($date)) === $date;
     }
 
     /** The last month with a salary result of the employee (processed or posted), YYYY-MM, or null. */
@@ -275,6 +285,9 @@ final class CnbDiary
         $now = substr((string) ($f['to'] ?? ''), 0, 10);
         if ($r->status !== 'Active') {
             throw new HrisStop(409, 'STATUS', 'Only an Active (posted) C&B Diary can be extended or closed.');
+        }
+        if (! self::monthEnd($to)) {
+            throw ValidationException::withMessages(['to' => [($action === 'close' ? 'Close on' : 'Extend to').': the last day of a month ('.date('t-m-Y', strtotime($to)).').']]);
         }
         if ($action === 'close' && ($to < $from || ($now !== '' && $to >= $now))) {
             throw ValidationException::withMessages(['to' => [$to < $from ? 'Close on: not before From ('.date('d-m-Y', strtotime($from)).').'

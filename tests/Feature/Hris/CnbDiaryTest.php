@@ -113,6 +113,8 @@ class CnbDiaryTest extends HrisTestCase
         $this->add(['amount' => ''] + $base)->assertStatus(422)->assertJsonPath('errors.amount.0', 'Amount: enter the amount (0 or more).');
         // dates: To not before From; From not before the start date of the employee
         $this->add(['to' => '2026-11-30'] + $base)->assertStatus(422)->assertJsonPath('errors.to.0', 'To: not before From.');
+        // To is the last day of a month (the user, 17-12-2026)
+        $this->add(['to' => '2027-01-15'] + $base)->assertStatus(422)->assertJsonPath('errors.to.0', 'To: the last day of a month (31-01-2027).');
         $this->add(['from' => '2026-02-01'] + $base)->assertStatus(422)->assertJsonPath('errors.from.0', 'From: not before the start date of the employee (01-03-2026).');
         // and not before the last payroll month processed for the employee
         $run = DB::connection('hris')->table('payroll_runs')->insertGetId(['type' => 'Salary', 'period' => '2026-11', 'status' => 'Processed', 'engine_version' => 'test', 'created_at' => HrisTime::now()]);
@@ -134,9 +136,13 @@ class CnbDiaryTest extends HrisTestCase
         $r = $this->posted(['code' => 'I58', 'type' => 'Not paid', 'from' => '2026-12-01', 'to' => '2027-03-31']);
         $end($r, 'close', '2026-11-30')->assertStatus(422)->assertJsonPath('errors.to.0', 'Close on: not before From (01-12-2026).');
         $end($r, 'close', '2027-04-30')->assertStatus(422);
+        // the last day of a month only; Extend needs a date (no open end) (the user, 17-12-2026)
+        $end($r, 'close', '2027-01-20')->assertStatus(422)->assertJsonPath('errors.to.0', 'Close on: the last day of a month (31-01-2027).');
+        $end($r, 'extend', '')->assertStatus(422)->assertJsonValidationErrors(['to']);
         $end($r, 'close', '2027-01-31')->assertOk()->assertJsonPath('data.was', '2027-03-31');
         $this->assertSame('2027-01-31', $this->fields($r['id'])['to']);
-        $end($r, 'extend', '2027-01-15')->assertStatus(422)->assertJsonPath('errors.to.0', 'Extend to: after the current To (31-01-2027).');
+        $end($r, 'extend', '2027-01-15')->assertStatus(422)->assertJsonPath('errors.to.0', 'Extend to: the last day of a month (31-01-2027).');
+        $end($r, 'extend', '2026-12-31')->assertStatus(422)->assertJsonPath('errors.to.0', 'Extend to: after the current To (31-01-2027).');
         $end($r, 'extend', '2027-06-30')->assertOk();
         $this->assertSame(['2027-06-30', 'Active'], [$this->fields($r['id'])['to'], $this->fields($r['id'])['status']]);
         $this->assertSame(2, DB::connection('hris')->table('audit_logs')->where('route', CnbDiary::COLLECTION)->whereIn('action', ['Close', 'Extend'])->count());
@@ -147,7 +153,7 @@ class CnbDiaryTest extends HrisTestCase
         $this->employee('E1', ['join_date' => '2026-01-01']);
         $a = $this->posted(['code' => 'I58', 'type' => 'Not paid', 'from' => '2026-12-01']);
         $b = $this->posted(['code' => 'I58', 'type' => 'Fixed amount', 'amount' => '1', 'from' => '2027-02-01']);
-        $c = $this->posted(['code' => 'I58', 'type' => 'Fixed amount', 'amount' => '1', 'from' => '2026-12-01', 'to' => '2026-12-20']);
+        $c = $this->posted(['code' => 'I58', 'type' => 'Fixed amount', 'amount' => '1', 'from' => '2026-11-01', 'to' => '2026-11-30']);
         $t = $this->api('POST', 'transactions', ['type' => '/employee_termination', 'employee_no' => 'E1', 'request_id' => (string) Str::uuid(), 'data' => [
             'tanggal_pengajuan' => '2026-12-01', 'kode_terminasi' => 'T1', 'tanggal_efektif' => '2026-12-31', 'tanggal_kerja_terakhir' => '2026-12-30']])->assertStatus(201)->json('data.id');
         $this->act($t, 'approve')->assertOk();
@@ -155,7 +161,7 @@ class CnbDiaryTest extends HrisTestCase
         $this->assertSame(['2026-12-31', 'Active'], [$this->fields($a['id'])['to'], $this->fields($a['id'])['status']]);
         // it starts after the resign date: Inactive; one that ends before stays
         $this->assertSame(['2026-12-31', 'Inactive'], [$this->fields($b['id'])['to'], $this->fields($b['id'])['status']]);
-        $this->assertSame('2026-12-20', $this->fields($c['id'])['to']);
+        $this->assertSame('2026-11-30', $this->fields($c['id'])['to']);
         $this->act($t, 'unpost', ['reason' => 'Mistake'])->assertOk();
         $this->assertSame(['', 'Active'], [$this->fields($a['id'])['to'], $this->fields($a['id'])['status']]);
         $this->assertSame(['', 'Active'], [$this->fields($b['id'])['to'], $this->fields($b['id'])['status']]);
