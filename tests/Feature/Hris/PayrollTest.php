@@ -1258,8 +1258,8 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertSame((string) Q::sub($d['final']['taxDue'], $withheld), (string) Q::n($d['pph']));
         $this->assertSame((string) Q::add($n['final']['bruto'], 2000000), (string) Q::n($d['final']['bruto']));
         $this->assertTrue($this->api('GET', 'payroll/terminated?period=2026-12&tab=res')->json('data.rows.0.processed'));
-        // a closed year is refused (Mantan Pegawai)
-        $this->api('POST', 'payroll/terminated/process', ['period' => '2027-01', 'employees' => ['E1']])->assertOk()->assertJsonPath('data.errors.0.message', fn ($m) => str_contains($m, 'Mantan Pegawai'));
+        // the third month after the resign month is refused (Mantan Pegawai)
+        $this->api('POST', 'payroll/terminated/process', ['period' => '2027-02', 'employees' => ['E1']])->assertOk()->assertJsonPath('data.errors.0.message', fn ($m) => str_contains($m, 'Mantan Pegawai'));
         // Cancel takes him out of the month again
         $this->api('POST', 'payroll/terminated/cancel', ['period' => '2026-12', 'employees' => ['E1']])->assertOk();
         $this->assertNull($result($dec));
@@ -1339,10 +1339,9 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $res = $get('&tab=res');
         $this->assertSame([['open' => 1, 'res' => 1], ['E1'], true], [$res['counts'], array_column($res['rows'], 'employee_no'), $res['rows'][0]['processed']]);
         $this->assertSame(['E6'], array_column($get()['rows'], 'employee_no'));
-        // January 2027: E1 (November) is listed but a closed tax year; February 2027: E2 is payable
+        // January 2027: E1 (November 2026) is payable, a correction of 2026 (O-21, 17-12-2026); February 2027: E2 is payable
         $jan = $this->api('GET', 'payroll/terminated?period=2027-01')->json('data.rows');
-        $this->assertSame([['E1', false]], array_map(fn ($r) => [$r['employee_no'], $r['payable']], $jan));
-        $this->assertStringContainsString('Mantan Pegawai', $jan[0]['why']);
+        $this->assertSame([['E1', true]], array_map(fn ($r) => [$r['employee_no'], $r['payable']], $jan));
         $this->assertSame(['E2'], array_column($this->api('GET', 'payroll/terminated?period=2027-02')->json('data.rows'), 'employee_no'));
         $this->api('GET', 'payroll/terminated?period=2026-12&tab=all')->assertStatus(422);
     }
@@ -1382,6 +1381,50 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertSame((string) Q::n($r['after']['pph']), (string) Q::add($r['before']['pph'], $r['difference']['pph']));
         $this->assertSame([], $this->api('GET', 'payroll/terminated/tax?year=2025')->json('data.rows'));
         $this->api('GET', 'payroll/terminated/tax?year=26')->assertStatus(422);
+    }
+
+    /** O-21/O-22/O-23 (the user, 17-12-2026): resign November 2026, paid in January 2027 by Monthly Salary Terminated Employee: the final tax
+     * of 2026 again (Pembetulan of November 2026); the difference is the PPh 21 (D04) of the slip and lowers the THP; the report by
+     * correction year gives it under 2026. */
+    public function test_a_terminated_payment_in_the_next_year_corrects_the_resign_year(): void
+    {
+        $db = DB::connection('hris');
+        foreach (['A' => [[0, 5400000, 0], [5400001, 20000000, 5], [20000001, 0, 10]], 'B' => [[0, 0, 4]]] as $cat => $rows) {
+            foreach ($rows as [$lo, $hi, $r]) {
+                $this->master('/pph_ter', "2027|$cat|$lo", ['kode_ter' => "TER $cat", 'pendapatan_mulai' => (string) $lo, 'pendapatan_akhir' => (string) $hi, 'persentase' => (string) $r]);
+            }
+        }
+        $a = $this->employee('E1', '10000000', ['join_date' => '2026-10-01']);
+        $totals = fn (int $run) => app(PayrollService::class)->totals($db->table('payroll_results')->where('run_id', $run)->where('employee_id', $a)->where('status', '<>', 'Replaced')->first());
+        $oct = $this->generate('2026-10')->assertOk()->json('data.id');
+        $this->act($oct, 'post')->assertOk();
+        $db->table('employees')->where('id', $a)->update(['employment_status' => 'Inactive', 'resign_date' => '2026-11-25', 'termination_code' => 'RSG']);
+        $nov = $this->generate('2026-11')->assertOk()->json('data.id');
+        $this->act($nov, 'post')->assertOk();
+        $n = $totals($nov);
+        $withheld = Q::add($totals($oct)['pph'], $n['pph']);
+        $db->table('transactions')->insert(['type' => '/employee_termination', 'employee_id' => $a, 'transaction_date' => '2026-11-25', 'effective_date' => '2026-11-25', 'status' => 'Posted', 'data' => '{}', 'created_at' => HrisTime::now()]);
+        $this->api('POST', 'payroll/terminated/process', ['period' => '2027-01', 'employees' => ['E1']])->assertOk()->assertJsonPath('data.errors', []);
+        $jan = (int) $db->table('payroll_runs')->where('type', 'Salary')->where('period', '2027-01')->value('id');
+        $this->api('POST', 'payroll/terminated/ungenerate', ['period' => '2027-01', 'employees' => ['E1']])->assertOk();
+        $this->income($a, '200000000', 'I12', '2027-01');
+        $this->api('POST', 'payroll/terminated/process', ['period' => '2027-01', 'employees' => ['E1']])->assertOk()->assertJsonPath('data.errors', []);
+        $d = $totals($jan);
+        $this->assertSame('200000000', (string) Q::n($d['bruto']));
+        $this->assertTrue($d['final']['refinal']);
+        $this->assertSame(['2026-10', '2026-11'], [$d['final']['from'], $d['final']['to']]);
+        $this->assertSame((string) Q::add($n['final']['bruto'], 200000000), (string) Q::n($d['final']['bruto']));
+        $this->assertSame((string) Q::sub($d['final']['taxDue'], $withheld), (string) Q::n($d['pph']));
+        $this->assertTrue(Q::pos($d['pph']));
+        // O-22: the difference is the D04 line of the slip and lowers the take-home pay
+        $rid = (int) $db->table('payroll_results')->where('run_id', $jan)->where('employee_id', $a)->where('status', '<>', 'Replaced')->value('id');
+        $slip = collect($this->api('GET', "payroll/runs/$jan/results/$rid")->assertOk()->json('data.slip'))->keyBy('item');
+        $this->assertSame((string) Q::n($d['pph']), (string) Q::n($slip['D04']['amount']));
+        $this->assertSame((string) Q::sub(200000000, $d['pph']), (string) Q::n($d['thp']));
+        // O-23: under 2026 by correction year, not by processed year; under 2027 by processed year
+        $this->assertSame([['2027-01', '2026-11']], array_map(fn ($r) => [$r['processed_period'], $r['correction_period']], $this->api('GET', 'payroll/terminated/tax?year=2026&by=correction')->assertOk()->json('data.rows')));
+        $this->assertSame([], $this->api('GET', 'payroll/terminated/tax?year=2026')->json('data.rows'));
+        $this->assertCount(1, $this->api('GET', 'payroll/terminated/tax?year=2027')->json('data.rows'));
     }
 
     /** A move to another company in the group (also without a PCN, as in imported history): the old one gives the final tax, the new one starts again (the user, 08-12-2026). */

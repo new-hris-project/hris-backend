@@ -1109,37 +1109,73 @@ class Engine
     private function afterLeaving(array $e, string $p, array $x, string $resign, bool $death): array
     {
         $year = substr($p, 0, 4);
-        if (substr($resign, 0, 4) !== $year) {
-            throw new \App\Http\Controllers\Hris\HrisStop(422, 'YEAR', 'Resigned in '.substr($resign, 0, 4).': that tax year is closed. Pay it with Mantan Pegawai.');
-        }
-        $first = $this->taxFirst($e, $resign);
-        $last = (int) substr($resign, 5, 2);
-        $months = [];
-        for ($k = $first; $k <= $last; $k++) {
-            $months[] = $this->paidMonth($e, sprintf('%s-%02d', $year, $k), null);
-        }
         $after = Q::n($x['bruto']);
         $withheld = Q::n(0);
-        for ($k = $last + 1; $k < (int) substr($p, 5, 2); $k++) {
-            $q = sprintf('%s-%02d', $year, $k);
-            $r = $this->data->posted($e['id'], $q);
-            $thr = $this->data->thr($e['id'], $q, true, false);
-            $after = Q::add($after, $r['bruto'] ?? 0, $thr['amount']);
-            $withheld = Q::add($withheld, $r['pph'] ?? 0, $thr['tax']);
+        if (substr($resign, 0, 4) !== $year) {
+            // paid in the next year (resign Nov/Dec, paid Jan/Feb): still a correction (Pembetulan) of the 1721-A1 of the resign year
+            // (the user, O-21 17-12-2026); the payments of this year before $p count too, and the resign year is read on its own
+            for ($k = 1; $k < (int) substr($p, 5, 2); $k++) {
+                [$after, $withheld] = $this->paidAfter((int) $e['id'], sprintf('%s-%02d', $year, $k), $after, $withheld);
+            }
+            $old = new self(app(PayrollData::class)->load([(int) $e['id']], substr($resign, 0, 4)));
+            $final = $old->resignFinal(null, (int) $e['id'], $resign, $after, $withheld, null, null);
+        } else {
+            $final = $this->resignFinal($e, (int) $e['id'], $resign, $after, $withheld, $p, $death);
         }
-        $count = $this->data->taxMonths($e, (int) $year, $first, $last, array_column($months, 'bruto'));
-        // the payment is the last row (yearly counts the tax of every row before it as withheld)
-        $n = count($months) - 1;
-        $months[$n]['ter'] = Q::add($months[$n]['ter'], $withheld);
-        $months[] = ['bruto' => $after, 'iur' => Q::n(0), 'ter' => Q::n(0)];
-        $spt = $this->data->lastSpt($e['id']);
-        $f = $this->data->tax->yearly($months, $count, $this->data->taxStatus($e['id'], $resign), $death ? 'Death' : 'Resign', $spt['net'], $spt['tax']);
         $x['terMonthly'] = $x['pph'];
-        $x['pph'] = $f['last'];
-        $x['final'] = ['reason' => $death ? 'Death' : 'Resign', 'refinal' => true, 'from' => sprintf('%s-%02d', $year, $first), 'to' => $resign] + $f;
+        // the difference of the final tax (kurang bayar +, lebih bayar -) is the PPh 21 (D04) of this payment: it lowers or raises the THP (O-22)
+        $x['pph'] = $final['last'];
+        $x['final'] = $final;
         $this->pay($x);
 
         return $x;
+    }
+
+    /** The posted salary and THR of month $q after leaving, added to the income and the tax withheld after the resign month. */
+    private function paidAfter(int $id, string $q, BigRational $after, BigRational $withheld): array
+    {
+        $r = $this->data->posted($id, $q);
+        $thr = $this->data->thr($id, $q, true, false);
+
+        return [Q::add($after, $r['bruto'] ?? 0, $thr['amount']), Q::add($withheld, $r['pph'] ?? 0, $thr['tax'])];
+    }
+
+    /**
+     * The final tax of the resign year again (Monthly Salary Terminated Employee): the months from the first month to the resign month
+     * $resign (Y-m) as paid, and $after (paid after leaving, this payment included) as income of the resign month; $withheld and the
+     * months of the resign year after it up to the month before $p (null: up to December) count as withheld. The data of this engine must
+     * hold the resign year. $e null: the employee of the resign month.
+     */
+    public function resignFinal(?array $e, int $id, string $resign, BigRational $after, BigRational $withheld, ?string $p, ?bool $death): array
+    {
+        $year = substr($resign, 0, 4);
+        $before = $this->month;
+        $this->month = $this->month !== '' ? $this->month : $resign;
+        try {
+            $e ??= $this->data->employee($id, $resign);
+            $death ??= (bool) ($this->data->termination($id, $year)['death'] ?? false);
+            $first = $this->taxFirst($e, $resign);
+            $last = (int) substr($resign, 5, 2);
+            $months = [];
+            for ($k = $first; $k <= $last; $k++) {
+                $months[] = $this->paidMonth($e, sprintf('%s-%02d', $year, $k), null);
+            }
+            $to = $p !== null && substr($p, 0, 4) === $year ? (int) substr($p, 5, 2) : 13;
+            for ($k = $last + 1; $k < $to; $k++) {
+                [$after, $withheld] = $this->paidAfter($id, sprintf('%s-%02d', $year, $k), $after, $withheld);
+            }
+            $count = $this->data->taxMonths($e, (int) $year, $first, $last, array_column($months, 'bruto'));
+            // the payment is the last row (yearly counts the tax of every row before it as withheld)
+            $n = count($months) - 1;
+            $months[$n]['ter'] = Q::add($months[$n]['ter'], $withheld);
+            $months[] = ['bruto' => $after, 'iur' => Q::n(0), 'ter' => Q::n(0)];
+            $spt = $this->data->lastSpt($id);
+            $f = $this->data->tax->yearly($months, $count, $this->data->taxStatus($id, $resign), $death ? 'Death' : 'Resign', $spt['net'], $spt['tax']);
+
+            return ['reason' => $death ? 'Death' : 'Resign', 'refinal' => true, 'from' => sprintf('%s-%02d', $year, $first), 'to' => $resign] + $f;
+        } finally {
+            $this->month = $before;
+        }
     }
 
     /**

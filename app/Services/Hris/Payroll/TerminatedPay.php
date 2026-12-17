@@ -10,7 +10,8 @@ use Illuminate\Support\Facades\DB;
  *  - an employee is shown only in the 2 months after the resign month (resign August: September and October), never in the
  *    resign month itself;
  *  - the salary items paid are the items of the salary template of the employee in the resign month;
- *  - the payment adds to the bruto of the resign month: the final tax of the year is calculated again (1721-A1 Pembetulan).
+ *  - the payment adds to the bruto of the resign month: the final tax of the resign year is calculated again (1721-A1 Pembetulan),
+ *    also when it is paid in January or February of the next year (O-21, 17-12-2026).
  */
 final class TerminatedPay
 {
@@ -59,9 +60,7 @@ final class TerminatedPay
         if (! in_array($p, $months, true)) {
             return 'Resigned in '.substr($resign, 0, 7).': can be paid here only in '.implode(' or ', $months).'. Pay it with Mantan Pegawai.';
         }
-        if (substr($resign, 0, 4) !== substr($p, 0, 4)) {
-            return 'Resigned in '.substr($resign, 0, 4).': that tax year is closed. Pay it with Mantan Pegawai.';
-        }
+        // resign Nov/Dec paid in Jan/Feb of the next year: a correction (Pembetulan) of the resign year (the user, O-21 17-12-2026)
 
         return null;
     }

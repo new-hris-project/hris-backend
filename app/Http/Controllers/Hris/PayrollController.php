@@ -510,10 +510,14 @@ class PayrollController extends HrisController
      */
     public function terminatedTax(Request $request)
     {
-        $v = $request->validate(['year' => ['required', 'regex:/^(19|20)\d\d$/']]);
-        $this->allow($request, self::TERMINATED, $this->schema->menus(self::TERMINATED)['open']);
+        // by = processed: the payments processed in the year (Monthly Salary Terminated Employee); by = correction: the payments that
+        // correct the year, also those paid in January / February of the next year (PPh21 Final and e-Bupot A1; the user, O-23 17-12-2026)
+        $v = $request->validate(['year' => ['required', 'regex:/^(19|20)\d\d$/'], 'by' => ['nullable', 'in:processed,correction']]);
+        $this->allow($request, self::TERMINATED, array_merge($this->schema->menus(self::TERMINATED)['open'], $this->schema->menus(self::FINAL)['open']));
+        $byCorrection = ($v['by'] ?? 'processed') === 'correction';
         $out = [];
-        $runs = $this->db()->table('payroll_runs')->where('type', 'Salary')->where('period', 'like', $v['year'].'-%')->orderBy('period')->get();
+        $runs = $this->db()->table('payroll_runs')->where('type', 'Salary')->whereBetween('period', [$v['year'].'-01', $byCorrection ? ((int) $v['year'] + 1).'-'.sprintf('%02d', \App\Services\Hris\Payroll\TerminatedPay::MONTHS) : $v['year'].'-12'])
+            ->orderBy('period')->get();
         foreach ($runs as $run) {
             $marks = $this->db()->table('transactions')->where('type', self::TERMINATED)->where('status', 'Posted')->where('period', $run->period)->pluck('employee_id')->all();
             if (! $marks) {
@@ -524,7 +528,7 @@ class PayrollController extends HrisController
                 ->orderBy('e.employee_no')->get(['payroll_results.*', 'e.employee_no', 'e.full_name', 'e.resign_date as e_resign', 'e.company_code as e_company']);
             foreach ($rows as $r) {
                 $c = \App\Services\Hris\Payroll\TerminatedPay::correction($this->payroll->totals($r));
-                if ($c === null) {
+                if ($c === null || ($byCorrection && ! str_starts_with((string) $c['to'], $v['year']))) {
                     continue;
                 }
                 $out[] = ['employee_no' => $r->employee_no, 'full_name' => $r->full_name, 'company_code' => $r->company_code ?: $r->e_company, 'resign_date' => $r->e_resign,
