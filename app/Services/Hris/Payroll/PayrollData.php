@@ -1473,8 +1473,10 @@ class PayrollData
                     $level = $this->master('/tingkat_peringatan', (string) $t->reason_code);
                     if ($level && $t->effective_date) {
                         // the first month of the deduction chosen on the violation (the user, 13-12-2026); older records: by the issue date
+                        // items: the salary items the level deducts (Disciplinary Setup, the user, 16-12-2026); empty = the Payroll Policy (TP / IK)
                         $add('warnings', ['from' => $t->effective_date, 'to' => $t->effective_to, 'pct' => $level['potongan_tp'] ?? 0, 'months' => (int) ($level['potongan_bulan'] ?? 0),
-                            'start' => (string) ($opened($t, 'data')['periode_potongan'] ?? '')]);
+                            'start' => (string) ($opened($t, 'data')['periode_potongan'] ?? ''),
+                            'items' => array_values(array_filter(array_map('trim', explode(',', (string) ($level['potongan_items'] ?? ''))), fn ($c) => $c !== ''))]);
                     }
                     break;
                 default:

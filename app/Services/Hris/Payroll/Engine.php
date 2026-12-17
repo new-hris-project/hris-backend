@@ -316,6 +316,7 @@ class Engine
             $comp[] = [$code, $this->data->isDeduction($code) ? $amount->negated() : $amount];
         }
         $x = ['basic' => Q::round(Q::mul($e['basic'], Q::add($plan['now'], $plan['carry']))), 'comp' => $comp];
+        $this->warningCut($e, $p, $x);
         $this->totals($x);
         $x['ptkp'] = $this->data->taxStatus($e['id'], $this->month);
         $x['cat'] = Tax::category($x['ptkp']);
@@ -466,7 +467,46 @@ class Engine
         return $rules->allowance($year, $from, $e['resign'],
             fn (string $p) => $this->data->allowanceBase($e, $code, $p),
             fn (string $p) => $this->data->allowanceRate($e, $p, $second ? 'ik' : 'tp'),
-            fn (string $p) => $second && $rules->policy['sp_apply'] === 'First item only' ? 0 : $rules->warning($this->data->warnings($e['id']), $p));
+            fn (string $p) => $rules->warning($this->warningsOf($e['id'], $code), $p));
+    }
+
+    /**
+     * The posted warning letters that deduct salary item $code. A level with its own Deducted Salary Items (Disciplinary Setup, the
+     * user, 16-12-2026) deducts only those items; a level without them keeps the Payroll Policy: the performance allowance, and the
+     * second item unless the policy says "First item only" (as before).
+     */
+    private function warningsOf(int $id, string $code): array
+    {
+        $rules = $this->data->rules;
+
+        return array_values(array_filter($this->data->warnings($id), fn ($v) => ! empty($v['items'])
+            ? in_array($code, $v['items'], true)
+            : ! ($code === $rules->ik && $rules->policy['sp_apply'] === 'First item only')));
+    }
+
+    /**
+     * A warning letter whose level deducts other salary items than the performance allowance (e.g. the basic salary, or allowance A +
+     * B): the amount of the month of such an item is lowered by the deduction % of the letter, in the months of the deduction (the
+     * same months as the performance allowance). The performance allowance itself stays in allowance().
+     */
+    private function warningCut(array $e, string $p, array &$x): void
+    {
+        $rules = $this->data->rules;
+        if (! array_filter($this->data->warnings($e['id']), fn ($v) => ! empty($v['items']))) {
+            return;
+        }
+        $basic = config('hris.basic_items');
+        $lower = fn (array $letters, BigRational $amount) => Q::sub($amount, Q::round(Q::pct($amount, Q::max(0, Q::min(100, $rules->warning($letters, $p))))));
+        // the basic salary: a level that lists one of the basic salary items (I01 / GP / KG003)
+        $letters = array_values(array_filter($this->data->warnings($e['id']), fn ($v) => array_intersect($basic, $v['items'] ?? []) !== []));
+        if ($letters && Q::pos($x['basic'])) {
+            $x['basic'] = $lower($letters, $x['basic']);
+        }
+        foreach ($x['comp'] as $i => [$code, $amount]) {
+            if (! in_array($code, [$rules->tp, $rules->ik], true) && ! in_array($code, $basic, true) && Q::pos($amount) && ! $this->data->isDeduction((string) $code)) {
+                $x['comp'][$i][1] = $lower(array_values(array_filter($this->data->warnings($e['id']), fn ($v) => in_array((string) $code, $v['items'] ?? [], true))), $amount);
+            }
+        }
     }
 
     /**

@@ -129,6 +129,7 @@ class MasterController extends HrisController
             $key = $this->key($c, $data);
             $this->salaryItem($name, $data, $key);
             WageType::check($name, $data, $key, $v['status'] ?? 'Active');
+            \App\Services\Hris\Transactions\ViolationModule::checkLevel($name, $data);
             $data = $this->pphTemplateNew($name, $data);
             $cols = $this->columns($name, $c, $data, $key);
             $this->noOverlap($name, $data, 0, $v['status'] ?? 'Active');
@@ -162,6 +163,7 @@ class MasterController extends HrisController
             $this->inScope($me, $c, $data);
             $this->salaryItem($name, $data, (string) $row->record_key);
             WageType::check($name, $data, (string) $row->record_key, $v['status'], $old);
+            \App\Services\Hris\Transactions\ViolationModule::checkLevel($name, $data, $old);
             $this->pphTemplateKept($name, $data, $old);
             foreach ($c['key'] as $k) {
                 if ((string) ($data[$k] ?? '') !== (string) ($old[$k] ?? '')) {

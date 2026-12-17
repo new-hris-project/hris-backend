@@ -155,6 +155,30 @@ class ViolationModule extends Module
         return [$start, $to];
     }
 
+    /**
+     * Violation Level › Deducted Salary Items (the user, 16-12-2026): one or more income items of the Salary Item master that the
+     * deduction % lowers (e.g. the basic salary, or allowance A + B); empty = the Payroll Policy (the performance allowance).
+     * A deduction item or an item that does not lower pay is refused.
+     */
+    public static function checkLevel(string $name, array $data, array $old = []): void
+    {
+        $items = array_values(array_filter(array_map('trim', explode(',', (string) ($data['potongan_items'] ?? ''))), fn ($c) => $c !== ''));
+        if ($name !== '/tingkat_peringatan' || $items === []) {
+            return;
+        }
+        $found = DB::connection('hris')->table('master_records')->where('collection', '/komponen_gaji')->where('status', 'Active')
+            ->whereIn('record_key', $items)->get(['record_key', 'data'])->mapWithKeys(fn ($m) => [$m->record_key => json_decode((string) $m->data, true) ?: []]);
+        foreach ($items as $code) {
+            if (($found[$code]['iod'] ?? '') === 'Deduction') {
+                throw \Illuminate\Validation\ValidationException::withMessages(['potongan_items' => ["$code is a deduction item: choose income items only."]]);
+            }
+        }
+        $pct = $data['potongan_tp'] ?? $old['potongan_tp'] ?? '';
+        if ($pct === '' || $pct === null || (float) $pct <= 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['potongan_items' => ['Fill Allowance Deduction (%) first: the deducted salary items use that percentage.']]);
+        }
+    }
+
     /** The first payroll month of the deduction: issued on or after the cut-off day = the next month. */
     public function firstMonth(string $issued): string
     {
