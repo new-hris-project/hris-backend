@@ -95,6 +95,32 @@ class UatPcnTest extends HrisTestCase
         $this->assertSame('The PCN Number has at most 6 characters (Personnel Policy).', $this->refused($this->pcn('Free', ['after' => 'J2'], number: 'AB12345'), 'number'));
         $this->assertSame('Use letters and digits (and / . _ -) only.', $this->refused($this->pcn('Free', ['after' => 'J2'], number: 'AB*12'), 'number'));
         $this->pcn('Free', ['after' => 'J2'], number: 'AB1234')->assertStatus(201)->assertJsonPath('data.number', 'AB1234');
+        // the letters and / . _ - are kept as typed (full check 18-12-2026, U-27: the screen kept only the digits)
+        $this->employee('E2');
+        $this->pcn('Free', ['after' => 'J2'], 'E2', number: 'P/1.a-')->assertStatus(201)->assertJsonPath('data.number', 'P/1.a-');
+    }
+
+    /** U-28 (full check 18-12-2026): From - To of the PCN list reads the effective date, the entry date (Jakarta) or either. */
+    public function test_the_list_period_reads_the_effective_date_the_entry_date_or_either(): void
+    {
+        $db = DB::connection('hris')->table('transactions');
+        $e = (int) DB::connection('hris')->table('employees')->where('employee_no', 'E1')->value('id');
+        foreach ([['N-JAN', '2027-01-01', '2026-12-18 07:28:52'], ['N-DEC', '2026-12-10', '2026-11-20 10:00:00'], ['N-LATE', '2026-11-05', '2026-11-30 18:00:00'], ['N-NOV', '2026-11-03', '2026-11-30 16:59:59']] as [$no, $date, $at]) {
+            $db->insert(['type' => '/employee_movement', 'number' => $no, 'employee_id' => $e, 'transaction_date' => $date, 'effective_date' => $date, 'status' => 'Open', 'data' => '{}', 'created_at' => $at]);
+        }
+        // a migrated PCN of 2019, written in December: its entry date does not count
+        $db->insert(['type' => '/employee_movement', 'number' => 'N-OLD', 'employee_id' => $e, 'transaction_date' => '2019-03-01', 'effective_date' => '2019-03-01', 'status' => 'Posted',
+            'data' => '{}', 'is_historical' => true, 'created_at' => '2026-12-05 03:00:00']);
+        $list = fn (string $by) => collect($this->api('GET', 'transactions?type=/employee_movement&date_from=2026-12-01&date_to=2026-12-31&counts=1'.($by === '' ? '' : '&date_by='.$by))
+            ->assertOk()->json('data.rows'))->pluck('number')->sort()->values()->all();
+        // the default stays the transaction (effective) date, as on every other list
+        $this->assertSame(['N-DEC'], $list(''));
+        $this->assertSame(['N-DEC'], $list('effective'));
+        // entered on 18-12 for 1 January; entered at 01:00 on 1 December in Jakarta (18:00 UTC on 30 November); not 23:59 on 30 November
+        $this->assertSame(['N-JAN', 'N-LATE'], $list('entry'));
+        $this->assertSame(['N-DEC', 'N-JAN', 'N-LATE'], $list('either'));
+        $this->api('GET', 'transactions?type=/employee_movement&date_from=2026-12-01&date_by=entry&counts=1')->assertOk()->assertJsonPath('data.total', 2);
+        $this->api('GET', 'transactions?type=/employee_movement&date_by=posted')->assertStatus(422);
     }
 
     public function test_a_pcn_without_a_change_and_the_rules_of_the_type_are_refused_on_save(): void

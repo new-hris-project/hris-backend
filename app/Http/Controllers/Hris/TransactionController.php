@@ -83,6 +83,8 @@ class TransactionController extends HrisController
             'period' => ['nullable', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'date_from' => ['nullable', 'date_format:Y-m-d'],
             'date_to' => ['nullable', 'date_format:Y-m-d'],
+            // which date From - To reads: the transaction (effective) date, the entry date or either (dateRange)
+            'date_by' => ['nullable', 'in:effective,entry,either'],
             'with_data' => ['nullable', 'in:1'],
             'sort' => ['nullable', 'string', 'max:300'],
             'page' => ['nullable', 'integer', 'between:1,100000'],
@@ -102,13 +104,12 @@ class TransactionController extends HrisController
         $limit = (int) ($v['limit'] ?? 50);
         $q = $this->scope->transactions($this->user($request))->where('transactions.type', $v['type'])
             ->when($v['period'] ?? null, fn ($q, $x) => $q->where('transactions.period', $x))
-            ->when($v['date_from'] ?? null, fn ($q, $x) => $q->where('transactions.transaction_date', '>=', $x))
-            ->when($v['date_to'] ?? null, fn ($q, $x) => $q->where('transactions.transaction_date', '<=', $x))
             // the records of one employee (for example in self service): exact and indexed, much lighter than a search
             ->when($v['employee_no'] ?? null, fn ($q, $x) => $q->whereIn('employees.employee_no', explode(',', $x)))
             ->when($v['item_code'] ?? null, fn ($q, $x) => $q->whereExists(fn ($l) => $l->from('transaction_lines')->whereColumn('transaction_lines.transaction_id', 'transactions.id')->where('transaction_lines.item_code', $x)))
             ->when($v['employee_status'] ?? null, fn ($q, $x) => $q->where('employees.employment_status', $x));
         self::scheduleStatus($q, $v['schedule_status'] ?? null);
+        self::dateRange($q, $v['date_from'] ?? null, $v['date_to'] ?? null, $v['date_by'] ?? 'effective');
         if (($v['search'] ?? '') !== '') {
             $like = '%'.addcslashes($v['search'], '%_\\').'%';
             // also the code and the name of the master in reason_code, e.g. the loan type of a loan ("motor" finds L03 PINJAMAN MOTOR; UAT 09-12-2026)
@@ -147,6 +148,30 @@ class TransactionController extends HrisController
         }
 
         return $this->ok(['total' => $total, 'rows' => $rows] + ($counts ? ['counts' => $counts] : []) + (isset($v['items']) ? ['items' => $this->itemsOf($request, $v['type'])] : []));
+    }
+
+    /**
+     * From - To of a list (full check 18-12-2026, U-28): "effective" = the transaction date (the effective date of a PCN), "entry" =
+     * the day it was entered (created_at in the time of Jakarta), "either" = one of both. A PCN entered in December for 1 January is
+     * then in the list of December and of January. A migrated record (is_historical) has no entry date of its own (on 3388 all were
+     * written in December 2026), so only its transaction date counts.
+     */
+    private static function dateRange($q, ?string $from, ?string $to, string $by): void
+    {
+        if ($from === null && $to === null) {
+            return;
+        }
+        $tz = new \DateTimeZone(config('app.display_timezone', 'Asia/Jakarta'));
+        $utc = fn (string $day) => (new \DateTimeImmutable($day.' 00:00:00', $tz))->setTimezone(new \DateTimeZone(config('app.timezone', 'UTC')))->format('Y-m-d H:i:s');
+        $effective = fn ($w) => $w->when($from, fn ($w, $x) => $w->where('transactions.transaction_date', '>=', $x))
+            ->when($to, fn ($w, $x) => $w->where('transactions.transaction_date', '<=', $x));
+        $entry = fn ($w) => $w->where('transactions.is_historical', false)->when($from, fn ($w, $x) => $w->where('transactions.created_at', '>=', $utc($x)))
+            ->when($to, fn ($w, $x) => $w->where('transactions.created_at', '<', $utc(date('Y-m-d', strtotime($x.' +1 day')))));
+        match ($by) {
+            'entry' => $q->where($entry),
+            'either' => $q->where(fn ($w) => $w->where($effective)->orWhere($entry)),
+            default => $effective($q),
+        };
     }
 
     /** A schedule in force today: posted, started and not ended (the user, 16-12-2026); not active = every other record (ended, not started, not posted). */
