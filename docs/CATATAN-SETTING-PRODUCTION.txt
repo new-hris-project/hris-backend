@@ -401,3 +401,8 @@ Aplikasi dan email yang dikirimnya:
     - SEBELUM 1 Januari: uji medical:generate 2027 dan cuti:generate 2027 lewat perintah (bukan tombol) di server uji. Versi
       tombol sudah diuji 12-12-2026, versi perintah/cron belum.
     - Cek sesudah naik: jalankan sekali php artisan hris:ess-pull, lalu lihat tabel ess_links (state posted; error = cek kolom message).
+    - Tombol "Take from ESS" (tim Evan, 18-12-2026) di Schedule Leave & Absence (hak Add) dan ESS Medical Claims (hak Post)
+      menjalankan hris:ess-pull yang sama saat itu juga, tanpa menunggu 5 menit. Cron tetap jalan; tombol dan cron memakai satu
+      kunci (cache file, nama hris-ess-pull), jadi tidak ada yang ditarik dua kali. Tombol butuh setting yang sama: HRIS_ESS=on,
+      HRIS_ESS_USER, HRIS_ESS_API_URL, HRIS_ESS_SERVICE_KEY. Kalau salah satu kosong, tombol menampilkan nama setting yang kurang.
+      Folder storage/framework/cache hris-backend harus bisa ditulis oleh proses web DAN proses cron (user yang sama).

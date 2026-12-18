@@ -145,6 +145,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **payroll,pcn:** A4-11..A4-21 - payroll order per employee; PCN Type before proposed changes; Work Location Start Date rules; allowances from the work location date; scheduled PCN read by payroll (payroll location, criteria, schedule, KPP/BPJS/PPh template); posted PCN keeps its effects table
 - **time:** upload the First In And Last Out file of the attendance machine as it is
 - **business-trip:** Mobil Pool, pool car requests from mobile ESS processed by Office Management
+- **ess:** Take from ESS button runs the ESS pull now
 
 ### Changed
 
