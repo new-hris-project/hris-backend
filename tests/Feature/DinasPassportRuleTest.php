@@ -14,6 +14,7 @@ class DinasPassportRuleTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        app()->setLocale('en');
         config(['database.default' => 'no_database', 'database.connections' => []]);
     }
 

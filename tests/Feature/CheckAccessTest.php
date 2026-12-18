@@ -148,12 +148,12 @@ class CheckAccessTest extends TestCase
         }
     }
 
-    public function test_revise_medical_accepts_the_revise_key_or_the_approve_key(): void
+    public function test_revise_medical_accepts_the_revise_approve_or_request_edit_key(): void
     {
         $map = require base_path('config/access_routes.php');
 
         $this->assertEqualsCanonicalizing(
-            ['hris_web.ess.ess_medical_claim.revise', 'hris_web.ess.ess_medical_claim.approve'],
+            ['hris_web.ess.ess_medical_claim.revise', 'hris_web.ess.ess_medical_claim.approve', 'hris_web.ess.ess_medical_request.edit'],
             (array) $map['PUT revise_medical']
         );
     }

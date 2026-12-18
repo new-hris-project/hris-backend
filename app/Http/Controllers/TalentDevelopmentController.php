@@ -24,6 +24,15 @@ class TalentDevelopmentController extends BaseController
 
     private const MAX_TARGETS = 50;
 
+    /** GET talent_development_file/{id}?actual=<entry id>&n=<index>: a photo of a progress entry, made in mobile ESS. */
+    public function file(Request $request, $id)
+    {
+        $actual = \App\Models\TrnTalentDevelopmentActualModel::where('id', (string) $request->query('actual', ''))
+            ->whereHas('tdTarget', fn ($q) => $q->where('talent_development_id', $id))->first();
+
+        return $this->stored_file($actual?->tdActualFiles->values()->get((int) $request->query('n'))?->file_path);
+    }
+
     // GET talent_development?page&limit&text&status=active|canceled|all
     public function index(Request $request)
     {

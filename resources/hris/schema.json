@@ -801,9 +801,14 @@
     },
     "levels_above_requester": {
      "type": "num",
-     "required": true
+     "required": false
     },
     "lowest_requester_group": {
+     "type": "ref",
+     "ref": "/jl_group",
+     "required": true
+    },
+    "lowest_approver_group": {
      "type": "ref",
      "ref": "/jl_group",
      "required": true
@@ -815,6 +820,42 @@
    },
    "extra": [
     "perusahaan"
+   ],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/ptk_verification": {
+   "title": "PTK Verification",
+   "menus": {
+    "open": [
+     "/ptk_verification"
+    ],
+    "edit": [
+     "/ptk_verification"
+    ]
+   },
+   "key": [
+    "kode_lokasi",
+    "nik"
+   ],
+   "fields": {
+    "kode_lokasi": {
+     "type": "ref",
+     "required": true,
+     "ref": "/lokasi"
+    },
+    "nik": {
+     "type": "emp",
+     "required": true
+    }
+   },
+   "extra": [
+    "nama_lokasi",
+    "nama"
    ],
    "name": null,
    "parent": null,

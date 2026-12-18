@@ -64,7 +64,7 @@ Nama endpoint dan field memakai bahasa Inggris; penjelasan memakai bahasa Indone
 |---|---|---|
 | GET | `/employees/{employee_no}` | Satu karyawan |
 | POST | `/employees/batch` | Banyak NIK sekaligus. Body `{ "employee_no": ["..", ".."] }`, maksimal 500. NIK yang tidak ada dikembalikan di `meta.not_found`. |
-| GET | `/employees` | Cari dan filter: `q`, `company_code`, `location_code`, `department_code`, `position_code`, `job_title_code`, `job_level_code`, `employee_type_code`, `status=active\|inactive\|all` (bawaan `active`), `updated_since`, paging |
+| GET | `/employees` | Cari dan filter: `q`, `company_code`, `location_code`, `department_code`, `position_code`, `job_title_code`, `job_level_code`, `employee_type_code`, `status=active\|inactive\|all` (bawaan `active`), `updated_since`, `employee_no=a,b` (daftar NIK, maks. 500; 17-12-2026), paging |
 | GET | `/employees/{employee_no}/status` | Ringan, untuk login api-users-new |
 | GET | `/employees/{employee_no}/superiors` | Atasan 1 dan 2 (approval ESS) |
 | GET | `/employees/{employee_no}/subordinates?level=1\|2` | Bawahan (MSS) |
@@ -154,6 +154,7 @@ Semua master memakai bentuk yang sama.
 | GET | `/masters` | Daftar master yang tersedia: `name`, `updated_at` (untuk cache) |
 | GET | `/masters/{name}?active=1&updated_since=&page=` | Isi master |
 | GET | `/masters/{name}/{code}` | Satu record |
+| GET | `/masters-bundle?names=a,b[&codes=X,Y]` | Beberapa master sekaligus, semua baris tanpa paging: `{data: {a: [baris], b: [baris]}}` (maks. 30 master). `codes` = hanya kode itu (maks. 500). Hak per master sama dengan `/masters/{name}` (tim Evan, 17-12-2026) |
 
 Isi satu record master: `code` (string), `name` (string), `active` (boolean), `updated_at` (datetime), ditambah field khusus per master (`attributes`, objek). Contoh `cities`: `attributes.province_code`, `attributes.is_big_city` (pengganti `is_kota_besar`), `attributes.show_regional` (pengganti `tampil_regional`).
 
@@ -176,6 +177,7 @@ Isi satu record master: `code` (string), `name` (string), `active` (boolean), `u
 | `mst_kop_surat` + `mst_logo_perusahaan` (tim Evan, 12-12-2026) | `letterheads`: code = kode perusahaan; attributes `kota_alamat_1`, `alamat_1`, `kota_alamat_2`, `alamat_2`, `show_alamat_di_kop` (Yes/No), `logo` (data URI, kosong = tanpa logo). Koleksi `/kop_surat`; `districts` = koleksi `/kecamatan` (`parent_code` = kode kota). Keduanya diubah HR di Recruitment › Configuration › Letterhead & District; isi awal `database/full-api/recruitment-letterhead-district-from-hr-master.sql`. |
 | `trn_cutoff_period` | `payroll-cutoffs?year=` |
 | `mst_talent_request_rule` | `ptk-rules` |
+| — (baru 17-12-2026) | `ptk-verifiers` (kode = `<lokasi>|<NIK>`; `attributes.kode_lokasi`, `attributes.nik`) |
 
 **Master payroll (scope `masters.payroll`, dibuat tim Evan 12-12-2026, untuk C&B portal):** `bpjs-employment`, `bpjs-health`, `bpjs-employment-npp`, `bpjs-health-npp`, `salary-templates`, `salary-criteria`, `salary-item-groups`, `tax-templates`, `tax-ter-rates`, `ptkp`, `job-allowance-rates`, `minimum-wages`. Nominal ikut dikirim; nilai yang disegel kunci gaji (`s1:...`) tidak. `masters.read` saja tidak membuka master ini.
 
@@ -189,7 +191,7 @@ Master kecil dari `hr_master_2026` (`mst_kop_surat`, `mst_tipe_ptkp`, `mst_termi
 |---|---|---|
 | GET | `/org/structure?company_code=` | Pohon SO |
 | GET | `/org/slots?department_code=&position_code=&vacant=1&under=` | Slot dan pemegangnya. `vacant=1` untuk PTK. `under=<so_detail_id>` untuk daftar recruiter (slot di bawah `recruiter_root_so_detail_id`). |
-| — | (tidak ada `ptk-approvers`) | Approver PTK tetap dihitung aplikasi rekrutmen seperti sebelumnya (Evan, 11-12-2026). HRIS memberi datanya: `masters/ptk-rules` (`attributes.approvers_needed`, `levels_above_requester`, `lowest_requester_group`), `org/slots` dan `employees`. |
+| — | (tidak ada `ptk-approvers`) | Approver PTK tetap dihitung aplikasi rekrutmen seperti sebelumnya (Evan, 11-12-2026). HRIS memberi datanya: `masters/ptk-rules` (`attributes.approvers_needed`, `lowest_requester_group`, `lowest_approver_group`; sejak 17-12-2026 `levels_above_requester` tidak dipakai lagi), `org/slots` dan `employees`. |
 | GET | `/org/report-to?employee_no=` | Report-to menurut SO |
 | GET | `/org/role-holders?role=` | Pemegang peran. Bentuk sama dengan `hris-ess/role-holders` yang sudah ada. Kunci penyetuju (`ess.leave.unpaid_approve`, 12-12-2026) wajib `&employee_no=`: hanya pemegang hak yang data scope-nya mencakup karyawan itu; tanpa `employee_no` = daftar kosong. |
 

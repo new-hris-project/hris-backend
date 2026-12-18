@@ -246,6 +246,8 @@ class DinasCancellationService
         $service->event($row, $round, $status === 'completed' ? 'cancel_completed' : 'cancel_rejected', $by, $reason);
         if ($request->id_cancellation !== null) {
             $this->continue_trip_cancellation($request, $status, $reason, $by);
+        } elseif ((string) $request->requested_by !== $by) {
+            app(DinasNotificationService::class)->supplier_answered($round, (int) $request->id, (string) $request->requested_by, $status === 'completed', $reason);
         }
 
         return $request;

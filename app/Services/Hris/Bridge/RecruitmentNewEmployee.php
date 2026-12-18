@@ -131,7 +131,10 @@ class RecruitmentNewEmployee
         // the PPh template: the one payroll's criteria picked (its code or name), else the default template, as the old api-hris
         // filled it from its mapping; the KPP is mapped again when the employee is posted (Membership)
         $pph = (string) ($tax['kode_pph_template'] ?? '');
-        $out['tax'] = array_filter(['ptkp' => (string) ($tax['kode_ptkp'] ?? ''), 'tax_number' => $npwp, 'effective_from' => (string) ($tax['tanggal_awal'] ?? ''),
+        // the "KTP as NPWP" field of New Employee: only when the NPWP is the 16 digits of the KTP that is sent
+        $digits = preg_replace('/\D/', '', (string) $ktp);
+        $asNpwp = ($tax['ktp_as_npwp'] ?? '') === 'yes' && strlen($digits) === 16 && preg_replace('/\D/', '', $npwp) === $digits ? 'Yes' : '';
+        $out['tax'] = array_filter(['ptkp' => (string) ($tax['kode_ptkp'] ?? ''), 'ktp_as_npwp' => $asNpwp, 'tax_number' => $npwp, 'effective_from' => (string) ($tax['tanggal_awal'] ?? ''),
             'kpp' => (string) ($tax['kode_kpp'] ?? ''), 'pph_template' => $pph !== '' ? $this->codeOrName('/pph_template', $pph) : $this->defaultCode('/pph_template')], fn ($v) => $v !== '');
         // BPJS: the template the C&B proposal used; the NPP (BU) when HRIS knows it, else HRIS maps it at posting (Membership)
         foreach (['bpjs_kes' => ['bpjs_health', '/npp_bpjs_kes'], 'bpjs_tk' => ['bpjs_employment', '/npp_bpjs_tk']] as $old => [$new, $npp]) {

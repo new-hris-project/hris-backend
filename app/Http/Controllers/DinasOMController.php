@@ -736,6 +736,13 @@ class DinasOMController extends BaseController
             if (mb_strlen($value) > $max) {
                 $this->jsonFalse(['message' => "$label may not be longer than $max characters", 'field' => $column]);
             }
+            if ($column === 'rental_email' && ! filter_var($value, FILTER_VALIDATE_EMAIL)) {
+                $this->jsonFalse(['message' => 'Invalid email address', 'field' => $column]);
+            }
+            // the traveller calls the driver with this number; two numbers may be given ("0812… / 0813…")
+            if ($column === 'rental_hp_driver' && (strlen((string) preg_replace('/\D/', '', $value)) < 8 || preg_match('/[^\d\s+()\/,.-]/', $value))) {
+                $this->jsonFalse(['message' => 'Invalid phone number', 'field' => $column]);
+            }
             $fields[$column] = $value === '' ? null : $value;
         }
 

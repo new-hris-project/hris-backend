@@ -51,6 +51,20 @@ class TimeManagementEssTest extends HrisTestCase
             && $r->header('X-Service-Key') === ['k-test-time'] && ! $r->hasHeader('X-Nik'));
     }
 
+    /** Mass Leave of ESS is a holiday of the company + location, except for its exception employees (17-12-2026). */
+    public function test_a_mass_leave_of_ess_is_a_holiday_except_for_its_exception_employees(): void
+    {
+        Http::fake([
+            self::ESS.'/hris/time_masters' => Http::response(['success' => true, 'data' => ['activities' => [], 'shifts' => [], 'shift_assignments' => []]]),
+            self::ESS.'/hris/time_rows' => Http::response(['success' => true, 'data' => ['shifts' => [], 'activities' => [], 'mass_leave' => [
+                ['kode_perusahaan' => 'C1', 'kode_lokasi' => 'L1', 'tanggal' => '2026-12-09', 'nama' => 'Cuti Bersama', 'exception' => ['9900000002']]]]]),
+        ]);
+        $e = fn (int $id, string $no, string $company) => (object) ['id' => $id, 'employee_no' => $no, 'company_code' => $company, 'physical_location_code' => 'L1', 'join_date' => '2020-01-01', 'resign_date' => null];
+        $days = app(AttendanceStatus::class)->days([$e(1, '9900000001', 'C1'), $e(2, '9900000002', 'C1'), $e(3, '9900000003', 'C2')], '2026-12-09', '2026-12-09');
+        $holiday = fn (int $id) => collect($days[$id])->first()['holiday'];
+        $this->assertSame(['Cuti Bersama', null, null], [$holiday(1), $holiday(2), $holiday(3)]);
+    }
+
     public function test_an_unknown_shift_is_refused_by_ess(): void
     {
         $this->fakeEss();

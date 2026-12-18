@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\DinasEmployeeRequestController;
 use App\Models\TrnDinasNewModel;
+use App\Services\DinasRefusal;
 use Tests\TestCase;
 
 class DinasEmployeeReadTest extends TestCase
@@ -45,10 +46,10 @@ class DinasEmployeeReadTest extends TestCase
             }
             public function readAs(string $nik): TrnDinasNewModel { return $this->visible_trip('TRIP', $nik); }
             public function capabilities(): array { return $this->permissions($this->employee_trip('TRIP'), 'ACTOR'); }
-            protected function edit_refusal(TrnDinasNewModel $trip, string $user): ?string { return null; }
-            protected function cancel_refusal(TrnDinasNewModel $trip, string $user): ?string { return null; }
-            protected function finish_refusal(TrnDinasNewModel $trip, string $user): ?string { return null; }
-            protected function approval_refusal(TrnDinasNewModel $trip, string $user): ?string { return null; }
+            protected function edit_refusal(TrnDinasNewModel $trip, string $user): ?DinasRefusal { return null; }
+            protected function cancel_refusal(TrnDinasNewModel $trip, string $user): ?DinasRefusal { return null; }
+            protected function finish_refusal(TrnDinasNewModel $trip, string $user): ?DinasRefusal { return null; }
+            protected function approval_refusal(TrnDinasNewModel $trip, string $user): ?DinasRefusal { return null; }
             public function jsonFalse(mixed $param = false, mixed $code = false): never { throw new \RuntimeException('Denied', (int) $code); }
         };
     }

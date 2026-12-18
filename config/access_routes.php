@@ -1219,6 +1219,7 @@ $routes = [
     'POST idp' => 'hris_web.development.idp.create',
     'PUT idp/{id}' => 'hris_web.development.idp.edit',
     'PUT cancel_idp/{id}' => 'hris_web.development.idp.cancel',
+    'GET idp_file/{id}' => 'hris_web.development.idp.view',
     'PUT upload_file_idp/{id}' => 'hris_web.development.idp.upload_file',
     'GET idp_report' => ['hris_web.development.idp.view', 'hris_web.development.talent_development.view'],
     'GET idp_report_expired' => ['hris_web.development.idp.view', 'hris_web.development.talent_development.view'],
@@ -1226,6 +1227,7 @@ $routes = [
     // Talent Development: its own tables (trn_talent_development*), not the IDP
     'GET talent_development' => 'hris_web.development.talent_development.view',
     'GET talent_development/{id}' => 'hris_web.development.talent_development.view',
+    'GET talent_development_file/{id}' => 'hris_web.development.talent_development.view',
     'POST talent_development' => 'hris_web.development.talent_development.create',
     'PUT talent_development/{id}' => 'hris_web.development.talent_development.edit',
     'PUT cancel_talent_development/{id}' => 'hris_web.development.talent_development.cancel',

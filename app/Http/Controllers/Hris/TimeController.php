@@ -13,6 +13,7 @@ use App\Services\Hris\LeaveService;
 use App\Services\Hris\PolicyService;
 use App\Services\Hris\SchemaService;
 use App\Services\Hris\SessionService;
+use App\Services\Hris\TimeManagement\MachineAttendanceFile;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
@@ -24,7 +25,7 @@ class TimeController extends HrisController
     private const TAPS = '/upload_attendance';
 
     public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private EmployeeScope $scope, private SchemaService $schema,
-        private LeaveService $leave, private PolicyService $policies, private EssOnBehalf $ess)
+        private LeaveService $leave, private PolicyService $policies, private EssOnBehalf $ess, private MachineAttendanceFile $machine)
     {
         parent::__construct($sessions, $audit, $access);
     }
@@ -37,11 +38,12 @@ class TimeController extends HrisController
      */
     public function balances(Request $request)
     {
-        $v = $request->validate(['year' => ['required', 'integer', 'between:2000,2200'], 'employee_no' => ['nullable', 'string', 'max:30'],
+        // employee_no: one number or a comma list (at most 100), so a list asks only the balances of the rows it shows (17-12-2026)
+        $v = $request->validate(['year' => ['required', 'integer', 'between:2000,2200'], 'employee_no' => ['nullable', 'string', 'max:3100'],
             'page' => ['nullable', 'integer', 'min:1'], 'per_page' => ['nullable', 'integer', 'between:1,100'], 'search' => ['nullable', 'string', 'max:100']]);
         $this->allow($request, self::LEAVE, [...$this->schema->menus(self::LEAVE)['open'], '/severance', '/personal_data_center']);
         $people = $this->scope->employees($this->user($request))
-            ->when($v['employee_no'] ?? null, fn ($q, $no) => $q->where('employees.employee_no', $no))
+            ->when($v['employee_no'] ?? null, fn ($q, $no) => $q->whereIn('employees.employee_no', array_slice(array_filter(array_map('trim', explode(',', $no))), 0, 100)))
             ->get(['employees.employee_no', 'employees.full_name'])->keyBy('employee_no');
         $paged = isset($v['page']);
         if ($people->isEmpty()) {
@@ -136,7 +138,7 @@ class TimeController extends HrisController
         }
 
         return $this->ok(['total' => (clone $q)->count(), 'rows' => $q->orderByDesc('l.tapped_at')->orderBy('l.id')->offset(((int) ($v['page'] ?? 1) - 1) * 100)->limit(100)
-            ->get(['l.id', 'e.employee_no', 'e.full_name', 'l.tapped_at', 'l.source', 'l.location_code'])]);
+            ->get(['l.id', 'e.employee_no', 'e.full_name', 'l.tapped_at', 'l.source', 'l.location_code', 'l.device_code'])]);
     }
 
     public function days(Request $request)
@@ -193,6 +195,109 @@ class TimeController extends HrisController
 
             return $out;
         }));
+    }
+
+    /**
+     * The "First In And Last Out" report of the attendance machine, uploaded as it is (the user, 18-12-2026). Unlike the template,
+     * a machine file holds guests and people outside the user's data scope, so they are skipped and named instead of refusing the
+     * file; so are future taps and days locked by a posted payroll. The rest is saved at once, or nothing.
+     */
+    public function uploadMachine(Request $request)
+    {
+        $v = $request->validate(['file' => ['required', 'array'], 'file.name' => ['required', 'string', 'max:200', 'regex:/\.xlsx?$/i'], 'file.content' => ['required', 'string']],
+            ['file.name.regex' => 'Upload the .xls or .xlsx file of the attendance machine.']);
+        $this->may($request, self::TAPS, 'Upload');
+        $me = $this->user($request);
+        $bin = base64_decode($v['file']['content'], true);
+        if ($bin === false || $bin === '' || strlen($bin) > 12 * 1024 * 1024) {
+            throw new HrisStop(422, 'FILE', 'The file is empty, damaged, or larger than 12 MB.');
+        }
+        $path = tempnam(sys_get_temp_dir(), 'att');
+        try {
+            file_put_contents($path, $bin);
+            $taps = $this->machine->taps($path);
+        } finally {
+            @unlink($path);
+        }
+        if (! $taps) {
+            throw new HrisStop(422, 'FILE', 'The file has no taps under the header.');
+        }
+        if (count($taps) > 200000) {
+            throw new HrisStop(422, 'FILE', 'Use at most 100,000 rows per file (one month or a few months).');
+        }
+
+        return $this->ok($this->fresh(function () use ($taps, $me) {
+            $ids = $this->scope->employees($me)->whereIn('employees.employee_no', array_values(array_unique(array_column($taps, 'employee_no'))))
+                ->orderBy('employees.id')->lockForUpdate()->pluck('employees.id', 'employees.employee_no');
+            $today = HrisTime::today();
+            $dates = array_map(fn ($t) => substr($t['tapped_at'], 0, 10), $taps);
+            $locked = $ids->isEmpty() ? [] : $this->db()->table('attendance_days')->whereIn('employee_id', $ids->values())->where('is_locked', 1)
+                ->whereBetween('work_date', [min($dates), max($dates)])->get(['employee_id', 'work_date'])
+                ->mapWithKeys(fn ($d) => [$d->employee_id.'|'.substr((string) $d->work_date, 0, 10) => true])->all();
+            $unknown = $lockedDays = [];
+            $future = 0;
+            $rows = $days = [];
+            foreach ($taps as $i => $t) {
+                $id = $ids[$t['employee_no']] ?? null;
+                $key = $id.'|'.$dates[$i];
+                if ($id === null) {
+                    $unknown[$t['employee_no']] = true;
+                } elseif ($dates[$i] > $today) {
+                    $future++;
+                } elseif (isset($locked[$key])) {
+                    $lockedDays[$key] = true;
+                } else {
+                    $rows[] = ['employee_id' => $id, 'tapped_at' => $t['tapped_at'], 'source' => 'Upload', 'device_code' => $t['reader'], 'created_at' => HrisTime::now(), 'created_by' => $me->id];
+                    $days[$key] = [$id, $dates[$i]];
+                }
+            }
+            $added = 0;
+            foreach (array_chunk($rows, 500) as $chunk) {
+                $added += $this->db()->table('attendance_logs')->insertOrIgnore($chunk);
+            }
+            $this->remakeDays($me, $days);
+            $out = ['added' => $added, 'existing' => count($rows) - $added, 'days' => count($days),
+                'skipped' => ['unknown' => count($unknown), 'unknown_ids' => array_slice(array_map('strval', array_keys($unknown)), 0, 50), 'future' => $future, 'locked_days' => count($lockedDays)]];
+            $this->audit->add(['action' => 'Upload', 'route' => self::TAPS, 'record' => 'Attendance (machine file)',
+                'after' => ['added' => $added, 'existing' => $out['existing'], 'days' => $out['days'], 'unknown' => $out['skipped']['unknown'], 'future' => $future, 'locked_days' => $out['skipped']['locked_days']]], $me);
+
+            return $out;
+        }));
+    }
+
+    /**
+     * The same as day() for many days at once (a machine file holds thousands): the first and the last tap of each day, read in
+     * one query. Locked days were left out by the caller.
+     *
+     * @param  array<string, array{0:int, 1:string}>  $days  "employee|date" => [employee id, date]
+     */
+    private function remakeDays(object $me, array $days): void
+    {
+        if (! $days) {
+            return;
+        }
+        $emp = array_values(array_unique(array_column($days, 0)));
+        $all = array_column($days, 1);
+        [$from, $to] = [min($all), max($all)];
+        $taps = $this->db()->table('attendance_logs')->whereIn('employee_id', $emp)->whereBetween('tapped_at', [$from.' 00:00:00', $to.' 23:59:59'])
+            ->groupBy('employee_id', $this->db()->raw('DATE(tapped_at)'))->selectRaw('employee_id, DATE(tapped_at) d, MIN(tapped_at) a, MAX(tapped_at) z')->get()
+            ->keyBy(fn ($x) => $x->employee_id.'|'.substr((string) $x->d, 0, 10));
+        $old = $this->db()->table('attendance_days')->whereIn('employee_id', $emp)->whereBetween('work_date', [$from, $to])->get(['id', 'employee_id', 'work_date', 'version'])
+            ->keyBy(fn ($x) => $x->employee_id.'|'.substr((string) $x->work_date, 0, 10));
+        $new = [];
+        foreach ($days as $key => [$id, $date]) {
+            $t = $taps[$key];
+            $one = $t->z === $t->a;
+            $values = ['status_code' => 'Present', 'time_in' => $t->a, 'time_out' => $one ? null : $t->z, 'work_minutes' => $one ? null : intdiv(strtotime($t->z) - strtotime($t->a), 60)];
+            if (isset($old[$key])) {
+                $this->db()->table('attendance_days')->where('id', $old[$key]->id)->update($values + ['version' => $old[$key]->version + 1, 'updated_at' => HrisTime::now(), 'updated_by' => $me->id]);
+            } else {
+                $new[] = $values + ['employee_id' => $id, 'work_date' => $date, 'created_at' => HrisTime::now(), 'created_by' => $me->id];
+            }
+        }
+        foreach (array_chunk($new, 500) as $chunk) {
+            $this->db()->table('attendance_days')->insert($chunk);
+        }
     }
 
     /** The first and the last tap. The employee is locked, so two uploads never write the same day. */

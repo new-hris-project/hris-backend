@@ -24,6 +24,8 @@ class ApiMasters
         'districts' => '/kecamatan', 'letterheads' => '/kop_surat',
         'banks' => '/bank', 'schools' => '/institusi_pendidikan', 'majors' => '/jurusan_pendidikan',
         'salary-items' => '/komponen_gaji', 'holidays' => '/trn_hari_libur', 'ptk-rules' => '/ptk_rule',
+        // Evan team (17-12-2026): who verifies a PTK of a location, after the superiors and before OD (Recruitment > PTK Verification)
+        'ptk-verifiers' => '/ptk_verification',
         'family-relations' => '/family_relation', 'id-card-types' => '/id_card_type', 'education-levels' => '/jenjang_pendidikan',
     ];
 
@@ -75,7 +77,14 @@ class ApiMasters
 
     public function query(string $collection)
     {
-        return DB::connection('hris')->table('master_records')->where('collection', $collection)
+        return $this->queryMany([$collection]);
+    }
+
+    /** @param  string[]  $collections */
+    public function queryMany(array $collections)
+    {
+        // a deleted record (its key and name carry "deleted") is gone for the other applications, as in HRIS itself (17-12-2026)
+        return DB::connection('hris')->table('master_records')->whereIn('collection', $collections)->where('status', '!=', 'Deleted')
             ->select(['id', 'collection', 'record_key', 'name', 'parent_key', 'status', 'effective_from', 'effective_to', 'data', 'updated_at']);
     }
 

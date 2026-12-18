@@ -22,7 +22,6 @@ class DinasOmQueueTest extends DinasDatabaseTestCase
         parent::setUp();
         $this->table('trn_dinas_hotel', ['id_destination', 'id_current_booking_round', 'booking_at', 'canceled_at']);
         $this->table('trn_dinas_hotel_passenger', ['id_hotel', 'id_passenger', 'issued_at']);
-        $this->table('mst_biodata', ['nik', 'nama']);
     }
 
     /**

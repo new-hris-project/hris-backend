@@ -176,7 +176,7 @@ class IdpController extends BaseController
 
         $total_data = (clone $builder)->count();
 
-        $builder = $this->with_idp_detail($builder)->orderBy('trn_idp.id');
+        $builder = $this->with_idp_detail($builder)->orderByDesc('trn_idp.id');
         if ($page !== '') {
             $builder->forPage((int) $page, $limit);
         }
@@ -380,6 +380,19 @@ class IdpController extends BaseController
         $res['message'] = 'IDP canceled successfully';
 
         return $this->jsonTrue($res);
+    }
+
+    /** GET idp_file/{id}: the file of the IDP; with ?actual=<entry id>&n=<index> a file of that progress entry (made in mobile ESS). */
+    public function idp_file(Request $request, $id)
+    {
+        $idp = $this->idp_builder()->where('trn_idp.id', $id)->first();
+        $stored = $idp?->file_idp;
+        if ($idp && $request->filled('actual')) {
+            $stored = \App\Models\TrnIdpActualModel::where('id', $request->input('actual'))->whereHas('idpTarget', fn ($q) => $q->where('idp_id', $id))
+                ->first()?->idpActualFiles->values()->get((int) $request->input('n'))?->file_path;
+        }
+
+        return $this->stored_file($stored);
     }
 
     public function upload_file_idp(Request $request, $id)

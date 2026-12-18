@@ -23,8 +23,8 @@ abstract class DinasDatabaseTestCase extends TestCase
             config(['database.connections.'.$name => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '', 'foreign_key_constraints' => true]]);
         }
         config(['database.default' => 'ess_transaction']);
-        // No test may reach Firebase: a test that checks a push replaces this with its own mock.
-        app()->instance(\App\Services\PushNotificationService::class, \Mockery::mock(\App\Services\PushNotificationService::class)->shouldReceive('sendToNiks')->andReturn([])->getMock());
+        // No test may reach api-ess (which sends the pushes): a test that checks a push replaces this with its own mock.
+        app()->instance(\App\Services\Hris\EssOnBehalf::class, \Mockery::mock(\App\Services\Hris\EssOnBehalf::class)->shouldReceive('call')->andReturn([])->getMock());
         $pdo = DB::connection('ess_transaction')->getPdo();
         foreach (array_keys(config('database.connections')) as $name) {
             DB::connection($name)->setPdo($pdo)->setReadPdo($pdo);
@@ -51,9 +51,15 @@ abstract class DinasDatabaseTestCase extends TestCase
         $this->table('trn_dinas_booking_event', ['id_round', 'tipe', 'offer_version', 'alasan', 'snapshot', 'idempotency_key', 'created_by']);
         $this->table('trn_dinas_booking_cancellation', ['id_round', 'pending_id_round', 'id_cancellation', 'status', 'requested_by', 'requested_reason', 'requested_at', 'created_by', 'updated_by', 'decided_at', 'decided_by', 'decided_reason', 'refund_option', 'kode_dinas_metode_pembayaran', 'cancellation_file_path']);
         $this->table('trn_dinas_cancellation', ['id_dinas', 'pending_id_dinas', 'status', 'decided_reason']);
-        $this->table('mst_biodata', ['nik', 'nik_superior_01', 'nik_superior_02']);
+        // the people and masters of HRIS (App\Models\Compat reads employees and master_records on the connection "hris")
+        $this->table('employees', ['employee_no', 'full_name', 'manager_employee_id', 'birth_date', 'birth_place', 'join_date', 'resign_date', 'gender', 'marital_status_code', 'religion_code', 'ethnicity_code',
+            'nationality_code', 'work_email', 'personal_email', 'phone_1', 'phone_2', 'id_card_address', 'domicile_address', 'tax_address', 'employment_status', 'company_code', 'physical_location_code',
+            'department_code', 'job_title_code', 'job_level_code', 'employee_type_code']);
+        $this->table('master_records', ['collection', 'record_key', 'name', 'status', 'data']);
+        // SQLite has JSON_EXTRACT (already unquoted) but no JSON_UNQUOTE
+        $pdo->sqliteCreateFunction('JSON_UNQUOTE', fn ($value) => $value, 1);
         $this->table((new \App\Models\GoldenTicketModel())->getTable(), ['nik', 'active', 'for_dinas', 'for_leave', 'for_medical']);
-        DB::table('mst_biodata')->insert(['nik' => 'EMP', 'nik_superior_01' => 'SUPERIOR']);
+        $this->person(['nik' => 'EMP', 'nik_superior_01' => 'SUPERIOR']);
         $this->table('mst_transport_operator', ['kode', 'nama', 'active', 'kode_transport_type']);
         $this->table('mst_transport_location', ['kode', 'nama', 'kode_kota', 'kode_location_type']);
         $this->table('mst_transport_location_city', ['kode_location', 'kode_kota']);
@@ -75,6 +81,48 @@ abstract class DinasDatabaseTestCase extends TestCase
             }
             $table->timestamps();
         });
+    }
+
+    /**
+     * One or more employees of HRIS, given with the old column names (nik, nama, email_kantor, email_pribadi, nik_superior_01).
+     * An employee that exists already only gets the given values.
+     *
+     * @param array<string, mixed>|array<int, array<string, mixed>> $people
+     */
+    protected function person(array $people): void
+    {
+        $columns = ['nama' => 'full_name', 'email_kantor' => 'work_email', 'email_pribadi' => 'personal_email'];
+        foreach (isset($people['nik']) ? [$people] : $people as $row) {
+            $values = [];
+            foreach (array_diff_key($row, ['nik' => 1]) as $key => $value) {
+                if ($key === 'nik_superior_01') {
+                    $values['manager_employee_id'] = $value === null ? null : $this->employeeId((string) $value);
+                } else {
+                    $values[$columns[$key]] = $value;
+                }
+            }
+            DB::connection('hris')->table('employees')->where('id', $this->employeeId((string) $row['nik']))->update($values + ['employment_status' => 'Active']);
+        }
+    }
+
+    private function employeeId(string $nik): int
+    {
+        $employees = DB::connection('hris')->table('employees');
+
+        return (int) ((clone $employees)->where('employee_no', $nik)->value('id') ?? $employees->insertGetId(['employee_no' => $nik, 'full_name' => $nik, 'employment_status' => 'Active']));
+    }
+
+    /**
+     * Records of a HRIS master, e.g. '/kota'; every key other than kode and nama goes to data.
+     *
+     * @param array<string, mixed>|array<int, array<string, mixed>> $records
+     */
+    protected function master(string $collection, array $records): void
+    {
+        foreach (isset($records['kode']) ? [$records] : $records as $row) {
+            DB::connection('hris')->table('master_records')->insert(['collection' => $collection, 'record_key' => $row['kode'], 'name' => $row['nama'] ?? $row['kode'],
+                'status' => 'Active', 'data' => json_encode(array_diff_key($row, ['kode' => 1, 'nama' => 1]), JSON_FORCE_OBJECT)]);
+        }
     }
 
     // OM is a role (the working actions of Accommodation & Transport), not an OM seat of the organization structure (10-12-2026)

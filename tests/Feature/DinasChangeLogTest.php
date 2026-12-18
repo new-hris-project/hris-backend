@@ -49,8 +49,7 @@ class DinasChangeLogTest extends DinasDatabaseTestCase
 
     public function test_log_presentation_returns_actor_and_master_names(): void
     {
-        $this->table('mst_biodata', ['nik', 'nama']);
-        DB::table('mst_biodata')->insert(['nik' => 'EMP', 'nama' => 'Employee Name']);
+        $this->person(['nik' => 'EMP', 'nama' => 'Employee Name']);
         DB::table('mst_transport_operator')->insert(['kode' => 'GA', 'nama' => 'Garuda Indonesia', 'active' => 1]);
         $log = new TrnDinasChangeLogModel();
         $log->forceFill(['created_by' => 'EMP', 'changes' => ['kode_operator_requested' => ['old' => null, 'new' => 'GA']]]);

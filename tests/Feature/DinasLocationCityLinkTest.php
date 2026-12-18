@@ -156,9 +156,7 @@ class DinasLocationCityLinkTest extends DinasDatabaseTestCase
             ['kode' => 'APT-CGK', 'nama' => 'Soekarno-Hatta', 'kode_kota' => 'JAKA', 'kode_location_type' => $location_type],
             ['kode' => 'APT-SUB', 'nama' => 'Juanda', 'kode_kota' => 'SBY', 'kode_location_type' => $location_type],
         ]);
-        $this->table('mst_kota', ['kode', 'kode_provinsi']);
-        $this->table('mst_provinsi', ['kode', 'kode_negara']);
-        DB::table('mst_kota')->insert([
+        $this->master('/kota', [
             ['kode' => 'JAKA', 'kode_provinsi' => 'DKI'], ['kode' => 'JAKBAR', 'kode_provinsi' => 'DKI'], ['kode' => 'SBY', 'kode_provinsi' => 'JATIM'],
             ['kode' => 'BDG', 'kode_provinsi' => 'JABAR'], ['kode' => 'TRANG', 'kode_provinsi' => 'BANTEN'],
         ]);

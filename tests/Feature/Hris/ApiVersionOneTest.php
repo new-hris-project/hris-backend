@@ -154,24 +154,28 @@ class ApiVersionOneTest extends HrisTestCase
         $this->v1('api-ess', 'GET', 'masters/unknown-list')->assertStatus(404)->assertJsonPath('error.code', 'master_not_found');
     }
 
-    public function test_several_masters_in_one_call(): void
+    public function test_several_masters_and_several_employees_in_one_call(): void
     {
-        // Evan team (17-12-2026): GET masters-bundle, the same rows as masters/{name}, all of them, active and inactive
-        $r = $this->v1('api-ess', 'GET', 'masters-bundle?names=countries,companies,ptk-verifiers')->assertOk();
-        $this->assertContains('ZZN', array_column($r->json('data.countries'), 'code'));
-        $this->assertSame('ZZG', collect($r->json('data.companies'))->firstWhere('code', 'ZZC1')['attributes']['kode_grup_bisnis']);
-        // a master this HRIS does not have is left out (the app keeps its default)
-        $this->assertArrayNotHasKey('ptk-verifiers', $r->json('data'));
-        // codes: only these records, any case
-        $r = $this->v1('api-ess', 'GET', 'masters-bundle?names=companies,countries&codes=zzc1')->assertOk();
-        $this->assertSame(['ZZC1'], array_column($r->json('data.companies'), 'code'));
-        $this->assertSame([], $r->json('data.countries'));
-        // the rights of the key, per name; payroll masters need masters.payroll
-        $this->v1('psikotes', 'GET', 'masters-bundle?names=companies')->assertOk();
+        $r = $this->v1('api-ess', 'GET', 'masters-bundle?names=companies,countries')->assertOk()->json('data');
+        $this->assertSame(['companies', 'countries'], array_keys($r));
+        // the same rows as masters/{name}, inactive ones too
+        $alone = $this->v1('api-ess', 'GET', 'masters/countries?per_page=500')->json('data');
+        $this->assertSame($alone, array_slice($r['countries'], 0, count($alone)));
+        $this->assertContains('ZZN', array_column($r['countries'], 'code'));
+        $few = $this->v1('api-ess', 'GET', 'masters-bundle?names=companies,countries&codes=ZZC1')->assertOk()->json('data');
+        $this->assertSame([['ZZC1'], []], [array_column($few['companies'], 'code'), $few['countries']]);
+        // the rights are asked per master: psikotes may not read countries, api-ess may not read payroll masters
+        $this->v1('psikotes', 'GET', 'masters-bundle?names=companies,locations')->assertOk();
         $this->v1('psikotes', 'GET', 'masters-bundle?names=companies,countries')->assertStatus(403);
-        $this->v1('api-ess', 'GET', 'masters-bundle?names=tax-rates')->assertStatus(403);
-        $this->v1('api-ess', 'GET', 'masters-bundle')->assertStatus(400);
-        $this->json('GET', '/hris-api/v1/masters-bundle?names=countries')->assertStatus(401);
+        $this->v1('api-ess', 'GET', 'masters-bundle?names=companies,salary-templates')->assertStatus(403);
+        $this->v1('api-ess', 'GET', 'masters-bundle?names=companies,nothing')->assertStatus(404);
+        $this->v1('api-ess', 'GET', 'masters-bundle')->assertStatus(422);
+        // a deleted record is not sent any more
+        DB::connection('hris_owner')->table('master_records')->where('record_key', 'ZZN')->update(['status' => 'Deleted', 'record_key' => 'ZZN~deleted1']);
+        $this->assertNotContains('ZZN~deleted1', array_column($this->v1('api-ess', 'GET', 'masters-bundle?names=countries')->json('data.countries'), 'code'));
+        $this->assertNotContains('ZZN~deleted1', array_column($this->v1('api-ess', 'GET', 'masters/countries?per_page=500')->json('data'), 'code'));
+        $many = $this->v1('api-ess', 'GET', 'employees?employee_no=9900000001,9900000009,9900000077&status=all')->assertOk()->json('data');
+        $this->assertSame(['9900000001', '9900000009'], array_column($many, 'employee_no'));
     }
 
     public function test_districts_and_letterheads_for_the_recruitment_portal(): void

@@ -41,6 +41,7 @@ class DinasTripFormatter
         'destinations.transports.active_reschedule.items', 'destinations.hotels.active_reschedule.items',
         'destinations.transports.rejected_reschedule', 'destinations.hotels.rejected_reschedule',
         'destinations.transports.current_round.completed_cancellation', 'destinations.hotels.current_round.completed_cancellation',
+        'destinations.transports.current_round.latest_cancellation', 'destinations.hotels.current_round.latest_cancellation',
         'destinations.transports.pending_change', 'destinations.hotels.pending_change',
         'pending_cancellation', 'latest_cancellation',
         'destinations.transports.current_round.pending_cancellation', 'destinations.hotels.current_round.pending_cancellation',
@@ -523,6 +524,17 @@ class DinasTripFormatter
             'requested' => $latest->requested_values, 'at' => $latest->updated_at];
     }
 
+    // A refund that belongs to a whole-trip cancellation is answered on the trip (om_denied), not on the row.
+    private function rejected_refund($row): ?array
+    {
+        $latest = $row->current_round?->relationLoaded('latest_cancellation') ? $row->current_round->latest_cancellation : null;
+        if (! $latest || $latest->status !== 'rejected' || $latest->id_cancellation !== null) {
+            return null;
+        }
+
+        return ['id' => $latest->id, 'reason' => $latest->decided_reason, 'request_reason' => $latest->requested_reason, 'at' => $latest->decided_at];
+    }
+
     // Shared booking / issue part of a transport or hotel row.
     private function row_common($row, TrnDinasNewModel $trip, Collection $passengers, Collection $names, string $number): array
     {
@@ -547,6 +559,8 @@ class DinasTripFormatter
                     'request_reason' => $row->rejected_reschedule->reason] : null,
             // OM answered the latest reschedule request of this booking with "not available" (F-F); null once a new request is made
             'reschedule_unavailable' => $this->unavailable_reschedule($row),
+            // OM answered the last refund request of this booking with "rejected": the booking stays; null once a new request is made
+            'refund_rejected' => $this->rejected_refund($row),
             'capabilities' => $this->booking_capabilities($row, $trip),
             'pending_change' => $row->pending_change,
             'booking_file_path' => $row->booking_file_path,

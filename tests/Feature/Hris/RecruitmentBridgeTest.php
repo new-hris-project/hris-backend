@@ -183,6 +183,7 @@ class RecruitmentBridgeTest extends HrisTestCase
         $this->assertSame(['UMUM', 'EST', 'NT1', 'KESB', ''], [$x['tax']['pph_template'], $x['bpjs_employment']['template'], $x['bpjs_employment']['registration_code'],
             $x['bpjs_health']['template'], $x['bpjs_health']['registration_code']]);
         $this->assertSame('3171999900002222', $x['tax']['tax_number']);
+        $this->assertSame('Yes', $x['tax']['ktp_as_npwp']);
         $this->assertSame(['2026-11-30', '45000000', '1200000'], [$x['last_spt']['spt_process_date'], $x['last_spt']['spt_13'], $x['last_spt']['spt_18']]);
 
         // approved and posted in HRIS: the templates, the family and a Last SPT record of the employee

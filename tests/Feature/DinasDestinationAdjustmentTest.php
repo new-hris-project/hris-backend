@@ -7,7 +7,6 @@ use App\Models\MstDinasRouteTypeModel;
 use App\Models\TrnDinasDestinationModel;
 use App\Models\TrnDinasNewModel;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Tests\Support\DinasDatabaseTestCase;
 
 class DinasDestinationAdjustmentTest extends DinasDatabaseTestCase
@@ -15,8 +14,8 @@ class DinasDestinationAdjustmentTest extends DinasDatabaseTestCase
     public function test_requester_can_insert_before_return_and_route_origins_follow_previous_destination(): void
     {
         [$row] = $this->bookedTransport();
-        $this->table('mst_kota', ['kode', 'nama']);
-        DB::table('mst_kota')->insert([['kode' => 'A'], ['kode' => 'B'], ['kode' => 'C']]);
+        $this->table('trn_dinas_hotel', ['id_destination', 'id_current_booking_round', 'canceled_at']);
+        $this->master('/kota', [['kode' => 'A'], ['kode' => 'B'], ['kode' => 'C']]);
         $trip = $row->leg->dinas;
         $trip->origin_city = 'A';
         $route = new MstDinasRouteTypeModel();

@@ -24,7 +24,7 @@ class EssTimeData
         return $this->masters ??= $this->data('GET', 'time_masters');
     }
 
-    /** @return array{shifts: array<int, array>, activities: array<int, array>} */
+    /** @return array{shifts: array<int, array>, activities: array<int, array>, mass_leave?: array<int, array>} */
     public function rows(array $niks, string $from, string $to, bool $history = false): array
     {
         if (! $niks) {

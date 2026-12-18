@@ -119,7 +119,26 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **business-trip:** record the rental car driver and drop the Guarantee Letter signature
 - **medical:** ask the diagnosis only for outpatient and inpatient claims
 - **business-trip:** Guarantee Letter number with the company code and the month of the request
+- **access:** the maximum of 3 active administrator users counts Administrator and Company Administrator groups together; more than the maximum from before stays, only a change that raises the count is refused (the user, 16-12-2026)
+- **wage-reports:** sort by Employee ID, name or THP works inside the company/location groups so the subtotals stay (Rekap & Detail Upah/Non Upah, Payroll Recap & Detail); qby keeps the search of the open tab so Excel exports Rekap and Detail of what the search shows (the user, 16-12-2026)
 - **personal-data-change:** files with a change sent from ESS
+- **pcn:** only a PCN type for Transfer Company may change the company; the job level must lie within the job title's Job Level Start..End
+- **violation:** Violation Level › Deducted Salary Items - the deduction % lowers the chosen income items (basic salary, allowances); none = the performance allowance of Payroll Policy as before; the server refuses deduction items and items without a percentage
+- **pph-define:** GET employees/{id}/records-pending shows what a waiting Personal Data Change changes in PPh-21 Employee Define (a saved PPh End Date looked lost while waiting); KTP as NPWP = No needs an NPWP (refused under tax_number when either changes); the employee view gives tax_address (NPWP Address); message "Only the PPh End Date can be changed"
+- **payroll:** New Hire back pay - New Employee Salary Effective Date (default join date, not before it); Monthly Salary pays the months from it without a salary on Rapel (+) I07, prorated by the Payroll Policy, never twice, never before the first payroll month of the company
+- **pcn-type:** one list "Data that this type changes" (may_change): ticked = may change, not ticked = refused; Company ticked = must change; every new PCN ends with a job level of the job title
+- **terminated-salary:** Monthly Salary Terminated Employee - listed at once for the Period, only the 2 months after the resign month (filter by resign month); pays only the items of the salary template of the resign month (engine, Other Income, editor); GET payroll/terminated/tax: the final tax before/after, processed month and correction (Pembetulan) month (findings A2-29..A2-31)
+- **cnb-diary:** C&B Diary concept 16/17-12-2026 - types: salary item by criteria (Not paid / Fixed amount, Prorate Yes/No), BPJS TK and BPJS Kesehatan template / NPP, PPh 21 template / KPP; Close / Extend of a posted record; ends on the resign date (termination post, undone on unpost); a PCN that changes a diary asks Replace Yes / No (cnb_replace; Yes ends it the day before the work location date); start not before the employee start date nor the last processed payroll month; payroll prorates by the diary dates; the current data (PDC records, PPh-21 Employee Define, BPJS memberships, salary-package cnb=1) carries the diary in force
+- **time:** Daily Wages Calculation also calculates Attendance Penalty (payroll takes it only from the result); a code of an approved ESS request counts by the date of its last approval in the daily cut-off; penalty divisor per row and many codes per Add; Attendance Payment only items calculated by Attendance Payment with a rate formula; Payroll Policy Daily cut-off; a salary item calculated by another module saves with Method System (findings A2-22..A2-25)
+- **cnb-diary:** To is the last day of a month (form, upload, Close, Extend; automatic ends from resign and PCN Replace stay system dates); Extend always needs a date
+- **terminated-salary:** resign Nov/Dec paid in Jan/Feb of the next year is processed as a correction (Pembetulan) of the resign year (final 1721-A1 of that year again, Engine::resignFinal on the resign year data); the PPh 21 difference (kurang/lebih bayar) is D04 of the slip and changes the THP; payroll/terminated/tax by=correction also for PPh21 Final (O-21..O-23)
+- **time:** every ESS request (leave, permit incl. WFH / Tugas Luar Kantor, business trip) counts by the date of its last approval in the daily cut-off; the daily cut-off is global (Payroll Policy only, per-company day refused and ignored); test of the WFH 13-12 approved 17-12 = January example and of Other Income refusing a calculated item (O-26..O-28)
+- **pph-display:** Display PPh-21 Monthly / Annual / Detail show a payment of Monthly Salary Terminated Employee in the resign month it corrects (also paid in Jan/Feb of the next year), with Processed In and PPh 21 before / after / difference; payroll/tax-year counts it in the corrected year (totals = the A1)
+- **other-income:** an Individual item is no longer uploaded, also not with Monthly Upload Replaces (refused per row: change it with Individual Salary Changes); Editable, THR and Tunjangan Prestasi stay; posted uploads keep replacing (O-30)
+- **medical:** tell the employee when Medical Process decides a claim
+- **recruitment:** add the PTK Verification master
+- **recruitment:** add the Minimum Approver Group to PTK Rule
+- **time:** upload the First In And Last Out file of the attendance machine as it is
 
 ### Changed
 
@@ -202,7 +221,13 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **business-trip:** add up the reschedule fees of a ticket or hotel
 - **wage-type:** Rekap & Detail Upah / Non Upah read the wage type codes as before (main and THR & Bonus types = Upah, NU and IK = Non Upah); the unpaid payment list names the wage type; test
 - **business-trip:** send emails after the answer and refuse late Medical decisions
+- **salary-payment:** the Location column is the payroll location of the month's result, never the physical location, the same as the Location filter; test with differing physical and today's payroll location (the user, 16-12-2026)
 - **offboarding:** read the superiors from the HRIS employees
+- **loan:** a duplicate Employee Loan is only the same loan type + loan amount + effective date; amounts are compared by value (all digits, 2500000.00 = 2500000) and the message shows the values
+- **payroll:** Generate of Monthly Salary without a cut-off date follows the Payroll Policy again once the month is not calculated (an old date stayed for ever); tests for cut-off day 23 with joins on 21, 23 and 24-12
+- **bpjs, bank:** BPJS TK Template End Date (fill now for a later day, not in a processed month; Active up to it, Inactive after; payroll: no JHT, JKK/JKM, JP from the month after; a membership after it cannot take the template); an End Date of a BPJS Kesehatan / TK membership is checked for overlap only on the days it adds (migrated overlapping records refused it); Employee Bank Account is free while the month is processed and not transferred: refused only while a transfer prepared with the account is not paid, or when a new period leaves out a day a salary was paid to it
+- **bank:** complete notPrepared() in EmployeeRecordController (committed half-way in e66c501)
+- **time-talent:** findings of the full test of 17-12-2026
 
 ### Other
 

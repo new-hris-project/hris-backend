@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Hris;
 
+use App\Models\MedicalTypeModel;
 use App\Services\Hris\AccessService;
 use App\Services\Hris\AuditService;
 use App\Services\Hris\Bridge\EssMedicalPull;
@@ -32,6 +33,7 @@ class MedicalClaimPayrollController extends HrisController
         $v = $request->validate(['period' => ['nullable', 'date_format:Y-m']]);
         $this->allow($request, self::MENU, $this->schema->menus(self::MENU)['open']);
         $people = $this->scope->employees($this->user($request))->get(['employees.id', 'employees.employee_no', 'employees.full_name', 'employees.company_code'])->keyBy('id');
+        $types = $this->typeNames();
         $rows = [];
         foreach ($this->modules->all(EssMedicalPull::COLLECTION) as $r) {
             $f = $r->fields;
@@ -41,7 +43,8 @@ class MedicalClaimPayrollController extends HrisController
                 continue;
             }
             $rows[] = ['id' => $r->id, 'claim_no' => $r->record_key, 'employee_no' => $e->employee_no ?? (string) ($f['nik'] ?? ''), 'full_name' => $e->full_name ?? '',
-                'company_code' => $e->company_code ?? '', 'medical_type' => (string) ($f['medical_type'] ?? ''), 'document_date' => $f['document_date'] ?? null,
+                'company_code' => $e->company_code ?? '', 'medical_type' => (string) ($f['medical_type'] ?? ''),
+                'medical_type_name' => $types[$f['medical_type'] ?? ''] ?? null, 'document_date' => $f['document_date'] ?? null,
                 'approved_at' => $f['approved_at'] ?? null, 'amount' => isset($f['amount']) ? (string) $f['amount'] : null, 'period' => $f['periode'] ?? null,
                 'status' => $r->status === 'Active' && isset($f['paid_in']) ? 'Paid' : $r->status, 'message' => $f['message'] ?? null];
         }
@@ -77,6 +80,16 @@ class MedicalClaimPayrollController extends HrisController
         });
 
         return $this->ok(['done' => $n, 'skipped' => count($v['ids']) - $n]);
+    }
+
+    /** the names of the medical types of ESS by code; without ESS the screen shows the code */
+    private function typeNames(): array
+    {
+        try {
+            return MedicalTypeModel::query()->pluck('medical_type', 'kode')->all();
+        } catch (\Throwable) {
+            return [];
+        }
     }
 
     /** a user whose scope has every employee */

@@ -149,6 +149,48 @@ class ModuleTest extends HrisTestCase
         $this->api('GET', 'leave/balances?year=2026')->assertStatus(403);
     }
 
+    /** The First In And Last Out report of the attendance machine, uploaded as it is (the user, 18-12-2026). */
+    public function test_attendance_machine_file_is_read_as_it_is(): void
+    {
+        $file = function (array $rows, string $type = 'Xls'): array {
+            $book = new \PhpOffice\PhpSpreadsheet\Spreadsheet;
+            $book->getActiveSheet()->fromArray(array_merge([['First In And Last Out'], ['Personnel ID', 'First Name', 'Last Name', 'First in-Reader Name', 'First in Time',
+                'Last Out-Reader Name', 'Last Out Time', 'Department Number', 'Department Name']], $rows), null, 'A1', true);
+            $path = tempnam(sys_get_temp_dir(), 'att');
+            \PhpOffice\PhpSpreadsheet\IOFactory::createWriter($book, $type)->save($path);
+            $out = ['name' => 'First In And Last Out.'.strtolower($type), 'content' => base64_encode(file_get_contents($path))];
+            unlink($path);
+
+            return $out;
+        };
+        $rows = [['E1', 'A', '', 'Lobby-In', '2026-11-20 07:58:12', 'Lobby-Out', '2026-11-20 17:31:40', '03', 'Finance'],
+            ['E1', 'A', '', 'Lobby-In', '2026-11-21 08:05:00', '', '', '03', 'Finance'],
+            ['TAMU008', 'Tamu 008', 'AME', 'Pantry-In', '2026-11-20 10:22:38', 'Pantry-Out', '2026-11-20 10:42:34', '1', 'First Resources'],
+            ['E1', 'A', '', 'Lobby-In', '2099-01-01 08:00:00', '', '', '03', 'Finance']];
+        $r = $this->api('POST', 'attendance/taps/machine', ['file' => $file($rows)])->assertOk()->json('data');
+        $this->assertSame([3, 0, 2, 1, ['TAMU008'], 1, 0], [$r['added'], $r['existing'], $r['days'], $r['skipped']['unknown'], $r['skipped']['unknown_ids'], $r['skipped']['future'], $r['skipped']['locked_days']]);
+        $day = $this->api('GET', 'attendance/days?from=2026-11-20&to=2026-11-20')->assertOk()->json('data.rows.0');
+        $this->assertSame(['2026-11-20 07:58:12', '2026-11-20 17:31:40', 573], [$day['time_in'], $day['time_out'], $day['work_minutes']]);
+        $this->assertSame('Lobby-In', $this->api('GET', 'attendance/taps?from=2026-11-20&to=2026-11-20')->json('data.rows.1.device_code'));
+        $this->assertNull($this->api('GET', 'attendance/days?from=2026-11-21&to=2026-11-21')->json('data.rows.0.time_out'));
+        // the same file again (here as .xlsx): nothing twice; a day locked by payroll is skipped, not refused
+        DB::connection('hris')->table('attendance_days')->where('work_date', '2026-11-21')->update(['is_locked' => true]);
+        $r = $this->api('POST', 'attendance/taps/machine', ['file' => $file($rows, 'Xlsx')])->assertOk()->json('data');
+        $this->assertSame([0, 2, 1], [$r['added'], $r['existing'], $r['skipped']['locked_days']]);
+        $this->assertSame(3, DB::connection('hris')->table('attendance_logs')->count());
+        // another workbook or another file
+        $other = $file([]);
+        $book = new \PhpOffice\PhpSpreadsheet\Spreadsheet;
+        $book->getActiveSheet()->fromArray([['NIK (*)', 'Date (DD-MM-YYYY) (*)', 'Time (HH:MM) (*)']]);
+        $path = tempnam(sys_get_temp_dir(), 'att');
+        \PhpOffice\PhpSpreadsheet\IOFactory::createWriter($book, 'Xls')->save($path);
+        $this->assertStringContainsString('Personnel ID', $this->api('POST', 'attendance/taps/machine', ['file' => ['name' => 'a.xls', 'content' => base64_encode(file_get_contents($path))]])->assertStatus(422)->json('message'));
+        unlink($path);
+        $this->api('POST', 'attendance/taps/machine', ['file' => ['name' => 'a.pdf'] + $other])->assertStatus(422)->assertJsonValidationErrors(['file.name']);
+        $this->assertStringContainsString('no taps', $this->api('POST', 'attendance/taps/machine', ['file' => $other])->assertStatus(422)->json('message'));
+        $this->api('POST', 'attendance/taps/machine', ['file' => ['name' => 'a.xls', 'content' => base64_encode('not a workbook')]])->assertStatus(422);
+    }
+
     public function test_module_records_are_encrypted_and_follow_their_steps(): void
     {
         $this->assertGreaterThan(15, count($this->api('GET', 'modules')->assertOk()->json('data')));

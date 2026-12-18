@@ -2,17 +2,21 @@
 
 namespace Tests\Unit;
 
+use Tests\Support\LoadsBusinessTripRoutes;
 use Tests\TestCase;
 
 class DinasRouteContractTest extends TestCase
 {
+    use LoadsBusinessTripRoutes;
+
     public function test_adjustment_routes_have_registered_actions_and_expected_actor_access(): void
     {
-        $keys = ['PUT dinas_request/destination' => null, 'POST dinas_request/transport/reschedule' => null,
-            'POST dinas_request/hotel/reschedule' => null, 'GET dinas_request/reschedule/approvals' => null,
-            'PATCH dinas_request/reschedule/decision' => null, 'PATCH dinas_request/transport/confirm' => null,
-            'PATCH dinas_request/hotel/confirm' => null, 'PATCH dinas_request/transport/change/withdraw' => null,
-            'PATCH dinas_request/hotel/change/withdraw' => null, 'PATCH process_dinas_reschedule' => 'hris_web.om.ess_transport_accommodation.book',
+        $r = 'hris_web.ess.ess_dinas_reservation.';
+        $keys = ['PUT dinas_request/destination' => $r.'edit', 'POST dinas_request/transport/reschedule' => $r.'reschedule',
+            'POST dinas_request/hotel/reschedule' => $r.'reschedule', 'GET dinas_request/reschedule/approvals' => $r.'reschedule',
+            'PATCH dinas_request/reschedule/decision' => $r.'reschedule', 'PATCH dinas_request/transport/confirm' => $r.'confirm',
+            'PATCH dinas_request/hotel/confirm' => $r.'confirm', 'PATCH dinas_request/transport/change/withdraw' => $r.'edit',
+            'PATCH dinas_request/hotel/change/withdraw' => $r.'edit', 'PATCH process_dinas_reschedule' => 'hris_web.om.ess_transport_accommodation.book',
             'GET dinas_change_log' => 'hris_web.ess.ess_dinas_reservation.view', 'PATCH dinas_change_log/seen' => 'hris_web.ess.ess_dinas_reservation.view',
             'PATCH decline_dinas_transport_change' => 'hris_web.om.ess_transport_accommodation.book',
             'PATCH decline_dinas_hotel_change' => 'hris_web.om.ess_transport_accommodation.book'];
@@ -102,7 +106,7 @@ class DinasRouteContractTest extends TestCase
 
     public function test_employee_routes_are_registered_without_om_access_keys(): void
     {
-        $expected = ['GET employee_option', 'POST dinas_request', 'GET dinas_request', 'GET dinas_request/detail', 'GET dinas_request/file', 'PUT dinas_request/header'];
+        $expected = ['GET employee_option', 'POST dinas_request', 'GET dinas_request', 'GET dinas_request/detail', 'GET dinas_request/file'];
         foreach (['types', 'locations', 'operators', 'hotels', 'companies'] as $lookup) {
             $expected[] = 'GET dinas_request/'.$lookup;
         }

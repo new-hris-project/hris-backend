@@ -74,6 +74,14 @@ class BaseController extends Controller
         $this->minPasswordLength = 8;
     }
 
+    /** The bytes of an uploaded file (a path as saved in the database), from this API's folder or the one of mobile ESS. */
+    protected function stored_file(?string $stored_path)
+    {
+        $file = $stored_path ? \App\Support\FileStorage::resolve($stored_path) : null;
+
+        return $file ? response()->file($file) : $this->jsonFalse(['message' => 'File not found'], 404);
+    }
+
     public function jsonFalse($param = false, $code = false)
     {
         $res['success'] = false;
@@ -537,6 +545,11 @@ class BaseController extends Controller
 
         // return real value string start after iv size is not base64
         if (! $this->isBase64(substr($value, -24))) {
+            return $value;
+        }
+
+        // an encrypted value ends with a 16-byte iv; a plain text of 25+ letters/digits is not encrypted (17-12-2026)
+        if (strlen(base64_decode(substr($value, -24))) !== 16) {
             return $value;
         }
         // dd($value);

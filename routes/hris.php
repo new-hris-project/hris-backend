@@ -217,6 +217,7 @@ Route::middleware('hris.session')->group(function () {
         Route::post('leave/generate', [TimeController::class, 'generate']);
         Route::get('attendance/taps', [TimeController::class, 'taps']);
         Route::post('attendance/taps', [TimeController::class, 'upload']);
+        Route::post('attendance/taps/machine', [TimeController::class, 'uploadMachine']);
         Route::get('attendance/days', [TimeController::class, 'days']);
         // Time Management (11-12-2026): menu, button and data scope are checked in TimeManagementController
         Route::get('time/attendance', [\App\Http\Controllers\Hris\TimeManagementController::class, 'attendance']);

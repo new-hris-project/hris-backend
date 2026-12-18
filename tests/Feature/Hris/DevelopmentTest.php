@@ -42,6 +42,10 @@ class DevelopmentTest extends HrisTestCase
         $this->api('GET', 'development/developmentType')->assertOk();
         $this->api('GET', 'development/searchEmployee?text=zz')->assertOk();
         $this->api('GET', 'development/talent_development')->assertStatus(403);
+        // the uploaded file and the files of the progress entries: read with the view right of their own menu (17-12-2026)
+        $this->api('GET', 'development/idp_file/IDPX')->assertStatus(404);
+        $this->api('GET', 'development/idp_file/IDPX?actual=1&n=0')->assertStatus(404);
+        $this->api('GET', 'development/talent_development_file/TDX?actual=1&n=0')->assertStatus(403);
         // Add / Edit / Delete (Cancel IDP) / Upload are buttons the group does not have: refused before the old route runs
         $this->api('POST', 'development/idp', [])->assertStatus(403);
         $this->api('PUT', 'development/idp/IDPX', [])->assertStatus(403);
@@ -57,6 +61,8 @@ class DevelopmentTest extends HrisTestCase
         $this->api('PUT', 'development/talent_development/TDX', [])->assertStatus(403);
         $this->api('PUT', 'development/cancel_talent_development/TDX', ['cancel_reason' => 'x'])->assertStatus(403);
         $this->api('GET', 'development/idp')->assertStatus(403);
+        $this->api('GET', 'development/talent_development_file/TDX?actual=1&n=0')->assertStatus(404);
+        $this->api('GET', 'development/idp_file/IDPX')->assertStatus(403);
 
         $this->signIn('none')->assertOk();
         $this->api('GET', 'development/idp')->assertStatus(403);

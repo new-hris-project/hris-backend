@@ -1092,6 +1092,7 @@ Route::middleware([CorsAuth::class, CaptureUserAgent::class])->group(function ()
         Route::put('/idp/{id}', [IdpController::class, 'update_idp']);
         Route::put('/cancel_idp/{id}', [IdpController::class, 'cancel_idp']);
         Route::put('/upload_file_idp/{id}', [IdpController::class, 'upload_file_idp']);
+        Route::get('/idp_file/{id}', [IdpController::class, 'idp_file']);
 
         Route::get('/idp_report', [IdpController::class, 'get_idp_report']);
         Route::get('/idp_report_expired', [IdpController::class, 'get_idp_report_expired']);
@@ -1102,6 +1103,7 @@ Route::middleware([CorsAuth::class, CaptureUserAgent::class])->group(function ()
         #### TALENT DEVELOPMENT (talent_development.trn_talent_development*, not the IDP) ####
         Route::get('/talent_development', [TalentDevelopmentController::class, 'index']);
         Route::get('/talent_development/{id}', [TalentDevelopmentController::class, 'show']);
+        Route::get('/talent_development_file/{id}', [TalentDevelopmentController::class, 'file']);
         Route::post('/talent_development', [TalentDevelopmentController::class, 'store']);
         Route::put('/talent_development/{id}', [TalentDevelopmentController::class, 'update']);
         Route::put('/cancel_talent_development/{id}', [TalentDevelopmentController::class, 'cancel']);

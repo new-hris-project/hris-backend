@@ -145,8 +145,7 @@ class DinasBusinessTripFixesTest extends DinasDatabaseTestCase
     public function test_cancellation_detail_names_the_cancellation_approver_not_the_trip_approver(): void
     {
         [$row] = $this->bookedTransport();
-        $this->table('mst_biodata', ['nik', 'nama', 'email_kantor', 'email_pribadi', 'nik_superior_01', 'nik_superior_02']);
-        DB::table('mst_biodata')->insert([
+        $this->person([
             ['nik' => 'EMP', 'nama' => 'Employee B'],
             ['nik' => 'TRIP-APPROVER', 'nama' => 'Budi Trip'],
             ['nik' => 'CANCEL-APPROVER', 'nama' => 'Sari Cancel'],
