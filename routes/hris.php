@@ -109,6 +109,9 @@ Route::middleware('hris.session')->group(function () {
         Route::get('data-changes', [PersonalDataChangeController::class, 'index']);
         Route::post('data-changes', [PersonalDataChangeController::class, 'store']);
         Route::post('data-changes/{id}/{action}', [PersonalDataChangeController::class, 'action'])->whereNumber('id')->whereIn('action', ['approve', 'unapprove', 'cancel', 'post', 'unpost']);
+        // Schedule Leave & Absence: take the approved leave of ESS now, and the interval of the automatic run (U-20, the user 18-12-2026)
+        Route::get('ess-pull', [\App\Http\Controllers\Hris\PullFromEssController::class, 'show']);
+        Route::post('ess-pull', [\App\Http\Controllers\Hris\PullFromEssController::class, 'run']);
         // Mass Leave (Cuti Bersama): menu and button are checked in MassLeaveController
         Route::get('mass-leaves', [MassLeaveController::class, 'index']);
         Route::post('mass-leaves/check', [MassLeaveController::class, 'check']);
