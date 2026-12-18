@@ -18,14 +18,8 @@ HRIS_BRIDGE=on
     Wajib on. Jembatan untuk mobile ESS dan portal recruitment (Pass Onboarding -> New Employee).
 HRIS_BRIDGE_USERS_KEY
     Sama dengan APP_KEY api-users-new (untuk membaca token login ESS).
-HRIS_USERS_DB_HOST / _PORT / _DATABASE / _USERNAME / _PASSWORD
-    [TIDAK BERLAKU LAGI untuk full-api: login dan token ada di hr_access_api, dikelola api-users-new (lihat no. 22).]
-    Database login api-users-new (hr_master_2026, tabel personal_access_token). Cukup hak baca.
 HRIS_ESS=on, HRIS_ESS_USER, HRIS_ESS_FROM
     Integrasi data ESS (cuti, izin, dll.) sesuai setting yang sudah ada.
-    [HRIS_ESS_CONNECTION TIDAK BERLAKU LAGI, lihat no. 16: penarik ESS lewat API, setting ini dihapus.]
-    HRIS_ESS_CONNECTION=ess_transaction WAJIB diisi: nilai bawaan "ess" tidak ada di config/database.php
-    (dites 11-12-2026: pull cuti/izin/medical berhasil dengan ess_transaction).
 HRIS_PORTAL_URL / HRIS_PORTAL_KEY / HRIS_PORTAL_SALT
     Alamat dan kunci API portal recruitment (menu Recruitment di HRIS).
 HRIS_BUSINESS_TRIP=on
@@ -203,7 +197,6 @@ Aplikasi dan email yang dikirimnya:
    - E10: setelah queue jalan, ukur lagi lama aksi mobile (target < 2 detik). Push tanpa FIREBASE_CREDENTIALS juga bisa menambah waktu.
 2. Pull ESS ke HRIS (E7): di .env hris-backend
      HRIS_ESS=on
-     HRIS_ESS_CONNECTION=ess_transaction   [TIDAK BERLAKU LAGI, lihat no. 16: jangan diisi]
      HRIS_ESS_USER=..., HRIS_ESS_FROM=...  (lihat bagian atas)
 3. Saldo cuti dari ESS (11-12-2026)
    - HRIS membaca saldo cuti dari api-ess: hris-backend .env HRIS_ESS_API_URL=<url api-ess>/api dan HRIS_ESS_SERVICE_KEY
@@ -230,19 +223,6 @@ Aplikasi dan email yang dikirimnya:
    Tanpa langkah ini sync tetap memakai nilai tabel lama, tetapi form City di HRIS tampil kosong. Tidak ada perubahan skema.
 
 
-8. JARINGAN PRODUCTION (keputusan user 11-12-2026, pilihan 1)
-   [TIDAK BERLAKU LAGI, lihat no. 22: semua aplikasi di satu server cloud, API HRIS hanya di IP lokal.
-    Database ess_hris_cache_api tidak dibuat.]
-   Web HRIS = lokal (kantor). Mobile ESS, web-career, web psikotes = publik.
-   Minta ke tim IT:
-   - Buka akses HTTPS ke server HRIS HANYA untuk path API: /hris-api/v1, /hris-ess, /hris-bridge
-     dan HANYA dari IP server api-employee-self-service dan api-portal-recruitment (allowlist IP), atau lewat VPN antar-server.
-   - Halaman web HRIS dan login HR tetap hanya bisa dibuka dari jaringan kantor.
-   - Wajib HTTPS (sertifikat valid) di semua server.
-   - Database _api milik aplikasi publik (ess_master_api, ess_transaction_api, ess_hris_cache_api, talent_development_api,
-     talent_recruitment_api, psikotes_api, hr_access_api) diletakkan di sisi publik, bukan di server kantor.
-   - Koneksi keluar dari server HRIS ke api-ess / api-users-new (webhook HRIS_WEBHOOK_HOSTS) harus diizinkan.
-
 9. C&B PROPOSAL PORTAL TANPA payroll_2026 (full-api, 12-12-2026)
    Detail: full-api/hris-web-frontend/docs/QA-FULL-API-MODUL-HRIS-11-12-2026.md bagian 7.5.
    a. Saat pindah data ke database _api, SEBELUM payroll_2026 diarsip, jalankan SEKALI di server database:
@@ -259,11 +239,8 @@ Aplikasi dan email yang dikirimnya:
 10. (12-12-2026, full-api) Portal rekrutmen lepas dari database lama (struktur organisasi, hari libur, shift, Medical/cuti C&B):
    a. .env api-portal-recruitment: ESS_API_URL=https://<api-ess>/api (portal bertanya default Medical/cuti/shift ke api-ess).
    b. INTERNAL_API_KEY portal dan api-employee-self-service harus sama (sudah dipakai notifikasi MSS).
-   c. [TIDAK BERLAKU LAGI, lihat no. 22: perintah hris:cache-sync sudah tidak ada.]
-      Sesudah deploy hris-backend, jalankan di api-ess: php artisan hris:cache-sync --full (urutan_ptk dari ptk_order HRIS).
-   d. .env api-recruitment-login: DB_HR_MASTER_DATABASE dan DB_HR_TRANSAKSI_DATABASE boleh dihapus.
-   e. .env api-employee-self-service: DB_HR_MASTER_DATABASE / DB_HR_TRANSAKSI_DATABASE / DB_PAYROLL_DATABASE tidak dipakai lagi;
-      HRIS_CACHE_DATABASE wajib diisi. [TIDAK BERLAKU LAGI, lihat no. 22: HRIS_CACHE_DATABASE tidak dipakai, hapus.]
+   c. .env api-recruitment-login: DB_HR_MASTER_DATABASE dan DB_HR_TRANSAKSI_DATABASE boleh dihapus.
+   d. .env api-employee-self-service: DB_HR_MASTER_DATABASE / DB_HR_TRANSAKSI_DATABASE / DB_PAYROLL_DATABASE tidak dipakai lagi.
 
 11. (12-12-2026, full-api) Kecamatan + kop surat/logo rekrutmen jadi master HRIS:
    a. Jalankan sekali (DBA): hris-backend database/full-api/recruitment-letterhead-district-from-hr-master.sql
@@ -319,6 +296,7 @@ Aplikasi dan email yang dikirimnya:
     Cron scheduler tetap WAJIB (job lain api-ess: door sync, pengingat; hris-backend: webhook tiap menit, mis. employee.created):
       * * * * * cd <folder api-employee-self-service> && php artisan schedule:run >> /dev/null 2>&1
       * * * * * cd <folder hris-backend> && APP_ENV=<env> php artisan schedule:run >> /dev/null 2>&1
+    Wajib HTTPS (sertifikat valid) untuk aplikasi publik (api-ess, portal, login, psikotes, web-career, web psikotes).
     Setelah mengubah .env aplikasi apa pun: jalankan ulang server/php-fpm-nya (proses membaca .env sekali saat mulai).
     Detail: hris-web-frontend/docs/QA-OPSI-2-TANPA-SALINAN-12-12-2026.md.
 
