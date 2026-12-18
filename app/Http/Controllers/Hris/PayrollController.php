@@ -423,7 +423,9 @@ class PayrollController extends HrisController
         $runs = $this->db()->table('payroll_runs')->where('type', 'Salary')->whereBetween('period', [$v['year'].'-01', $until])->orderBy('period')->orderBy('code')->get();
         $m = [];
         foreach ($runs as $run) {
-            $this->visible($request, $run)->select(['payroll_results.*', 'e.employee_no', 'e.full_name'])->orderBy('payroll_results.id')->chunk(500, function ($rows) use ($run, &$m, $v) {
+            // read by id in parts of 2,000 (an offset read every part again: 9 s for a year of 3,000 employees, U-05 18-12-2026), the same order
+            $this->visible($request, $run)->select(['payroll_results.id', 'payroll_results.employee_id', 'payroll_results.company_code', 'payroll_results.totals_encrypted', 'e.employee_no', 'e.full_name'])
+                ->chunkById(2000, function ($rows) use ($run, &$m, $v) {
                 foreach ($rows as $r) {
                     $t = $this->payroll->totals($r);
                     $corr = ! empty($t['final']['refinal']);
@@ -448,7 +450,7 @@ class PayrollController extends HrisController
                     $x['co'] = $r->company_code ?: $x['co'];
                     $m[$r->employee_no] = $x;
                 }
-            });
+            }, 'payroll_results.id', 'id');
         }
         $this->taxYearMore($request, (string) $v['year'], $m);
         ksort($m, SORT_STRING);

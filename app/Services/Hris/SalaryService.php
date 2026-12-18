@@ -51,14 +51,28 @@ class SalaryService
                 ->where('t.type', self::MASS)->where('t.status', 'Posted')->whereIn('l.employee_id', $ids)->where('t.effective_date', '<=', $date)
                 ->when($except, fn ($q) => $q->where('t.id', '<>', $except))
                 ->get(['l.employee_id', 't.effective_date', 't.id', 'l.line_no', 'l.item_code', 'l.amount_encrypted'])->all();
-            $lines = array_merge($lines, $mass);
-            usort($lines, fn ($a, $b) => [(string) $a->effective_date, (int) $a->id, (int) $a->line_no] <=> [(string) $b->effective_date, (int) $b->id, (int) $b->line_no]);
-            foreach ($lines as $l) {
-                $amount = $this->vault->open(SalaryVault::purpose('transaction_lines.amount', $l->employee_id), $l->amount_encrypted);
-                if (in_array($l->item_code, config('hris.basic_items'), true)) {
-                    $out[$l->employee_id]['basic'] = $amount;
-                } else {
-                    $out[$l->employee_id]['items'][$l->item_code] = $amount;
+            // in the order of effective date, SK and line a later line of the same item replaces an earlier one, so only the last
+            // line of each item is opened (U-05 18-12-2026: every SK line since the first SK was sorted and opened, 4.5 s for 19,000
+            // employees); the same result
+            $basic = config('hris.basic_items');
+            $last = [];
+            foreach ([$lines, $mass] as $list) {
+                foreach ($list as $l) {
+                    $key = in_array($l->item_code, $basic, true) ? "\0basic" : (string) $l->item_code;
+                    $o = $last[$l->employee_id][$key] ?? null;
+                    if ($o === null || ([(string) $l->effective_date, (int) $l->id, (int) $l->line_no] <=> [(string) $o->effective_date, (int) $o->id, (int) $o->line_no]) > 0) {
+                        $last[$l->employee_id][$key] = $l;
+                    }
+                }
+            }
+            foreach ($last as $list) {
+                foreach ($list as $key => $l) {
+                    $amount = $this->vault->open(SalaryVault::purpose('transaction_lines.amount', $l->employee_id), $l->amount_encrypted);
+                    if ($key === "\0basic") {
+                        $out[$l->employee_id]['basic'] = $amount;
+                    } else {
+                        $out[$l->employee_id]['items'][$l->item_code] = $amount;
+                    }
                 }
             }
         }

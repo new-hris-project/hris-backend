@@ -39,6 +39,57 @@ class SalaryDecisionTest extends HrisTestCase
         $this->assertSame('2026-10-25', (string) DB::connection('hris')->table('transactions')->where('id', $id)->value('transaction_date'));
         $this->assertSame('2026-10-25', $this->api('GET', "payroll/mass-salary/$id")->json('data.decision_date'));
     }
+    public function test_the_salary_in_force_opens_only_the_last_line_of_each_item_with_the_same_result(): void
+    {
+        // U-05 (18-12-2026): SalaryService::all opens only the last line of each item instead of sorting and opening every line;
+        // the answer must be that of the old way (every line in the order of date, SK and line, the later one replaces the earlier)
+        $e2 = $this->employee('E2', '3000000');
+        $this->posted(['tanggal_efektif' => '2026-06-01', 'upah_baru' => '6000000', 'sk_items' => $this->items(['I13' => 250000, 'I31' => 900000])]);
+        $this->posted(['tanggal_efektif' => '2026-09-01', 'sk_items' => $this->items(['I13' => 0, 'I31' => 950000, 'D99' => 10000])]);
+        $this->posted(['tanggal_efektif' => '2026-03-01', 'upah_baru' => '5500000', 'sk_items' => $this->items(['I16' => 125000])]);
+        $this->posted(['tanggal_efektif' => '2026-05-01', 'upah_baru' => '3200000', 'sk_items' => $this->items(['I13' => 70000])], 'E2');
+        $mass = $this->api('POST', 'payroll/mass-salary', ['request_id' => (string) Str::uuid(), 'decision_date' => '2026-07-20', 'effective_date' => '2026-08-01', 'description' => 'Yearly increase',
+            'employees' => [['employee_no' => 'E1', 'items' => ['I01' => '6500000', 'I13' => '300000']], ['employee_no' => 'E2', 'items' => ['I16' => '80000']]]])->assertOk()->json('data.id');
+        foreach (['approve', 'post'] as $step) {
+            $version = (int) DB::connection('hris')->table('transactions')->where('id', $mass)->value('version');
+            $this->api('POST', "payroll/mass-salary/$mass/$step", ['version' => $version])->assertOk();
+        }
+        foreach (['2026-02-28', '2026-03-01', '2026-06-15', '2026-08-01', '2026-09-01', '2026-12-31'] as $date) {
+            $this->assertSame($this->allTheOldWay([$this->e1, $e2], $date), app(SalaryService::class)->all([$this->e1, $e2], $date), $date);
+        }
+        $this->assertSame(['6500000', ['D99' => '10000', 'I16' => '125000', 'I31' => '950000']], $this->at('2026-12-31'));
+    }
+
+    /** SalaryService::all before U-05: every line sorted and opened. */
+    private function allTheOldWay(array $ids, string $date): array
+    {
+        $db = DB::connection('hris');
+        $vault = app(\App\Services\Hris\SalaryVault::class);
+        $out = [];
+        foreach ($db->table('employees')->whereIn('id', $ids)->get(['id', 'base_salary_encrypted']) as $e) {
+            $out[$e->id] = ['basic' => $vault->open(\App\Services\Hris\SalaryVault::purpose('employees.base_salary', $e->id), $e->base_salary_encrypted), 'items' => []];
+        }
+        $lines = array_merge($db->table('transaction_lines as l')->join('transactions as t', 't.id', '=', 'l.transaction_id')->whereIn('t.type', [SalaryService::TYPE, '/new_employee'])->where('t.status', 'Posted')
+            ->whereIn('t.employee_id', $ids)->where('t.effective_date', '<=', $date)->get(['t.employee_id', 't.effective_date', 't.id', 'l.line_no', 'l.item_code', 'l.amount_encrypted'])->all(),
+            $db->table('transaction_lines as l')->join('transactions as t', 't.id', '=', 'l.transaction_id')->where('t.type', SalaryService::MASS)->where('t.status', 'Posted')
+                ->whereIn('l.employee_id', $ids)->where('t.effective_date', '<=', $date)->get(['l.employee_id', 't.effective_date', 't.id', 'l.line_no', 'l.item_code', 'l.amount_encrypted'])->all());
+        usort($lines, fn ($a, $b) => [(string) $a->effective_date, (int) $a->id, (int) $a->line_no] <=> [(string) $b->effective_date, (int) $b->id, (int) $b->line_no]);
+        foreach ($lines as $l) {
+            $amount = $vault->open(\App\Services\Hris\SalaryVault::purpose('transaction_lines.amount', $l->employee_id), $l->amount_encrypted);
+            if (in_array($l->item_code, config('hris.basic_items'), true)) {
+                $out[$l->employee_id]['basic'] = $amount;
+            } else {
+                $out[$l->employee_id]['items'][$l->item_code] = $amount;
+            }
+        }
+        foreach ($out as &$e) {
+            $e['items'] = array_filter($e['items'], fn ($v) => $v !== null && bccomp($v, '0', 2) !== 0);
+            ksort($e['items']);
+        }
+
+        return $out;
+    }
+
     private function master(string $collection, string $key, array $data, string $status = 'Active'): void
     {
         DB::connection('hris')->table('master_records')->updateOrInsert(['collection' => $collection, 'record_key' => $key],
