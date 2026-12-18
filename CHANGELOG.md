@@ -138,6 +138,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **medical:** tell the employee when Medical Process decides a claim
 - **recruitment:** add the PTK Verification master
 - **recruitment:** add the Minimum Approver Group to PTK Rule
+- **time:** upload the First In And Last Out file of the attendance machine as it is
 
 ### Changed
 
