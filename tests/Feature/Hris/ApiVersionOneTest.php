@@ -87,9 +87,12 @@ class ApiVersionOneTest extends HrisTestCase
 
     public function test_rights_per_key_and_personal_fields(): void
     {
-        // api-users-new reads an employee but not the personal fields; it may search (login profile, 54c443a) but not read the details
-        $d = $this->v1('api-users-new', 'GET', 'employees/9900000001')->assertOk()->json('data');
+        // psikotes reads an employee but not the personal fields
+        $d = $this->v1('psikotes', 'GET', 'employees/9900000001')->assertOk()->json('data');
         $this->assertSame([null, null, null], [$d['birth_date'], $d['phone_1'], $d['npwp_address']]);
+        // api-users-new reads the personal fields too (My Info phone in ESS, user decision U-10 18-12-2026); it may search (54c443a) but not read the details
+        $d = $this->v1('api-users-new', 'GET', 'employees/9900000001')->assertOk()->json('data');
+        $this->assertNotNull($d['birth_date']);
         $this->v1('api-users-new', 'GET', 'employees/9900000001/family')->assertStatus(403)->assertJsonPath('error.code', 'forbidden');
         // psikotes reads only companies and locations
         $this->v1('psikotes', 'GET', 'masters/companies')->assertOk();
