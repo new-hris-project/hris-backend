@@ -45,6 +45,8 @@ class DinasNotificationService
                 && (new DinasInboxService())->record('approved:'.$id.':'.$trip->revision, $id, 'approved', 'om', null,
                     'Trip approved', 'Book transport and hotel')) {
                 $this->send($this->om_niks(), 'Business trip approved', 'Business trip '.$id.' is approved. Book transport and hotel.');
+                // Mobil Pool asked with the trip now waits for Office Management (18-12-2026)
+                MobilPoolService::trip_approved($id);
                 $people = (new DinasBookingRoundService())->confirmers($trip);
                 $text = $auto ? 'Business trip '.$id.' was approved automatically by the system.' : 'Business trip '.$id.' was approved.';
                 $this->send($people, 'Business trip approved', $text);

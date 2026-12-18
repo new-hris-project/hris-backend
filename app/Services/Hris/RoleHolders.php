@@ -20,6 +20,9 @@ class RoleHolders
     /** Medical Process: who decides a claim (the Approve button) gets the medical emails meant for OM (the user, 10-12-2026). */
     public const MEDICAL = ['/ess_medical_claim', ['Approve']];
 
+    /** Mobil Pool Request: who approves the requests for a pool car gets the emails of new requests (18-12-2026) */
+    public const MOBIL_POOL = ['/ess_mobil_pool_request', ['Approve']];
+
     /**
      * The final approver of a leave with unpaid (potong gaji) days, after the superior (the user, 12-12-2026): whoever holds the
      * Approve button of the right "Unpaid Leave Approval" (a right without a screen, any position) and whose data scope covers the
@@ -41,6 +44,7 @@ class RoleHolders
     public const EMAIL_ROLES = [
         self::OM_EMAIL_KEY => self::OM,
         'hris_web.ess.ess_medical_claim.send_email' => self::MEDICAL,
+        'hris_web.om.ess_mobil_pool_request.send_email' => self::MOBIL_POOL,
     ];
 
     /**

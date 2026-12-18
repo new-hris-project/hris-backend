@@ -1,0 +1,408 @@
+CATATAN SETTING PRODUCTION - HRIS baru, ESS, Recruitment, Business Trip, Medical
+Dibuat 10-12-2026 dari hasil uji lokal. File ini hanya berisi NAMA setting dan isinya harus
+apa. Nilai rahasia (password, key, token) JANGAN ditulis di sini; isi langsung di file .env server.
+
+=====================================================================
+0. VERSI PHP + composer (upgrade Laravel 12, 10-12-2026)
+=====================================================================
+hris-backend: PHP 8.3 atau lebih baru (8.3 / 8.4 / 8.5). Di PHP 8.2 aplikasi BERHENTI TOTAL
+    (Firebase 7.3 dan FCM 6.2 butuh 8.3). Cek dengan: php -v
+hris-ess-recruitment (api-users-new, api-employee-self-service, api-portal-recruitment,
+    api-recruitment-login-ai, api-psikotes-ai): PHP 8.2 atau lebih baru.
+Setelah pull: jalankan composer install di setiap aplikasi (vendor tidak ada di git).
+
+=====================================================================
+1. hris-backend  (.env production)
+=====================================================================
+HRIS_BRIDGE=on
+    Wajib on. Jembatan untuk mobile ESS dan portal recruitment (Pass Onboarding -> New Employee).
+HRIS_BRIDGE_USERS_KEY
+    Sama dengan APP_KEY api-users-new (untuk membaca token login ESS).
+HRIS_ESS=on, HRIS_ESS_USER, HRIS_ESS_FROM
+    Integrasi data ESS (cuti, izin, dll.) sesuai setting yang sudah ada.
+HRIS_PORTAL_URL / HRIS_PORTAL_KEY / HRIS_PORTAL_SALT
+    Alamat dan kunci API portal recruitment (menu Recruitment di HRIS).
+HRIS_BUSINESS_TRIP=on
+    Wajib on untuk semua modul ESS di HRIS: Business Trip, Medical, menu ESS di Time Management
+    dan Leave, Development. Kalau mati, layarnya menampilkan "Not found.".
+ESS_STORAGE_PATH
+    Path folder "storage" milik api-employee-self-service.
+    Tanpa ini, kuitansi Medical dan file Business Trip yang diunggah dari mobile tidak bisa dibuka di HRIS.
+    Jika path berisi spasi, beri tanda kutip.
+HRIS_WEB_URL, ESS_MOBILE_URL, ESS_APPROVAL_LINK_BASE
+    Alamat web HRIS dan link approval di email/notifikasi.
+HRIS_COOKIE_SECURE=true, HRIS_ORIGIN
+    Cookie login hanya lewat https; HRIS_ORIGIN = alamat web HRIS production.
+HRIS_LOCAL_ONLY
+    Jangan diaktifkan di production (khusus lokal).
+
+=====================================================================
+2. api-employee-self-service / api-ess  (.env production)
+=====================================================================
+HRIS_STORAGE_PATH
+    Path folder "storage" milik hris-backend (root storage, BUKAN storage/app).
+    Tanpa ini, tiket/booking hotel yang diunggah OM di HRIS tidak bisa dibuka karyawan di mobile.
+    Jika path berisi spasi, beri tanda kutip.
+HRIS_ESS_URL
+    Alamat jembatan HRIS untuk ESS: <alamat HRIS>/hris-ess.
+USERS_API_URL
+    Alamat api-users-new TANPA akhiran /api (dengan /api cek akses menjadi 404).
+PORTAL_RECRUITMENT_URL + INTERNAL_API_KEY
+    Alamat portal recruitment dan kunci internalnya (sama dengan INTERNAL_API_KEY portal).
+ACCESS_CHECK
+    Default "log". Pastikan sesuai kebijakan (enforce bila semua hak sudah diset).
+Konfigurasi mail (MAIL_*)
+    Wajib diisi; di lokal kosong sehingga email notifikasi gagal.
+
+=====================================================================
+3. api-portal-recruitment  (.env production)
+=====================================================================
+HRIS_API_URL
+    Alamat jembatan HRIS: <alamat HRIS>/hris-bridge.
+INTERNAL_API_KEY
+    Kunci internal (dipakai api-ess dan approval MSS). Sama di semua aplikasi yang memanggil portal.
+PSIKOTES_URL
+    Alamat web psikotes production (link undangan psikotes).
+HRIS_STORAGE_PATH
+    Folder bersama untuk CV, dokumen proses kandidat, technical test, foto psikotes.
+USERS_API_URL, ACCESS_CHECK
+    Sama seperti api-ess.
+MAIL_FROM_ADDRESS / MAIL_FROM_NAME
+    Wajib diisi; kalau kosong email reset password kandidat gagal.
+Folder storage/framework/views dan storage/framework/sessions
+    Harus ada dan bisa ditulis, kalau tidak PDF surat (Offering, PKWT) gagal dibuat.
+
+=====================================================================
+4. APP_KEY yang harus SAMA
+=====================================================================
+APP_KEY api-portal-recruitment = APP_KEY api-users-new = APP_KEY api-psikotes-ai
+APP_KEY api-users-new juga harus SAMA dengan kunci lama yang dipakai saat password karyawan disimpan (tabel users). Bila berbeda, semua karyawan gagal login mobile walaupun password benar (16-12-2026).
+    Token login dibuat oleh api-users-new dan dibaca aplikasi lain.
+APP_SALT api-psikotes-ai
+    Sama dengan kunci enkripsi di app web psikotes (encription_service.dart).
+
+=====================================================================
+5. Database (production)
+=====================================================================
+- Tidak ada perubahan tabel/skema dari pekerjaan 08-12 s/d 10-12-2026.
+- Tabel ess_transaction.trn_dinas_gl_counter harus punya baris "hotel_gl"
+  (kalau tidak, pembuatan GL hotel gagal dengan gl_counter_missing).
+- Fungsi ess_transaction.generate_id_dinas_new / generate_id_medical: DEFINER-nya harus
+  user yang benar-benar ada di server (di lokal sempat salah DEFINER).
+
+=====================================================================
+6. Hak akses (User Group HRIS)
+=====================================================================
+- Grup payroll yang melakukan Pass Onboarding (Recruitment) harus punya tombol Add
+  di menu New Employee. Tanpa itu HRIS menolak (403) saat Pass Onboarding.
+- Menu Business Trip / Medical: hak tombol di User Group HRIS = hak aksi API ESS lama.
+
+=====================================================================
+7. Mobile ESS
+=====================================================================
+- Versi 1.0.2+11. Build rilis tanpa --dart-define memakai URL production (api.fr-hrm.com).
+- File yang TIDAK ada di git tapi wajib untuk build rilis Android:
+  android/app/google-services.json, android/key.properties, android/app/new_ess_key.jks,
+  android/gradlew(.bat), android/gradle/wrapper/gradle-wrapper.jar.
+
+- Recruitment: slot struktur organisasi nomor 17 (config portal recruiter_root_so_detail_id) harus slot tim recruitment
+  di data production; orang di slot itu dan di bawahnya = pilihan Assign Recruiter PTK.
+- Recruitment (10-12-2026): PTK ditolak bila grup level slot organisasi tidak cocok dengan rentang level posisi.
+  Sebelum go-live, cek data production dengan query ini dan rapikan slot/posisi yang muncul:
+    select d.id, d.kode_group_tingkat_jabatan grup, p.kode_posisi, mp.nama,
+           mp.kode_tingkat_jabatan_awal awal, mp.kode_tingkat_jabatan_akhir akhir
+    from hr_master_2026.mst_struktur_organisasi_detail d
+    join hr_transaksi_2026.trn_posisi p on p.id = d.id_trn_posisi
+    join hr_master_2026.mst_posisi mp on mp.kode = p.kode_posisi
+    where mp.kode_tingkat_jabatan_awal is not null and mp.kode_tingkat_jabatan_awal <> ''
+      and not exists (select 1 from hr_master_2026.mst_tingkat_jabatan t
+                      where t.aktif = 1 and t.kode_grup_tingkat_jabatan = d.kode_group_tingkat_jabatan
+                        and t.kode in (mp.kode_tingkat_jabatan_awal, mp.kode_tingkat_jabatan_akhir));
+  (Query ini cek kasar lewat level awal/akhir; aplikasi mengecek seluruh rentang.)
+
+== Recruitment: peran dan penanda tangan dari User Group (10-12-2026) ==
+- api-portal-recruitment: jalankan "php artisan migrate" (kolom baru nik_penandatangan di trn_mcu dan trn_onboarding).
+- Atur di HRIS > User Group:
+  - VP HR = tombol Approve di menu C&B Approval (juga penanda tangan surat kontrak)
+  - Tim C&B = tombol Edit di menu C&B Proposal
+  - Recruiter = grup yang membuka menu Recruitment Process
+  - Recruitment Manager (penanda tangan surat MCU) = tombol Approve di menu Recruitment Process
+- User penanda tangan wajib punya Employee No (NIK). User Administrator tidak dihitung.
+- Setting slot di config/recruitment.php (17, JD003001, RECRUITMENT_CNB_SO_ID) hanya cadangan untuk pemanggil di luar HRIS.
+
+== Email OM dari mobile ESS (10-12-2026) ==
+- Isi env yang SAMA (rahasia acak, mis. openssl rand -hex 32) di dua tempat:
+  - HRIS (hris-backend): HRIS_ESS_SERVICE_KEY=<rahasia>, dan HRIS_BRIDGE=on
+  - api-employee-self-service: HRIS_ESS_SERVICE_KEY=<rahasia>, HRIS_ESS_URL=https://<host HRIS>/hris-ess
+- Proxy di depan HRIS (nginx/serve-hris) harus meneruskan header X-Service-Key ke /hris-ess/role-holders.
+- Atur penerima di HRIS > User Group: OM Business Trip = tombol Add/Edit/Post/Delete di Accommodation & Transport;
+  OM Medical = tombol Approve di Medical Process. User wajib punya Employee No, dan mst_biodata.email_kantor/email_pribadi terisi.
+- Pastikan file storage/logo/logo.png ada di api-employee-self-service dan api-users-new setelah deploy (tanpa file itu
+  SEMUA email ESS gagal). Isi juga MAIL_MAILER (smtp), MAIL_HOST dkk. dan MAIL_FROM_ADDRESS.
+
+== Email: semua aplikasi yang mengirim email (10-12-2026) ==
+Tiap aplikasi punya .env sendiri. Setiap aplikasi di bawah WAJIB diisi MAIL_* sendiri; kalau tidak, emailnya
+tidak terkirim (MAIL_MAILER=log hanya menulis ke log). Isi yang dipakai:
+  MAIL_MAILER=smtp
+  MAIL_HOST=smtp.gmail.com
+  MAIL_PORT=587
+  MAIL_ENCRYPTION=tls
+  MAIL_USERNAME=<akun gmail pengirim>
+  MAIL_PASSWORD=<App Password 16 huruf tanpa spasi, satu App Password per aplikasi>
+  MAIL_FROM_ADDRESS=<akun gmail pengirim yang sama>   (tanpa tanda < >; nilai berspasi wajib pakai tanda kutip)
+  MAIL_FROM_NAME="..."
+- App Password dibuat di https://myaccount.google.com/apppasswords (akun pengirim, 2-Step Verification aktif).
+  Sudah dibuat: hris-api-employee-self-service (10-12-2026). Buat juga per aplikasi lain, mis. hris-backend,
+  hris-api-portal-recruitment, hris-api-users-new, hris-api-recruitment-login. JANGAN hapus App Password lama
+  (SMTP, api-employee-self-service, api-portal-recruitment, api-hris) sebelum server lama dimatikan.
+- Kredensial SMTP di .env api-employee-self-service lama DITOLAK Gmail (535) per 10-12-2026: jangan disalin lagi.
+- UPDATE 12-12-2026 (keputusan pengguna): boleh SATU App Password untuk semua aplikasi (yang dipakai api-ess).
+  Batas kirim Gmail tetap per akun (bukan per App Password). Risiko: kalau App Password itu dicabut/bocor, semua
+  aplikasi berhenti kirim email sekaligus. Dites di full-api lokal: 6 aplikasi kirim OK.
+- Approve lewat email (api-ess, fitur lama): pengajuan cuti/izin/medical/trip mengirim email Approve/Reject ke atasan
+  1 dan 2; link = ESS_APPROVAL_LINK_BASE + /approval/{token}, berlaku ESS_APPROVAL_LINK_TTL_HOURS (default 72 jam),
+  sekali pakai. Di .env api-ess production ESS_APPROVAL_LINK_BASE WAJIB = URL publik api-ess (https://...), bukan
+  127.0.0.1, karena atasan membuka email dari HP/laptop mana saja. Penerima = email kantor (atau pribadi) karyawan
+  di HRIS; email kosong/salah = email tidak dikirim (dicatat warning di log api-ess).
+
+Aplikasi dan email yang dikirimnya:
+1. hris-backend (HRIS): approval, reminder (cron hris:reminders-send 07:00), email Business Trip dari sisi HRIS (OM book/issue).
+   Logo: storage/logo/logo.png (dipulihkan 10-12-2026; template tetap jalan tanpa logo).
+2. api-employee-self-service (backend mobile ESS): approval ke atasan, notifikasi trip/medical, email OM.
+   + HRIS_ESS_URL dan HRIS_ESS_SERVICE_KEY (lihat bagian "Email OM dari mobile ESS"). Logo: storage/logo/logo.png.
+3. api-users-new: email user (mis. reset/akun). Logo: storage/logo/logo.png.
+4. api-portal-recruitment: email kandidat, interviewer, review screening, undangan psikotes. Logo: resources/images/logo.png (ada).
+   Email portal dikirim lewat queue? Lokal QUEUE_CONNECTION=sync; kalau production pakai queue, worker wajib jalan.
+5. api-recruitment-login-ai: reset password kandidat (Portal 2). Logo: resources/images/logo.png (ada).
+6. api-psikotes-ai: MailController (kirim email umum).
+- Cek setelah deploy: file logo di nomor 1-3 ada (kalau hilang, email tetap terkirim tapi tanpa logo).
+- Uji cepat tiap aplikasi setelah deploy: picu satu email (mis. lupa password / approval) dan pastikan masuk.
+
+
+- (10-12-2026 malam) Header Content-Security-Policy halaman HRIS (/hris) wajib berisi `frame-src blob:` (pratinjau CV Shortlist). Lokal sudah di scripts/serve-hris.mjs; bila production memakai web server lain (nginx dll.), samakan headernya.
+
+== Tambahan 11-12-2026 (keputusan pengguna atas TEMUAN-FINAL-TEST bagian G no. 6) ==
+1. Antrean email api-employee-self-service (E32a, E10)
+   - Lokal QUEUE_CONNECTION=sync: setiap aksi mobile (ajukan/approve/reject cuti, Confirm all, trip) menunggu email SMTP
+     terkirim dulu, 10-60 detik. Di production pakai antrean:
+       QUEUE_CONNECTION=database   (tabel jobs; atau redis bila tersedia)
+     lalu jalankan worker yang selalu hidup (supervisor/systemd), contoh:
+       php artisan queue:work --queue=default --sleep=3 --tries=3 --timeout=120
+     Setelah deploy kode baru: php artisan queue:restart.
+   - PEMBARUAN 16-12-2026: queue tidak lagi WAJIB untuk kecepatan. api-ess dan portal mengirim email/push sesudah jawaban
+     (App\Support\AfterResponse), juga dengan QUEUE_CONNECTION=sync. Pada portal, queue + worker tetap berguna karena job yang
+     gagal dicoba ulang (dengan sync hanya dicoba sekali). Kalau portal memakai queue, worker wajib hidup.
+   - Cek dulu apakah tabel `jobs`/`failed_jobs` sudah ada di DB api-ess production; kalau belum, itu perubahan skema:
+     minta persetujuan dulu (php artisan queue:table / migrate HANYA dengan izin).
+   - E10: setelah queue jalan, ukur lagi lama aksi mobile (target < 2 detik). Push tanpa FIREBASE_CREDENTIALS juga bisa menambah waktu.
+2. Pull ESS ke HRIS (E7): di .env hris-backend
+     HRIS_ESS=on
+     HRIS_ESS_USER=..., HRIS_ESS_FROM=...  (lihat bagian atas)
+3. Saldo cuti dari ESS (11-12-2026)
+   - HRIS membaca saldo cuti dari api-ess: hris-backend .env HRIS_ESS_API_URL=<url api-ess>/api dan HRIS_ESS_SERVICE_KEY
+     (sama dengan api-ess). Tanpa itu Annual Leave Posting, Schedule Leave, Severance dan tab Leave PDC gagal ("ESS_LEAVE").
+   - SEBELUM Annual Leave Posting tahun berikutnya: isi Leave Regulation per perusahaan (menu Leave Administration > Setup >
+     Leave Regulation). Tanpa regulasi, karyawan perusahaan itu tidak diberi cuti ("Leave regulation not found for company ...").
+     Job tahunan cuti:generate (1 Januari) memakai regulasi yang sama.
+   - Menu baru di User Group: Leave Regulation, Shift Setting, Activity, Attendance Correction Setting, Mass Leave (Cuti Bersama).
+     Hak lama `hris_web.ess.generate_cuti.*` untuk batas_plafon_cuti diganti `hris_web.ess.leave_regulation.*`.
+4. Shift (catatan untuk Core HR): app lama, saat New Employee di-approve, mengisi trn_shift karyawan dari shift lokasi fisik
+   (mst_shift_assignment). HRIS baru belum melakukannya; Shift Setting sudah menyimpan pemetaan lokasi -> shift.
+5. (Dikoreksi 11-12-2026) Attendance Correction Setting menyimpan ke ess_master.mst_setting_attendance, bukan ke mst_perusahaan,
+   jadi tidak ikut tertimpa LegacySync. Tidak perlu tindakan.
+6. Adjust Leave Entitlement (11-12-2026, PERUBAHAN SKEMA disetujui pengguna): sebelum deploy api-employee-self-service, jalankan sekali
+   di database ess_transaction:
+     hris-ess-recruitment/api-employee-self-service/database/sql/2026_12_11_trn_plafon_cuti_penyesuaian.sql
+   (ALTER TABLE trn_plafon_cuti ADD COLUMN IF NOT EXISTS penyesuaian INT NOT NULL DEFAULT 0). Nilai awal 0: saldo tidak berubah.
+   Post Adjust Leave di HRIS memanggil api-ess POST /api/hris/leave_adjust (HRIS_ESS_API_URL + HRIS_ESS_SERVICE_KEY wajib).
+7. Kota besar Business Trip (11-12-2026): master City HRIS kini punya "Big City (Business Trip)" (is_kota_besar) dan "Show for
+   Regional Trip" (tampil_regional). SEBELUM HRIS_LEGACY=on, jalankan sekali di hris-backend:
+     php artisan hris:legacy-city-flags --dry     (lihat jumlah kota + daftar kota besar)
+     php artisan hris:legacy-city-flags
+   Mengisi kedua isian dari mst_kota lama untuk kota yang belum punya jawaban di HRIS (tercatat di audit sebagai system).
+   Tanpa langkah ini sync tetap memakai nilai tabel lama, tetapi form City di HRIS tampil kosong. Tidak ada perubahan skema.
+
+
+9. C&B PROPOSAL PORTAL TANPA payroll_2026 (full-api, 12-12-2026)
+   Detail: full-api/hris-web-frontend/docs/QA-FULL-API-MODUL-HRIS-11-12-2026.md bagian 7.5.
+   a. Saat pindah data ke database _api, SEBELUM payroll_2026 diarsip, jalankan SEKALI di server database:
+        hris-backend/database/full-api/cnb-settings-from-payroll.sql
+      (menyalin pengaturan C&B dari payroll_2026 ke master HRIS; aman diulang, INSERT IGNORE).
+      Cek setelahnya: menu HRIS Recruitment > Configuration > C&B Proposal Settings, 9 tab terisi.
+   b. Perbarui izin key portal (key TIDAK diganti, .env portal tidak perlu diubah):
+        php artisan hris:api-client portal --scopes=employees.search,masters.read,masters.payroll,org.read,payroll.periods,payroll.criteria
+   c. Di HRIS User Group: beri grup yang mengatur C&B (C&B / payroll) menu /recruitment_cnb_settings
+      (View; Add/Edit/Delete untuk yang boleh mengubah).
+   d. .env api-portal-recruitment: DB_PAYROLL_DATABASE boleh dihapus (tidak dipakai lagi).
+   e. Pastikan Payroll Policy HRIS (cut-off) sudah benar: dipakai untuk tanggal mulai PPh/BPJS karyawan baru dari portal.
+
+10. (12-12-2026, full-api) Portal rekrutmen lepas dari database lama (struktur organisasi, hari libur, shift, Medical/cuti C&B):
+   a. .env api-portal-recruitment: ESS_API_URL=https://<api-ess>/api (portal bertanya default Medical/cuti/shift ke api-ess).
+   b. INTERNAL_API_KEY portal dan api-employee-self-service harus sama (sudah dipakai notifikasi MSS).
+   c. .env api-recruitment-login: DB_HR_MASTER_DATABASE dan DB_HR_TRANSAKSI_DATABASE boleh dihapus.
+   d. .env api-employee-self-service: DB_HR_MASTER_DATABASE / DB_HR_TRANSAKSI_DATABASE / DB_PAYROLL_DATABASE tidak dipakai lagi.
+
+11. (12-12-2026, full-api) Kecamatan + kop surat/logo rekrutmen jadi master HRIS:
+   a. Jalankan sekali (DBA): hris-backend database/full-api/recruitment-letterhead-district-from-hr-master.sql
+   b. HRIS User Group: beri grup yang mengurus surat rekrutmen menu /recruitment_letter_settings (Letterhead & District).
+   c. .env api-portal-recruitment: DB_HR_MASTER_DATABASE dan DB_HR_TRANSAKSI_DATABASE boleh dihapus.
+12. (12-12-2026, full-api) C&B Proposal portal memakai aturan Members HRIS (bukan pengaturan C&B sendiri):
+   a. Payroll mengisi KPP Master / BU BPJS TK / BU BPJS Kesehatan › Members dan anggota PPh 21 Template (perintah rekan: php artisan hris:pph-template-members). Tanpa itu, KPP/NPP/PPh di C&B Proposal kosong.
+   b. Key API portal harus punya scope payroll.criteria (sudah dari no. 9).
+13. (12-12-2026, full-api) Time Management HRIS membaca shift/aktivitas lewat api-ess: .env HRIS HRIS_ESS_API_URL (api-ess full-api) + HRIS_ESS_SERVICE_KEY sama dengan api-ess (sudah dipakai Request Leave). Tanpa itu Attendance Status tampil dengan pesan "The ESS ... could not be read".
+14. (12-12-2026, full-api) Webhook HRIS ke api-ess harus memuat payslip.published (kunci koreksi absensi langsung berlaku setelah payroll di-Post):
+   php artisan hris:api-webhook api-ess --url=<api-ess>/api/hris/webhook --events=employee.changed,employee.deactivated,employee.reactivated,master.changed,payslip.published
+15. (12-12-2026, full-api, uji langsung) Cek sebelum go-live:
+   a. Master HRIS Bank Account Type (/bank_account_type) berisi TAB dan CASH (juga master baru rekan lainnya: Blood Type, Family Employment Status, Education Result, Language, Language Proficiency Level, Skill Group, Skill Grade). Tanpa TAB/CASH, Pass Onboarding (rekrutmen) dan New Employee dengan rekening ditolak.
+   b. Semua URL antar-aplikasi di .env menunjuk server full-api yang sama (HRIS HRIS_PORTAL_URL/APP_URL; api-ess APP_URL, VALIDATE_TOKEN_URL, HRIS_WEB_URL, PORTAL_RECRUITMENT_URL; portal APP_URL, HRIS_API_URL, CAREER_REVALIDATE_URL, INTERVIEW_FORM_URL, INTERVIEW_REVIEW_URL), dan HRIS_STORAGE_PATH / ESS_STORAGE_PATH menunjuk storage yang sama dengan HRIS (file booking OM, lampiran).
+   c. Web psikotes dibuild dengan URL API psikotes full-api.
+   d. Server HRIS minimal 8 proses PHP (HRIS dan portal saling memanggil saat Onboarding).
+16. (12-12-2026, full-api) Penarik ESS HRIS (hris:ess-pull, saat HRIS_ESS=on) membaca api-ess lewat API: .env HRIS cukup HRIS_ESS=on, HRIS_ESS_USER, HRIS_ESS_FROM + HRIS_ESS_API_URL dan HRIS_ESS_SERVICE_KEY (sama dengan no. 13). HRIS_ESS_CONNECTION, HRIS_ESS_PREFIX, HRIS_ESS_MASTER_CONNECTION tidak dipakai lagi (hapus). api-ess harus versi yang punya rute hris/pull_final dan hris/pull_gone.
+17. (12-12-2026, full-api) Portal membaca psikotes lewat api-psikotes: .env portal PSIKOTES_API_URL=<api-psikotes>/api (bisa jaringan internal antar-server); .env api-psikotes INTERNAL_API_KEY = nilai INTERNAL_API_KEY portal. DB_PSIKOTES_DATABASE dan PSIKOTES_IMAGE_PATH di portal tidak dipakai lagi (hapus); user DB portal tidak perlu hak ke psikotes_api. api-psikotes: composer install (paket baru phpoffice/phpspreadsheet). Foto kamera dibaca api-psikotes dari folder yang ia simpan sendiri.
+18. (12-12-2026, full-api) Face Card mobile ESS disusun api-ess: key api-ess di HRIS ditambah scope employees.visible, employees.history, employees.appraisals, employees.ptkp, settings.report (php artisan hris:api-client api-ess --scopes=<scope lama>,<5 scope baru>; key tidak berubah). Tidak ada env baru.
+19. (12-12-2026, full-api) FOLDER FILE UPLOAD DIATUR DI .env (tidak ada path di kode). Arahkan ke folder server (boleh mount/NAS):
+    - hris-backend : FILE_STORAGE_PATH = folder file HRIS (tiket/booking/pembatalan Business Trip, klaim Medical yang diinput HRIS, file IDP).
+                     ESS_STORAGE_PATH  = folder FILE_STORAGE_PATH api-ess (HANYA DIBACA: lampiran cuti/izin/medical/IDP dari mobile).
+    - api-ess      : FILE_STORAGE_PATH = folder file api-ess. HRIS_STORAGE_PATH = folder FILE_STORAGE_PATH hris-backend (hanya dibaca: mobile membuka
+                     tiket/voucher/bukti refund yang diunggah OM di HRIS).
+    - portal       : FILE_STORAGE_PATH = folder file portal (sub-folder cv, candidate_process, technical_test_result, technical_test, mcu,
+                     document_administration, offering dibuat otomatis). HRIS_STORAGE_PATH hanya untuk tata letak lama (dipakai bila FILE_STORAGE_PATH kosong).
+    - api-psikotes : FILE_STORAGE_PATH = folder file psikotes (psikotes_foto/, saveImage/). HRIS_STORAGE_PATH sama seperti portal (cadangan tata letak lama).
+    Wajib: folder hris-backend dan api-ess harus bisa dibaca KEDUA server (mount bersama), karena masing-masing membuka file milik yang lain.
+    Kosong = storage/ aplikasi itu sendiri (cara lama). User proses PHP/web harus punya hak tulis ke foldernya sendiri dan hak baca ke folder yang lain.
+    Pindah data: salin ISI folder storage lama (mis. booked_dinas_transport_file/, issued_*, dinas_cancellation_file/, medical/, izin/, idp_actual/,
+    candidate_cv/ ...) ke folder baru dengan nama sub-folder yang sama; database tidak perlu diubah. Path absolut lama yang tersimpan di database
+    (mis. /var/www/api-hris/storage/medical/...) dibaca otomatis lewat bagian setelah "/storage/" terakhir, jadi tetap terbuka di folder baru.
+    Uji lokal 12-12: 59/59 file BT, 16/16 file Medical/izin/IDP lewat HRIS, 75/75 lewat api-ess (mobile), file upload baru tersimpan relatif.
+    Belum ikut (kode rekan, dicatat di DISKUSI 36): file Core HR (hris-files), KTP (HRTransaksiController) dan backup HRIS masih memakai storage/.
+20. (12-12-2026, full-api) Notifikasi Business Trip dari HRIS (OM book/issue/cancel, email approval atasan):
+    - .env HRIS ESS_APPROVAL_LINK_BASE = URL publik api-ess (link Approve/Reject di email dibuka api-ess /approval/{token}). Tanpa ini email approval
+      atasan dari trip yang dibuat di HRIS tidak terkirim (juga belum diisi di main).
+    - Push ke HP dikirim lewat api-ess (rute hris/push, HRIS_ESS_API_URL + HRIS_ESS_SERVICE_KEY sama dengan no. 13). Firebase cukup di api-ess
+      (TODO/SETTING-FIREBASE.md). HRIS tidak perlu kredensial Firebase atau akses DB login.
+    - Email dari HRIS memakai MAIL_* HRIS (TODO/SETTING-EMAIL.md).
+21. (12-12-2026, full-api) PERUBAHAN SKEMA (disetujui pengguna): kriteria Kewarganegaraan di Template Medical.
+    Jalankan sekali di database ESS master production (ess_master_api):
+      hris-ess-recruitment/api-employee-self-service/database/sql/2026_12_12_template_medical_kewarganegaraan.sql
+    (ALTER ENUM mst_template_medical_assignment.field + 'kewarganegaraan'; data lama tidak berubah, template lama tetap berlaku
+    untuk semua kewarganegaraan). Tanpa SQL ini, simpan template yang memakai Nationality gagal. Tidak ada env baru.
+    Isi kode kewarganegaraan karyawan di HRIS (kosong/INA = WNI, kode lain = WNA) agar template WNA cocok.
+
+22. (12-12-2026, full-api) Server cloud: semua aplikasi di satu server; API HRIS hanya di IP lokal, api-ess/portal/login/psikotes di IP publik.
+    DIUBAH 12-12-2026 sore (keputusan pengguna, "opsi 2"): api-ess, portal dan api-users-new TIDAK memakai salinan/cache
+    data HRIS; setiap permintaan bertanya langsung ke API HRIS v1 lewat IP lokal. Database ess_hris_cache_api TIDAK perlu dibuat,
+    perintah hris:cache-sync sudah tidak ada (hapus dari crontab bila pernah dipasang). Akibat: API HRIS harus hidup setiap saat;
+    kalau mati, layar mobile ESS / portal menampilkan error (bukan data lama).
+    Cron scheduler tetap WAJIB (job lain api-ess: door sync, pengingat; hris-backend: webhook tiap menit, mis. employee.created):
+      * * * * * cd <folder api-employee-self-service> && php artisan schedule:run >> /dev/null 2>&1
+      * * * * * cd <folder hris-backend> && APP_ENV=<env> php artisan schedule:run >> /dev/null 2>&1
+    Wajib HTTPS (sertifikat valid) untuk aplikasi publik (api-ess, portal, login, psikotes, web-career, web psikotes).
+    Setelah mengubah .env aplikasi apa pun: jalankan ulang server/php-fpm-nya (proses membaca .env sekali saat mulai).
+    Detail: hris-web-frontend/docs/QA-OPSI-2-TANPA-SALINAN-12-12-2026.md.
+
+== Push notifikasi mobile ESS / Firebase (12-12-2026) ==
+- api-ess: FIREBASE_CREDENTIALS=<path lengkap file service account JSON project ess-mobile-laravel>.
+  File kunci dibuat baru 12-12 (pengguna menyimpannya; jangan commit, jangan kirim lewat chat). Salin ke server api-ess,
+  di luar folder public, izin baca hanya user web server (0600/0640). Kunci lama di server production tetap berlaku.
+- Restart server api-ess setelah mengisi. Uji Android lolos (QA-OPSI-2 T22).
+- iOS belum: butuh GoogleService-Info.plist + APNs key .p8 diunggah ke Firebase (TODO/SETTING-FIREBASE.md).
+
+23. (12-12-2026, full-api) CEK SAAT PINDAH DATA PRODUCTION: klaim dan saldo Medical keluarga lama.
+- Di full-api id anggota keluarga = NIK x 100 + nomor urut keluarga HRIS (bukan id trn_keluarga lama).
+- Cek di production: ess_transaction.trn_medical dan trn_saldo_medical yang id_keluarga-nya terisi (dibuat di sistem lama).
+  Kalau 0 baris: tidak ada yang perlu dikerjakan.
+- Kalau ada: jalankan skrip pemetaan sekali, diuji dulu dengan salinan data production. SKRIP SUDAH ADA (12-12-2026):
+  api-employee-self-service/database/migrate/map-medical-family-ids.php (cara pakai di QA-UJI-LANGSUNG-FULL-API bagian 11.5;
+  laporan dulu tanpa --apply). Baris selain mapped/already_new diselesaikan HR sebelum go-live: klaim yang tidak terpetakan
+  tampil dengan pasien = karyawan sendiri.
+  id lama -> id baru dengan mencocokkan NIK karyawan + nama + tanggal lahir (trn_keluarga lama vs keluarga HRIS).
+  Yang tidak cocok dilaporkan ke HR, tidak dihapus. Tanpa pemetaan: nama pasien keluarga kosong di riwayat/laporan klaim
+  lama, dan saldo keluarga lama tidak terbaca sampai saldo di-generate ulang.
+- Lokal 12-12: 11 klaim + 11 saldo keluarga, semuanya sudah id baru (dibuat di full-api). Detail: QA-FULL-API-MODUL-HRIS bagian 12.1.
+
+24. (12-12-2026, full-api) PENYETUJU CUTI POTONG GAJI dari User Group HRIS (keputusan pengguna).
+    - Di HRIS User Manager › Menus, beri hak "Unpaid Leave Approval (right)" (Open + Approve) ke User Group penyetuju
+      potong gaji tiap perusahaan (jabatan apa pun). Atur Company Trustee / data scope grup itu agar hanya mencakup
+      perusahaan/lokasi yang ia setujui. Salah satu pemegang hak cukup untuk menyetujui.
+    - Tanpa pemegang hak yang mencakup karyawan, karyawan itu tidak bisa cuti melebihi saldo + batas pinjam.
+    - Tabel ess_master_api.mst_approval_cuti_potong_gaji tidak dibaca lagi (dibiarkan, tidak dihapus).
+    - Perubahan hak terbaca api-ess paling lama 60 detik kemudian.
+
+25. (15-12-2026, full-api) TOMBOL "PERBAIKI DATA" DI CONFIRMATION DATA (Onboarding).
+    - Di HRIS User Group, beri grup Payroll hak Edit di Candidate Personal Data Center. Tanpa hak ini, Payroll hanya
+      melihat pesan "Minta recruiter memperbaikinya".
+26. (15-12-2026, full-api) ATURAN MAGANG TANPA BPJS KESEHATAN.
+    - Di HRIS: BU BPJS Kesehatan › Members › Not registered › Add combination: pilih Reason, centang Employee Type Magang
+      (Company kosong = semua perusahaan), lalu Save. Tanpa aturan ini C&B Proposal kandidat Magang tidak bisa dikirim ke VP HR.
+    - User yang mengaturnya perlu hak Edit di BU BPJS Kesehatan Master.
+
+27. (15-12-2026, full-api) HOTEL KERJA SAMA: GUARANTEE LETTER.
+    - SEBELUM deploy kode: jalankan api-employee-self-service/database/sql/2026_12_15_mst_hotel_email.sql di ess_master_api.
+    - Isi Email tiap hotel kerja sama di HRIS: Business Trip > master Hotel. Tanpa email, OM mengetiknya saat mengirim GL.
+    - Isi Letterhead (kop + logo) tiap perusahaan: Recruitment > Configuration > Letterhead & District.
+    - Nomor HP user OM diambil dari data karyawan; bila kosong diisi di form GL.
+
+28. (16-12-2026, full-api) HAPUS EXPENSE "PEMASANGAN GIGI PALSU" (keputusan UAT Medical).
+    - Keputusan bisnis untuk master production: biaya ini tidak boleh lagi dipilih di klaim Rawat Jalan (HRIS dan mobile ESS).
+      Penghapusan di database lokal (data dummy) tidak ikut naik, jadi dikerjakan sekali di production. Layar master Expense
+      HRIS tidak punya tombol Delete, karena itu lewat SQL.
+    - Jalankan sekali di server database production, sesudah data master ESS dipindah:
+      api-employee-self-service/database/sql/2026_12_16_hapus_expense_gigi_palsu.sql
+      SQL hanya menghapus "Pemasangan Gigi Palsu" di Rawat Jalan (MT001) yang belum dipakai klaim atau template;
+      bila barisnya tidak ada, tidak terjadi apa-apa. Hasil SELECT di akhir harus 0 baris.
+    - Bila SELECT masih menampilkan baris: expense itu dipakai klaim lama atau template. Jangan dihapus paksa, tanyakan dulu ke tim Evan.
+
+29. (16-12-2026, full-api) DATA DRIVER RENTAL CAR.
+    Jalankan api-ess database/sql/2026_12_16_rental_car_driver.sql di ess_transaction_api (7 kolom baru) sebelum kode dipasang.
+
+30. (17-12-2026, full-api) HASIL FULL TEST.
+    - Pasang hris-backend sebelum atau bersamaan dengan api-ess dan portal (portal memakai rute baru masters-bundle).
+    - Naikkan batas panggilan key portal: php artisan hris:api-client portal --rate=6000 (sertakan scope lama).
+    - Master District (kecamatan) di HRIS harus berisi daftar lengkap (sekitar 7.000 baris, lihat no. 11); isian kecamatan wajib di form kandidat.
+
+31. (17-12-2026, full-api) PTK RULE, NOTIFIKASI MEDICAL.
+    - Komponen gaji Form C&B: pakai data rekan. Jangan jalankan SQL komponen gaji dari tim Evan.
+    - Cek isi HRIS Recruitment > Configuration > PTK Rule tiap perusahaan: angkanya sekarang berlaku. "MGR" dibaca sebagai level E.
+    - Pasang api-ess sebelum atau bersamaan dengan hris-backend (rute baru hris/medical_decided).
+
+32. (17-12-2026, full-api) VERIFIKASI PTK PER LOKASI.
+    - Jalankan api-ess database/sql/2026_12_17_ptk_verifikasi.sql di talent_recruitment_api (5 kolom baru) sebelum kode dipasang.
+    - User Group: beri hak menu PTK Verification, lalu isi lokasi Jakarta dengan NIK verifikator (HRIS Recruitment > Configuration > PTK Verification).
+    - Mobile ESS perlu versi baru agar tombol Verify muncul.
+
+33. (17-12-2026, full-api) PTK RULE.
+    - Ganti Lowest Requester Group MGR menjadi E (lewat layar, atau php artisan hris:uat-data-fix; cek dulu dengan --dry).
+    - Tambahkan PTK Rule untuk perusahaan aktif yang belum punya (tombol Add PTK Rule).
+
+34. (17-12-2026, full-api) PENYETUJU PTK MENURUT LEVEL.
+    - HRIS Recruitment > Configuration > PTK Rule: isi Approvers Needed 2, Lowest Requester Group E, Minimum Approver Group G (kosong dibaca G).
+    - Pastikan posisi G dan H di Organization Structure lengkap dan terisi. Yang kosong dianggap tidak ada, sehingga PTK bisa auto approve.
+    - User Group: beri hak Add di Employee Request (PTK) hanya kepada yang boleh membuat PTK dari HRIS.
+    - Mobile ESS perlu versi baru agar teks penyetuju dan "Auto approved" benar.
+
+35. (18-12-2026, full-api) PENARIK ESS DAN JADWAL OTOMATIS (CRON) HRIS.
+    - HRIS_ESS_USER = User ID user HRIS khusus sistem (contoh: ess.sync), bukan akun orang dan bukan uatadmin. Semua transaksi
+      hasil tarikan ESS tercatat atas nama user ini. User dan User Group-nya harus Active (kalau tidak, penarik berhenti dengan
+      "HRIS_ESS_USER is not an active HRIS user"). Password panjang dan acak, tidak dipakai login harian.
+      User Group sendiri (contoh: SYSTEM-ESS):
+        * Schedule Leave & Absence (/leave_schedule): Add, Approve, Post, Unpost, Cancel (Unpost/Cancel dipakai saat cuti dibatalkan di ESS).
+        * Medical Claim Payroll (/medical_claim_payroll) dan menu koreksi absensi: hak tambah/ubah yang sama.
+        * Data scope: semua perusahaan.
+    - HRIS_ESS_FROM = tanggal awal yang ditarik (contoh 2026-12-01), supaya bulan yang sudah dibayar tidak ikut.
+    - Satu baris cron hris-backend (lihat no. 22) menyalakan SEMUA jadwal ini:
+        * hris:ess-pull tiap 5 menit (cuti, izin, koreksi absensi, klaim Medical final di ESS -> HRIS; hanya saat HRIS_ESS=on)
+        * hris:webhooks tiap menit (saat HRIS_WEBHOOKS=on)
+        * hris:reminders-send 07:00 (email reminder ke reviewer)
+        * dinas:remind-unbooked 08:00 (email trip yang belum di-book)
+        * hris:pcn-apply-due 00:05 (PCN yang jatuh tempo)
+        * medical:generate dan cuti:generate tiap 1 Januari 00:00
+    - Server lokal / uji: JANGAN pasang cron (email reminder dan email dinas terkirim sungguhan ke alamat data uji). Tarik ESS
+      manual bila perlu: php artisan hris:ess-pull
+    - SEBELUM 1 Januari: uji medical:generate 2027 dan cuti:generate 2027 lewat perintah (bukan tombol) di server uji. Versi
+      tombol sudah diuji 12-12-2026, versi perintah/cron belum.
+    - Cek sesudah naik: jalankan sekali php artisan hris:ess-pull, lalu lihat tabel ess_links (state posted; error = cek kolom message).
+    - Tombol "Take from ESS" (tim Evan, 18-12-2026) di Schedule Leave & Absence (hak Add) dan ESS Medical Claims (hak Post)
+      menjalankan hris:ess-pull yang sama saat itu juga, tanpa menunggu 5 menit. Cron tetap jalan; tombol dan cron memakai satu
+      kunci (cache file, nama hris-ess-pull), jadi tidak ada yang ditarik dua kali. Tombol butuh setting yang sama: HRIS_ESS=on,
+      HRIS_ESS_USER, HRIS_ESS_API_URL, HRIS_ESS_SERVICE_KEY. Kalau salah satu kosong, tombol menampilkan nama setting yang kurang.
+      Folder storage/framework/cache hris-backend harus bisa ditulis oleh proses web DAN proses cron (user yang sama).

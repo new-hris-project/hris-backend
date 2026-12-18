@@ -137,8 +137,15 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **other-income:** an Individual item is no longer uploaded, also not with Monthly Upload Replaces (refused per row: change it with Individual Salary Changes); Editable, THR and Tunjangan Prestasi stay; posted uploads keep replacing (O-30)
 - **medical:** tell the employee when Medical Process decides a claim
 - **recruitment:** add the PTK Verification master
+- **api:** GET hris-api/v1/masters-bundle, several masters in one call for the portal and ESS (their screens waited 20-30 s for ~30 calls; PTK create needs it for ptk-rules); unknown names left out, rights per name; trn_talent_request verified_* in the structure file; api-users-new search test follows 54c443a
 - **recruitment:** add the Minimum Approver Group to PTK Rule
+- **severance:** Severance Item and Severance Template masters and the Severance Pay Editor per item (A4-31..A4-33)
+- **pph:** UAT A4-03..A4-10 - PPh21 Final waits for a later PPh End Date (final month = PPh End Date / last month with income, earlier month refused); Display PPh-21 Monthly/Annual/Detail show a posted PPh21 Final (final calc, PPh 21 after, TER kept); PPh21 Final result with company, job title, job level, organization, payroll/work location, PPh template and PPh Start Date; Income Master months from the PPh Start Date or after the last processed payroll month, tax returned on save; Income Master counts as income in PPh21 Final, Display Annual and e-Bupot monthly data
+- **mantan-pegawai, termination:** findings A4-22..A4-26, A4-30 (17-12-2026)
+- **payroll,pcn:** A4-11..A4-21 - payroll order per employee; PCN Type before proposed changes; Work Location Start Date rules; allowances from the work location date; scheduled PCN read by payroll (payroll location, criteria, schedule, KPP/BPJS/PPh template); posted PCN keeps its effects table
 - **time:** upload the First In And Last Out file of the attendance machine as it is
+- **business-trip:** Mobil Pool, pool car requests from mobile ESS processed by Office Management
+- **ess:** Take from ESS button runs the ESS pull now
 
 ### Changed
 
@@ -228,6 +235,9 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **bpjs, bank:** BPJS TK Template End Date (fill now for a later day, not in a processed month; Active up to it, Inactive after; payroll: no JHT, JKK/JKM, JP from the month after; a membership after it cannot take the template); an End Date of a BPJS Kesehatan / TK membership is checked for overlap only on the days it adds (migrated overlapping records refused it); Employee Bank Account is free while the month is processed and not transferred: refused only while a transfer prepared with the account is not paid, or when a new period leaves out a day a salary was paid to it
 - **bank:** complete notPrepared() in EmployeeRecordController (committed half-way in e66c501)
 - **time-talent:** findings of the full test of 17-12-2026
+- **api:** api-users-new client preset gets employees.search and masters.read of locations, departments, organization-types (login profile and user grants answered 403)
+- **import:** keep only a real email in Work/Personal Email (old data held the ethnicity code E0xx in email_kantor; 8,058 rows emptied on 3388 with backup and audit, E-07)
+- **mobil-pool:** search by location, tab counts follow filters, decisions in the ESS notification list
 
 ### Other
 

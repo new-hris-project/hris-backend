@@ -62,6 +62,8 @@ Route::middleware('hris.session')->group(function () {
     Route::post('leave-request/{nik}', [\App\Http\Controllers\Hris\LeaveRequestController::class, 'store']);
     Route::post('leave-request/{nik}/cancel', [\App\Http\Controllers\Hris\LeaveRequestController::class, 'cancel']);
     Route::get('leave-request/{nik}/file', [\App\Http\Controllers\Hris\LeaveRequestController::class, 'file']);
+    // Take from ESS: the 5-minute job hris:ess-pull now (Schedule Leave & Absence, ESS Medical Claims; the user, 18-12-2026)
+    Route::post('ess-pull', [\App\Http\Controllers\Hris\EssPullController::class, 'run']);
     // IDP and Talent Development on the talent_development database, as the old HRIS app (the user, 10-12-2026)
     Route::match(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], 'development/{path}', [\App\Http\Controllers\Hris\DevelopmentController::class, 'forward'])->where('path', '[A-Za-z0-9/_.-]+');
     Route::match(['GET', 'POST', 'PATCH'], 'organization/{path}', [\App\Http\Controllers\Hris\OrganizationController::class, 'forward'])->where('path', '[A-Za-z0-9/_.-]+');
