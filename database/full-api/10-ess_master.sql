@@ -338,6 +338,21 @@ CREATE TABLE IF NOT EXISTS `mst_medical_type` (
   KEY `FK_medical_type_to_updated_by` (`updated_by`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
+CREATE TABLE IF NOT EXISTS `mst_mobil_pool` (
+  `kode` varchar(10) NOT NULL COMMENT 'Kode mobil pool, diisi user',
+  `tipe_kendaraan` varchar(100) NOT NULL COMMENT 'Tipe kendaraan, contoh Fortuner',
+  `plat_nomor` varchar(20) NOT NULL COMMENT 'Nomor plat, unik',
+  `kode_lokasi` varchar(20) NOT NULL COMMENT 'Lokasi mobil (master HRIS /lokasi); pengajuan hanya bisa memilih lokasi yang punya mobil aktif',
+  `active` tinyint(1) unsigned NOT NULL DEFAULT 1 COMMENT '1 = bisa dipilih OM; 0 = nonaktif',
+  `created_at` datetime DEFAULT NULL,
+  `updated_at` datetime DEFAULT NULL,
+  `created_by` varchar(10) DEFAULT NULL,
+  `updated_by` varchar(10) DEFAULT NULL,
+  PRIMARY KEY (`kode`),
+  UNIQUE KEY `UQ_mst_mobil_pool_plat` (`plat_nomor`),
+  KEY `IDX_mst_mobil_pool_lokasi` (`kode_lokasi`, `active`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
 CREATE TABLE IF NOT EXISTS `mst_setting_attendance` (
   `kode_perusahaan` varchar(5) NOT NULL,
   `max_hari_mundur` int(11) NOT NULL DEFAULT 14 COMMENT 'Koreksi absen paling lama N hari kerja sebelum hari ini',

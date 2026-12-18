@@ -1255,6 +1255,15 @@ $routes = [
     'POST ess_mass_leave' => 'hris_web.ess.ess_mass_leave.create',
     'PUT ess_mass_leave' => 'hris_web.ess.ess_mass_leave.edit',
     'DELETE ess_mass_leave' => 'hris_web.ess.ess_mass_leave.delete',
+    // Mobil Pool (18-12-2026)
+    'GET ess_mobil_pool' => 'hris_web.ess.ess_mobil_pool.view',
+    'POST ess_mobil_pool' => 'hris_web.ess.ess_mobil_pool.create',
+    'PUT ess_mobil_pool' => 'hris_web.ess.ess_mobil_pool.edit',
+    'DELETE ess_mobil_pool' => 'hris_web.ess.ess_mobil_pool.delete',
+    'GET mobil_pool_request' => 'hris_web.om.ess_mobil_pool_request.view',
+    'GET mobil_pool_request_cars' => 'hris_web.om.ess_mobil_pool_request.view',
+    'PATCH mobil_pool_request_approve' => 'hris_web.om.ess_mobil_pool_request.approve',
+    'PATCH mobil_pool_request_reject' => 'hris_web.om.ess_mobil_pool_request.approve',
 ];
 
 // Routes added for the new web-hris live next to their route file: config/access_routes/<group>.php (same format).

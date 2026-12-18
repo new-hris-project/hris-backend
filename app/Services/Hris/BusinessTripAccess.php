@@ -15,6 +15,9 @@ class BusinessTripAccess extends LegacyModuleAccess
 
     public const OM = '/ess_transport_accommodation';
 
+    /** Mobil Pool Request (18-12-2026): Office Management approves or rejects the requests for a pool car */
+    public const POOL = '/ess_mobil_pool_request';
+
     /** the masters and settings: view = open the menu, create/edit/delete = Add/Edit/Delete */
     public const MASTERS = [
         'ess_dinas_trip_type' => '/ess_dinas_trip_type', 'ess_dinas_route_type' => '/ess_dinas_route_type', 'ess_dinas_request_type' => '/ess_dinas_request_type',
@@ -23,13 +26,18 @@ class BusinessTripAccess extends LegacyModuleAccess
         'ess_hotel_stars' => '/ess_hotel_stars', 'ess_transport_type' => '/ess_transport_type', 'ess_transport_location_type' => '/ess_transport_location_type',
         'ess_transport_location' => '/ess_transport_location', 'ess_transport_operator' => '/ess_transport_operator',
         'dinas_target_access' => '/dinas_target_access', 'dinas_golden_ticket' => '/dinas_golden_ticket',
+        'ess_mobil_pool' => '/ess_mobil_pool',
     ];
 
     /** the menus of the module: a lookup every Business Trip screen needs (null in access_routes) is open to each of them */
-    public const MENUS = ['/ess_dinas_dashboard', self::REQUEST, self::OM, '/ess_dinas_purchase_report'];
+    public const MENUS = ['/ess_dinas_dashboard', self::REQUEST, self::OM, '/ess_dinas_purchase_report', self::POOL];
 
     /** the actions of the transactions (full key => [menu, button]); the buttons are the HRIS ones (Add, Edit, Delete, Approve, Post, Unpost, Upload, Export) */
     public const ACTIONS = [
+        // Mobil Pool (18-12-2026): Office Management approves (picks the cars) or rejects
+        'hris_web.om.ess_mobil_pool_request.view' => [self::POOL, null],
+        'hris_web.om.ess_mobil_pool_request.approve' => [self::POOL, 'Approve'],
+
         'hris_web.om.ess_dinas_dashboard.view' => ['/ess_dinas_dashboard', null],
         'hris_web.om.ess_dinas_purchase_report.view' => ['/ess_dinas_purchase_report', null],
         'hris_web.om.ess_dinas_purchase_report.export' => ['/ess_dinas_purchase_report', 'Export'],

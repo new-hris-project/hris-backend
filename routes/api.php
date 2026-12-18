@@ -574,6 +574,15 @@ Route::middleware([CorsAuth::class, CaptureUserAgent::class])->group(function ()
         Route::get('/report_dinas_ticket', [\App\Http\Controllers\DinasPurchaseReportController::class, 'ticket']);
         Route::get('/report_dinas_hotel', [\App\Http\Controllers\DinasPurchaseReportController::class, 'hotel']);
         Route::get('/dashboard_medical', [\App\Http\Controllers\MedicalDashboardController::class, 'show']);
+        // Mobil Pool (18-12-2026): the cars of a location and the requests Office Management processes
+        Route::get('/ess_mobil_pool', [\App\Http\Controllers\MobilPoolController::class, 'master_list']);
+        Route::post('/ess_mobil_pool', [\App\Http\Controllers\MobilPoolController::class, 'master_insert']);
+        Route::put('/ess_mobil_pool', [\App\Http\Controllers\MobilPoolController::class, 'master_update']);
+        Route::delete('/ess_mobil_pool', [\App\Http\Controllers\MobilPoolController::class, 'master_delete']);
+        Route::get('/mobil_pool_request', [\App\Http\Controllers\MobilPoolController::class, 'list']);
+        Route::get('/mobil_pool_request_cars', [\App\Http\Controllers\MobilPoolController::class, 'cars_for']);
+        Route::patch('/mobil_pool_request_approve', [\App\Http\Controllers\MobilPoolController::class, 'approve']);
+        Route::patch('/mobil_pool_request_reject', [\App\Http\Controllers\MobilPoolController::class, 'reject']);
         Route::put('/dinas_header', [DinasOMEditController::class, 'update_dinas_header']);
         Route::post('/dinas_passenger', [DinasOMEditController::class, 'insert_dinas_passenger']);
         Route::put('/dinas_passenger', [DinasOMEditController::class, 'update_dinas_passenger']);

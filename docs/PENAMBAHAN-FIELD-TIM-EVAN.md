@@ -2,7 +2,7 @@
 
 **Untuk AI rekan: baca file ini setiap selesai `git pull`.** Kode tim Evan memakai kolom di bawah. Kalau kolomnya belum ada di database Anda, layar yang memakainya gagal.
 
-Diperbarui terakhir: 17-12-2026.
+Diperbarui terakhir: 18-12-2026.
 
 ## Yang harus dilakukan
 
@@ -24,6 +24,9 @@ Folder file SQL: `hris-ess-recruitment/api-employee-self-service/database/sql/`.
 
 | Tanggal | Database.tabel | Kolom | Tipe | Wajib diisi | Dipakai untuk | File SQL |
 |---|---|---|---|---|---|---|
+| 18-12-2026 | `ess_master_api.mst_mobil_pool` | **tabel baru** (`kode`, `tipe_kendaraan`, `plat_nomor` unik, `kode_lokasi`, `active`, audit) | - | Ya, di form | Master Mobil Pool (Accommodation Setup) | `2026_12_18_mobil_pool_master.sql` |
+| 18-12-2026 | `ess_transaction_api.trn_mobil_pool` | **tabel baru** (pengajuan: `id_dinas` NULL = tanpa trip, `nik`, `kode_lokasi`, `tanggal`, `jam_mulai`, `jam_selesai`, `tujuan`, `jumlah_penumpang`, `jumlah_mobil`, `status`, `alasan_tolak`, `diproses_*`, `canceled_*`, audit) | - | Ya, di form | Pengajuan Mobil Pool dari mobile ESS, diproses OM di HRIS | `2026_12_18_mobil_pool.sql` (jalankan sesudah file master) |
+| 18-12-2026 | `ess_transaction_api.trn_mobil_pool_unit` | **tabel baru** (`id_mobil_pool`, `kode_mobil`, `deskripsi`) | - | Ya, saat OM approve | Mobil yang diberikan OM + keterangan (driver) | sama |
 | 17-12-2026 | `talent_recruitment_api.trn_talent_request` | `verified_required` | tinyint(1) NOT NULL DEFAULT 0 | - | 1 = PTK diverifikasi dulu sebelum OD | `2026_12_17_ptk_verifikasi.sql` |
 | 17-12-2026 | sama | `verified_status` | varchar(10) NULL | Tidak | `verified` / `rejected` | sama |
 | 17-12-2026 | sama | `verified_at` | datetime NULL | Tidak | Waktu keputusan | sama |
