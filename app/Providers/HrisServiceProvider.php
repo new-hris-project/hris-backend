@@ -44,8 +44,7 @@ class HrisServiceProvider extends ServiceProvider
             Route::post('personal-data-changes', [\App\Http\Controllers\Hris\Bridge\EssPersonalDataChangeController::class, 'store']);
         });
         Route::prefix('hris-ess')->middleware(\App\Http\Middleware\Hris\BridgeToken::class.':ess')->group(base_path('routes/ess.php'));
-        // the leave approved in ESS: hris:ess-pull --auto runs at the interval set in Schedule Leave & Absence (U-20); the HRIS server of
-        // full-api starts it every minute itself (serve-hris.mjs), a server with the scheduler cron line runs it from here
+        // the leave approved in ESS, every 5 minutes (needs the scheduler cron line of the server)
         $this->callAfterResolving(\Illuminate\Console\Scheduling\Schedule::class, function ($schedule) {
             // the reminders that came due go to their reviewers by email (Reminder Setup › Reviewed by, the user, 05-12-2026)
             $schedule->command('hris:reminders-send')->dailyAt('07:00')->timezone('Asia/Jakarta')->withoutOverlapping();
@@ -54,7 +53,7 @@ class HrisServiceProvider extends ServiceProvider
                 $schedule->command('hris:webhooks')->everyMinute()->withoutOverlapping();
             }
             if (config('hris_ess.enabled')) {
-                $schedule->command('hris:ess-pull --auto')->everyMinute()->withoutOverlapping();
+                $schedule->command('hris:ess-pull')->everyFiveMinutes()->withoutOverlapping();
             }
             if (config('hris_legacy.enabled')) {
                 $schedule->command('hris:legacy-sync')->everyFiveMinutes()->withoutOverlapping();

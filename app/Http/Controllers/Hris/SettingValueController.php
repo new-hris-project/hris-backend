@@ -24,9 +24,7 @@ class SettingValueController extends HrisController
         // the saved report templates of the Report Builder of Payroll, Medical and Recruitment (the user, 05-12-2026)
         'rptPay' => ['/salary_analysis', true], 'rptMed' => ['/ess_medical_claims', true], 'rptRec' => ['/recruitment_candidate_database', true],
         // PPh-21 Analysis, the report builder of PPh 21 (UAT 11-12-2026)
-        'rptPph' => ['/payroll_process', true],
-        // how often HRIS takes the approved leave of ESS, in minutes (0 = off), Schedule Leave & Absence (U-20, the user 18-12-2026)
-        'essPull' => ['/leave_schedule', false]];
+        'rptPph' => ['/payroll_process', true]];
 
     /** report templates: whoever may open the report may save a template, as in the old system */
     private const OPEN_SAVE = ['rptPay', 'rptMed', 'rptRec', 'rptPph'];
@@ -69,9 +67,6 @@ class SettingValueController extends HrisController
         if ($key === 'brand') {
             $value = $this->brandValue($value);
         }
-        if ($key === 'essPull') {
-            $value = $this->essPullValue($value);
-        }
         $me = $this->user($request);
 
         return $this->ok($this->fresh(function () use ($key, $v, $value, $me) {
@@ -97,20 +92,6 @@ class SettingValueController extends HrisController
         $v = $r ? $this->store->fields($r)['value'] ?? [] : [];
 
         return $this->ok(['logo' => (string) ($v['logo'] ?? ''), 'name' => (string) ($v['name'] ?? '')]);
-    }
-
-    /** minutes: a whole number from 0 (the automatic run is off) to 1440 */
-    private function essPullValue(array $v): array
-    {
-        $m = $v['minutes'] ?? null;
-        if (! (is_int($m) && $m >= 0) && ! (is_string($m) && ctype_digit($m))) {
-            throw new HrisStop(422, 'INVALID', 'Fill in the minutes as a whole number from 0 to '.\App\Services\Hris\Bridge\PullFromEss::MAX_MINUTES.'.');
-        }
-        if ((int) $m > \App\Services\Hris\Bridge\PullFromEss::MAX_MINUTES) {
-            throw new HrisStop(422, 'INVALID', 'At most '.\App\Services\Hris\Bridge\PullFromEss::MAX_MINUTES.' minutes (one day).');
-        }
-
-        return ['minutes' => (int) $m];
     }
 
     /** a PNG, JPEG or WebP picture of at most 300 KB, and a name of at most 40 characters */
