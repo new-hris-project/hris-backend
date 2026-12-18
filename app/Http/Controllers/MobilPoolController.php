@@ -45,7 +45,11 @@ class MobilPoolController extends BaseController
     {
         $q = $this->cars();
         if (($t = trim((string) $request->input('text', ''))) !== '') {
-            $q->where(fn ($w) => $w->where('kode', 'like', "%$t%")->orWhere('tipe_kendaraan', 'like', "%$t%")->orWhere('plat_nomor', 'like', "%$t%"));
+            // the location is searched by its code and its HRIS name too (the list shows both)
+            $loc = array_keys(array_filter($this->location_names($this->cars()->distinct()->pluck('kode_lokasi')->all()),
+                fn ($n, $k) => mb_stripos((string) $n, $t) !== false || mb_stripos((string) $k, $t) !== false, ARRAY_FILTER_USE_BOTH));
+            $q->where(fn ($w) => $w->where('kode', 'like', "%$t%")->orWhere('tipe_kendaraan', 'like', "%$t%")->orWhere('plat_nomor', 'like', "%$t%")
+                ->orWhereIn('kode_lokasi', $loc));
         }
         if ($request->filled('active')) {
             $q->where('active', (int) $request->input('active'));
@@ -130,9 +134,6 @@ class MobilPoolController extends BaseController
     public function list(Request $request)
     {
         $q = $this->query();
-        if (in_array($s = $request->input('status'), ['pending', 'approved', 'rejected', 'canceled'], true)) {
-            $q->whereRaw(self::STATUS_SQL.' = ?', [$s]);
-        }
         if ($request->filled('kode_lokasi')) {
             $q->where('p.kode_lokasi', $request->input('kode_lokasi'));
         }
@@ -149,7 +150,11 @@ class MobilPoolController extends BaseController
             $niks = DB::connection('hris')->table('employees')->where('full_name', 'like', "%$t%")->limit(500)->pluck('employee_no')->all();
             $q->where(fn ($w) => $w->where('p.tujuan', 'like', "%$t%")->orWhere('p.nik', 'like', "%$t%")->orWhere('p.id_dinas', 'like', "%$t%")->orWhereIn('p.nik', $niks));
         }
-        $counts = (clone $this->query())->selectRaw(self::STATUS_SQL.' as s, COUNT(*) as n')->groupBy('s')->pluck('n', 's')->all();
+        // the numbers on the status tabs follow the other filters (location, dates, search), so a tab never promises rows it does not show
+        $counts = (clone $q)->selectRaw(self::STATUS_SQL.' as s, COUNT(*) as n')->groupBy('s')->pluck('n', 's')->all();
+        if (in_array($s = $request->input('status'), ['pending', 'approved', 'rejected', 'canceled'], true)) {
+            $q->whereRaw(self::STATUS_SQL.' = ?', [$s]);
+        }
         $p = $q->orderByRaw("CASE WHEN ".self::STATUS_SQL." = 'pending' THEN 0 ELSE 1 END")->orderBy('p.tanggal')->orderBy('p.jam_mulai')->orderByDesc('p.id')
             ->paginate(min(max((int) $request->input('limit', 25), 1), 200));
 
@@ -202,7 +207,7 @@ class MobilPoolController extends BaseController
             throw $e;
         }
         $row = $this->present([$this->find($id)])[0];
-        $this->tell($row, 'Mobil Pool approved', 'Your Mobil Pool request #'.$id.' ('.$this->when($row).') is approved: '
+        $this->tell($row, $nik, 'Mobil Pool approved', 'Your Mobil Pool request #'.$id.' ('.$this->when($row).') is approved: '
             .implode(', ', array_map(fn ($m) => $m['tipe_kendaraan'].' '.$m['plat_nomor'].($m['deskripsi'] ? ' ('.$m['deskripsi'].')' : ''), $row['mobil'])).'.');
 
         return $this->jsonTrue(['message' => 'Mobil Pool request approved', 'data' => $row]);
@@ -227,7 +232,7 @@ class MobilPoolController extends BaseController
         $this->trn()->table('trn_mobil_pool')->where('id', $id)->where('status', 'pending')
             ->update(['status' => 'rejected', 'alasan_tolak' => mb_substr($reason, 0, 2000), 'diproses_at' => $now, 'diproses_by' => $nik, 'updated_at' => $now, 'updated_by' => $nik]);
         $row = $this->present([$this->find($id)])[0];
-        $this->tell($row, 'Mobil Pool rejected', 'Your Mobil Pool request #'.$id.' ('.$this->when($row).') is rejected by Office Management: '.$reason);
+        $this->tell($row, $nik, 'Mobil Pool rejected', 'Your Mobil Pool request #'.$id.' ('.$this->when($row).') is rejected by Office Management: '.$reason);
 
         return $this->jsonTrue(['message' => 'Mobil Pool request rejected', 'data' => $row]);
     }
@@ -364,19 +369,19 @@ class MobilPoolController extends BaseController
         return Carbon::parse($r['tanggal'])->format('d-m-Y').' '.$r['jam_mulai'].'-'.$r['jam_selesai'].', '.$r['nama_lokasi'];
     }
 
-    /** the requester is told by email and push after the answer; a failure is only logged */
-    private function tell(array $row, string $subject, string $text): void
+    /** the requester is told by email and by a notification (list + push) after the answer; a failure is only logged */
+    private function tell(array $row, string $by, string $subject, string $text): void
     {
         $nik = (string) $row['nik'];
         $context = $row['id_dinas'] ? ['context' => 'dinas_request', 'context_id' => $row['id_dinas']] : ['context' => 'mobil_pool', 'context_id' => (string) $row['id']];
-        AfterResponse::run(function () use ($nik, $subject, $text, $context): void {
+        AfterResponse::run(function () use ($nik, $by, $subject, $text, $context): void {
             try {
                 (new HRISEmailService())->send([$nik], $subject, $text, [], ['source' => 'mobil_pool']);
             } catch (Throwable $e) {
                 Log::error('Mobil Pool email failed', ['nik' => $nik, 'error' => $e->getMessage()]);
             }
             try {
-                app(EssOnBehalf::class)->call('POST', 'push', '', [], ['niks' => [$nik], 'title' => $subject, 'body' => $text, 'data' => $context]);
+                app(EssOnBehalf::class)->call('POST', 'push', '', [], ['niks' => [$nik], 'title' => $subject, 'body' => $text, 'data' => $context, 'inbox' => true, 'by' => $by]);
             } catch (Throwable $e) {
                 Log::error('Mobil Pool push failed', ['nik' => $nik, 'error' => $e->getMessage()]);
             }

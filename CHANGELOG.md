@@ -236,6 +236,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **time-talent:** findings of the full test of 17-12-2026
 - **api:** api-users-new client preset gets employees.search and masters.read of locations, departments, organization-types (login profile and user grants answered 403)
 - **import:** keep only a real email in Work/Personal Email (old data held the ethnicity code E0xx in email_kantor; 8,058 rows emptied on 3388 with backup and audit, E-07)
+- **mobil-pool:** search by location, tab counts follow filters, decisions in the ESS notification list
 
 ### Other
 
