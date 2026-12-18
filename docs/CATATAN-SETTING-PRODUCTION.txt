@@ -342,9 +342,15 @@ Aplikasi dan email yang dikirimnya:
     - Isi Letterhead (kop + logo) tiap perusahaan: Recruitment > Configuration > Letterhead & District.
     - Nomor HP user OM diambil dari data karyawan; bila kosong diisi di form GL.
 
-28. (16-12-2026, full-api) HAPUS EXPENSE "PEMASANGAN GIGI PALSU" (hasil UAT Medical).
-    - Jalankan api-employee-self-service/database/sql/2026_12_16_hapus_expense_gigi_palsu.sql. Hasil SELECT harus 0 baris.
-    - Bila masih ada baris: expense itu dipakai klaim lama atau template. Jangan dihapus paksa, tanyakan dulu ke tim Evan.
+28. (16-12-2026, full-api) HAPUS EXPENSE "PEMASANGAN GIGI PALSU" (keputusan UAT Medical).
+    - Keputusan bisnis untuk master production: biaya ini tidak boleh lagi dipilih di klaim Rawat Jalan (HRIS dan mobile ESS).
+      Penghapusan di database lokal (data dummy) tidak ikut naik, jadi dikerjakan sekali di production. Layar master Expense
+      HRIS tidak punya tombol Delete, karena itu lewat SQL.
+    - Jalankan sekali di server database production, sesudah data master ESS dipindah:
+      api-employee-self-service/database/sql/2026_12_16_hapus_expense_gigi_palsu.sql
+      SQL hanya menghapus "Pemasangan Gigi Palsu" di Rawat Jalan (MT001) yang belum dipakai klaim atau template;
+      bila barisnya tidak ada, tidak terjadi apa-apa. Hasil SELECT di akhir harus 0 baris.
+    - Bila SELECT masih menampilkan baris: expense itu dipakai klaim lama atau template. Jangan dihapus paksa, tanyakan dulu ke tim Evan.
 
 29. (16-12-2026, full-api) DATA DRIVER RENTAL CAR.
     Jalankan api-ess database/sql/2026_12_16_rental_car_driver.sql di ess_transaction_api (7 kolom baru) sebelum kode dipasang.
